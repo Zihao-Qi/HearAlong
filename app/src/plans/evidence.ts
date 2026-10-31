@@ -8,6 +8,7 @@ import { lstat, readFile, realpath, rename, stat, writeFile } from 'node:fs/prom
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { toolResultOf, type ToolResult } from '../pi-task.ts';
+import { webToolKind } from '../quota.ts';
 import { isPdf, type PdfRoot } from '../pdf-text.ts';
 import type { RootRef } from './input.ts';
 import { allowedPath, readRoots } from '../../pi-extensions/read-scope.ts';
@@ -355,15 +356,16 @@ export class EvidenceRecorder {
         return out;
       };
     }
-    if (r.name === 'fetch_content' || r.name === 'get_search_content') {
+    const webKind = webToolKind(r.name);
+    if (webKind === 'fetch' || webKind === 'saved') {
       const structured = (r.structured ?? {}) as { urls?: { url?: unknown; title?: unknown; content?: unknown; error?: unknown }[] };
       const details = (r.details ?? {}) as { url?: unknown };
       const pages: { url: string; title: string; text: string }[] = [];
-      if (r.name === 'fetch_content' && Array.isArray(structured.urls)) {
+      if (webKind === 'fetch' && Array.isArray(structured.urls)) {
         for (const u of structured.urls) if (typeof u?.url === 'string' && !u.error) pages.push({ url: u.url, title: String(u.title ?? ''), text: String(u.content ?? '') });
       } else if (!r.isError) {
         // Without structured data only a single page can be attributed.
-        const urls = r.name === 'get_search_content' ? [details.url] : [args.url, ...(Array.isArray(args.urls) ? args.urls : [])];
+        const urls = webKind === 'saved' ? [details.url] : [args.url, ...(Array.isArray(args.urls) ? args.urls : [])];
         const named = urls.filter((u): u is string => typeof u === 'string');
         if (named.length === 1) pages.push({ url: named[0], title: '', text: r.text });
       }

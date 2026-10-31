@@ -21,10 +21,18 @@ export function toolErrors(r: ToolResult): string[] {
   const s = (r.structured ?? {}) as { queries?: { error?: unknown }[]; urls?: { error?: unknown }[] };
   return [...(r.isError ? [r.text] : []), ...[...(s.queries ?? []), ...(s.urls ?? [])].map(x => x?.error).filter((e): e is string => typeof e === 'string' && e !== '')];
 }
-export const WEB_TOOLS = ['web_search', 'fetch_content', 'get_search_content'];
+export const WEB_TOOLS = ['hearalong_web_search', 'hearalong_fetch_content', 'hearalong_get_search_content'];
+/** Result readers only: historical runs used the unprefixed package names. Never use these aliases for admission. */
+export function webToolKind(name: string): 'search' | 'fetch' | 'saved' | undefined {
+  switch (name) {
+    case 'web_search': case 'hearalong_web_search': return 'search';
+    case 'fetch_content': case 'hearalong_fetch_content': return 'fetch';
+    case 'get_search_content': case 'hearalong_get_search_content': return 'saved';
+  }
+}
 /** A web tool's own rate limit (not the model's): from its error text or a per-query or per-page error. */
 export function webRateLimited(r: ToolResult): boolean {
-  return WEB_TOOLS.includes(r.name) && toolErrors(r).some(e => RATE_LIMIT.test(e));
+  return webToolKind(r.name) !== undefined && toolErrors(r).some(e => RATE_LIMIT.test(e));
 }
 /** A local clock time for messages ("until 14:05"). */
 export function clockTime(ms: number): string {

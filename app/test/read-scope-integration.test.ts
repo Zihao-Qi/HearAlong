@@ -25,8 +25,8 @@ test('real Pi blocks an outside read and symlink escapes before content reaches 
     { name: 'read', arguments: { path: inside } },
     { name: 'read', arguments: { path: join(materials, 'escape.txt') } },
     { name: 'ls', arguments: {} },
-    { name: 'fetch_content', arguments: { url: outside } },
-    { name: 'fetch_content', arguments: { url: 'https://example.invalid/fictional' } },
+    { name: 'hearalong_fetch_content', arguments: { url: outside } },
+    { name: 'hearalong_fetch_content', arguments: { url: 'http://127.0.0.1/fictional' } },
   ];
   const server = createAsyncServer(t, async (req, res) => {
     let text = ''; for await (const part of req) text += part;
@@ -46,7 +46,7 @@ test('real Pi blocks an outside read and symlink escapes before content reaches 
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const port = (server.address() as { port: number }).port;
   const safePath = (process.env.PATH ?? '').split(':').filter(path => !path.includes('/.pi/')).join(':');
-  const options = { model: 'scope-fixture/scripted', cwd, sessionDir: sessions, readRoots: [materials], tools: 'read,grep,find,ls,fetch_content', extensions: [provider], skills: false,
+  const options = { model: 'scope-fixture/scripted', cwd, sessionDir: sessions, readRoots: [materials], tools: 'read,grep,find,ls,hearalong_fetch_content', extensions: [provider], skills: false,
     env: { ...process.env, PATH: safePath, HOME: home, PI_CODING_AGENT_DIR: join(home, 'agent'), PI_OFFLINE: '1', MEETING_PI: '/usr/bin/false', SCOPE_FIXTURE_URL: `http://127.0.0.1:${port}/v1` }, timeoutMs: 60_000 };
   const events: unknown[] = [];
   const result = checkCompleted(await runPiTask('Run the scripted fictional file checks.', { ...options, onEvent: event => events.push(event) }));
@@ -57,9 +57,8 @@ test('real Pi blocks an outside read and symlink escapes before content reaches 
   assert.ok(result.toolResults[1].text.includes(permitted));
   assert.equal(result.toolResults[2].isError, true);
   assert.equal(result.toolResults[3].isError, false, result.toolResults[3].text);
-  assert.equal(result.toolResults[4].isError, true, 'fictional local-file URL is blocked before the unsafe adapter executes');
-  assert.equal(result.toolResults[5].isError, false, result.toolResults[5].text);
-  assert.match(result.toolResults[5].text, /Fictional HTTP page result/);
+  assert.equal(result.toolResults[4].isError, true, 'fictional local-file URL is blocked before the bundled reader executes');
+  assert.equal(result.toolResults[5].isError, true, 'loopback URL is refused before connecting');
   assert.ok(JSON.stringify(requests).includes(permitted), 'the next scripted-model request contains the permitted read');
   const { readdir } = await import('node:fs/promises');
   const transcript = (await Promise.all((await readdir(sessions)).filter(name => name.endsWith('.jsonl')).map(name => readFile(join(sessions, name), 'utf8')))).join('\n');

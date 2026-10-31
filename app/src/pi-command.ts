@@ -6,6 +6,7 @@ import { toolEnv } from '../pi-extensions/tool-sandbox.ts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const RECOMMENDED_LOCAL_MODEL = 'qwen3.5:4b';
 export const LOCAL_MODELS_EXTENSION = join(ROOT, 'pi-extensions', 'local-models.ts');
+export const WEB_SEARCH_EXTENSION = join(ROOT, 'pi-extensions', 'web-search.ts');
 export const BUNDLED_PI = join(ROOT, 'node_modules', '.bin', 'pi');
 export type AiMode = 'local' | 'cloud' | 'off';
 export const isLocalModel = (id: string) => /^(ollama|lmstudio)\/.+/.test(id);
@@ -34,14 +35,27 @@ export function piLaunch(args: string[], options: { mode?: AiMode; model?: strin
   if (mode === 'local' && options.cwd) env.PI_CODING_AGENT_DIR = join(options.cwd, '.pi-local');
   const cli = args.includes('--mode') || args.includes('--list-models');
   const end = args.indexOf('--') < 0 ? args.length : args.indexOf('--');
-  const safeArgs = cli ? args.filter((arg, index) => index >= end || !['--approve', '-a', '--no-approve', '-na'].includes(arg)) : args;
+  const safeArgs = args.filter((arg, index) => {
+    if (index >= end) return true;
+    // This extension is selected here, never by caller-supplied -e (including in local mode).
+    if ((['-e', '--extension'].includes(arg) && args[index + 1] === WEB_SEARCH_EXTENSION)
+      || (arg === WEB_SEARCH_EXTENSION && ['-e', '--extension'].includes(args[index - 1]))) return false;
+    return !cli || !['--approve', '-a', '--no-approve', '-na'].includes(arg);
+  });
+  const header = safeArgs.slice(0, safeArgs.indexOf('--') < 0 ? safeArgs.length : safeArgs.indexOf('--'));
+  const toolsIndex = header.indexOf('--tools');
+  const web = mode === 'cloud' && !header.includes('--no-tools') && toolsIndex >= 0
+    && header[toolsIndex + 1]?.split(',').some(name => ['hearalong_web_search', 'hearalong_fetch_content', 'hearalong_get_search_content'].includes(name));
   const modeIndex = safeArgs.indexOf('--mode');
   const leading = modeIndex > 0 ? safeArgs.slice(0, modeIndex) : [];
   const trailing = modeIndex > 0 ? safeArgs.slice(modeIndex) : safeArgs;
   return { args: [
     ...leading,
     ...(cli ? ['--no-approve'] : []),
-    ...(mode === 'local' ? ['--no-extensions', '--no-skills'] : []),
+    // Cloud keeps the user's providers/extensions; bundled web tools use HearAlong-only names.
+    ...(mode === 'local' ? ['--no-extensions'] : []),
+    ...(mode === 'local' ? ['--no-skills'] : []),
+    ...(web ? ['-e', WEB_SEARCH_EXTENSION] : []),
     ...(mode === 'local' || options.listing ? ['-e', LOCAL_MODELS_EXTENSION] : []), ...trailing.filter((arg, index) => mode !== 'local' || arg !== '--no-skills' || (trailing.indexOf('--') >= 0 && index > trailing.indexOf('--'))),
   ], env };
 }

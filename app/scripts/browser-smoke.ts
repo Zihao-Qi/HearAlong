@@ -32,7 +32,7 @@ const actions: ActionRunner = async ({ action, inputPath, onEvent, signal }) => 
   const input = await readFile(inputPath, 'utf8');
   const rootId = /^- ([0-9a-f-]{36}): .*inventory\.md \(file\)$/m.exec(input)?.[1];
   const web = action === 'lookUp';
-  onEvent({ type: 'tool_execution_start', toolName: web ? 'web_search' : 'read', args: { path: '/m/inventory.md', query: 'repair cafe intake limit' } });
+  onEvent({ type: 'tool_execution_start', toolName: web ? 'hearalong_web_search' : 'read', args: { path: '/m/inventory.md', query: 'repair cafe intake limit' } });
   onEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Working on it…' } });
   await new Promise(r => setTimeout(r, 1500));
   if (signal.aborted) throw new Error('Pi task was cancelled.');
@@ -40,7 +40,7 @@ const actions: ActionRunner = async ({ action, inputPath, onEvent, signal }) => 
   const text = web ? 'The repair cafe accepts at most **7** items per visitor [1].' + meta([{ id: 1, type: 'web', url: 'https://example.org/repair-cafe', title: 'Repair cafe intake', quote: 'The repair cafe accepts at most 7 items per visitor.' }])
     : '**36** lanterns passed the battery check [1].' + meta([{ id: 1, type: 'file', rootId, path: 'inventory.md', lines: '3', quote: 'Ready lantern count after the battery check: 36.' }]);
   return { text, ms: 1500, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 1, provider: 'scripted', model: 'scripted',
-    toolResults: web ? [{ id: '1', name: 'fetch_content', args: { url: 'https://example.org/repair-cafe' }, isError: false, text: 'The repair cafe accepts at most 7 items per visitor.' }] : [] };
+    toolResults: web ? [{ id: '1', name: 'hearalong_fetch_content', args: { url: 'https://example.org/repair-cafe' }, isError: false, text: 'The repair cafe accepts at most 7 items per visitor.' }] : [] };
 };
 // A scripted quick model for the board: one question card citing the first new line, quoting its first words.
 const board = async (message: string) => {

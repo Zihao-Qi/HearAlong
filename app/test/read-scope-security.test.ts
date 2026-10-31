@@ -98,10 +98,10 @@ test('M1/S3: unknown tools and path keys fail closed; URL tools accept only HTTP
   const f = await fixture(t), roots = readRoots([f.material, f.cwd]);
   for (const [tool, input] of [
     ['unknown_reader', { file: f.key }], ['read', { file_path: f.key }], ['read', { path: f.cwd, paths: [f.key] }],
-    ['fetch_content', { url: f.key }], ['fetch_content', { urls: [`file://${f.key}`] }], ['fetch_content', { url: 'data:text/plain,fictional' }],
+    ['hearalong_fetch_content', { url: f.key }], ['hearalong_fetch_content', { urls: [`file://${f.key}`] }], ['hearalong_fetch_content', { url: 'data:text/plain,fictional' }],
   ] as const) assert.ok(pathDecision(tool, input, f.cwd, roots), `${tool} ${JSON.stringify(input)}`);
   for (const name of ['toString', 'constructor', '__proto__']) assert.ok(pathDecision(name, {}, f.cwd, roots));
-  for (const input of [{ url: 'https://example.invalid/a' }, { urls: ['http://example.invalid/b'] }]) assert.equal(pathDecision('fetch_content', input, f.cwd, roots), undefined);
+  for (const input of [{ url: 'https://example.invalid/a' }, { urls: ['http://example.invalid/b'] }]) assert.equal(pathDecision('hearalong_fetch_content', input, f.cwd, roots), undefined);
 });
 
 test('M2: a scoped metadata launch ignores MEETING_PI and uses the bundled binary', async t => {

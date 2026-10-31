@@ -28,10 +28,10 @@ test('N1: web URLs block private/loopback literals including WHATWG IPv4 normali
     '192.168.0.1', '3232235777', '0300.0250.0001.0001', '169.254.0.1', '169.254.255.255',
     '[::1]', '[0:0:0:0:0:0:0:1]', '[::]', '[fc00::1]', '[fdff:ffff::1]', '[fe80::1]', '[febf::1]',
     '[::ffff:127.0.0.1]', '[::ffff:7f00:1]', '[::127.0.0.1]', '[::7f00:1]', '[::ffff:10.0.0.1]',
-    '[::ffff:172.31.0.1]', '[::ffff:192.168.1.1]', '[::ffff:169.254.1.1]', '[::ffff:0.0.0.0]',
+    '[::ffff:172.31.0.1]', '[::ffff:192.168.1.1]', '[::ffff:169.254.1.1]', '[::ffff:0.0.0.0]', '[::ffff:8.8.8.8]', '[::8.8.8.8]',
     '[::10.0.0.1]', '[::172.16.0.1]', '[::192.168.0.1]', '[::169.254.0.1]',
   ];
-  for (const host of hosts) for (const scheme of ['http', 'https']) for (const tool of ['fetch_content', 'get_search_content']) {
+  for (const host of hosts) for (const scheme of ['http', 'https']) for (const tool of ['hearalong_fetch_content', 'hearalong_get_search_content']) {
     const url = `${scheme}://${host}/fictional`;
     assert.ok(pathDecision(tool, { url }, '/tmp', []), url);
     assert.ok(pathDecision(tool, { urls: [url] }, '/tmp', []), url);
@@ -40,13 +40,13 @@ test('N1: web URLs block private/loopback literals including WHATWG IPv4 normali
 
 test('N1: normal public hosts/IPs remain allowed and fetch_content requires a nonempty URL selection', () => {
   for (const host of ['example.invalid', 'example.invalid.', 'notlocalhost.invalid', '127.0.0.1.example.invalid', '8.8.8.8', '1.1.1.1',
-    '172.15.255.255', '172.32.0.1', '192.167.1.1', '169.253.1.1', '[2001:4860:4860::8888]', '[::ffff:8.8.8.8]', '[::8.8.8.8]']) {
-    assert.equal(pathDecision('fetch_content', { url: `https://${host}/fictional` }, '/tmp', []), undefined, host);
+    '172.15.255.255', '172.32.0.1', '192.167.1.1', '169.253.1.1', '[2001:4860:4860::8888]']) {
+    assert.equal(pathDecision('hearalong_fetch_content', { url: `https://${host}/fictional` }, '/tmp', []), undefined, host);
   }
   for (const input of [{}, { urls: [] }, { url: '' }, { urls: ['https://example.invalid', 'http://127.1'] }, { urls: 'https://example.invalid' }]) {
-    assert.ok(pathDecision('fetch_content', input, '/tmp', []), JSON.stringify(input));
+    assert.ok(pathDecision('hearalong_fetch_content', input, '/tmp', []), JSON.stringify(input));
   }
-  assert.equal(pathDecision('get_search_content', { responseId: 'fictional', queryIndex: 0 }, '/tmp', []), undefined);
+  assert.equal(pathDecision('hearalong_get_search_content', { responseId: 'fictional', queryIndex: 0 }, '/tmp', []), undefined);
 });
 
 test('N2: hardlinked regular files are refused under material, snapshot and explicit file roots', async t => {

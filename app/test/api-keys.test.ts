@@ -34,20 +34,20 @@ test('the env builder adds saved keys and turns telemetry off; an environment cr
   assert.deepEqual(piEnv({ PATH: '/bin' }), { PATH: '/bin', ...PRIVATE });
 });
 
-test('every Pi spawn path gets the saved keys and the privacy variables: listing, packages, auth, tasks, process groups, warm lanes', async t => {
+test('every Pi spawn path gets the saved keys and the privacy variables: listing, auth, tasks, process groups, warm lanes', async t => {
   const f = await fakePi(t);
   useEnvironment(t, { MEETING_PI: f.command, FAKE_PI_STATE: f.state, PI_CODING_AGENT_DIR: join(f.directory, 'agent') });
   useKeys(t, { google: GEMINI, openai: OPENAI });
   const expected = { GEMINI_API_KEY: GEMINI, OPENAI_API_KEY: OPENAI, ...PRIVATE };
   const reader = new PiModels({ cwd: f.cwd, env: f.env });
-  await reader.read(); await reader.web(); await reader.auth('example/example-main');
+  await reader.read(); await reader.auth('example/example-main');
   await runPiTask('Reply with OK.', { model: 'example/example-main', cwd: f.cwd, tools: null });
   await runPiTask('Reply with OK.', { model: 'example/example-main', cwd: f.cwd, tools: null, processDir: join(f.directory, 'processes') });
   const lane = new ModelRpc(async () => 'example/example-quick:0', { cwd: f.cwd });
   t.after(() => lane.close());
   await lane.ask('Hello');
   const calls = await f.calls();
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 5);
   for (const call of calls as any[]) assert.deepEqual(call.env, expected, call.args.join(' '));
 });
 

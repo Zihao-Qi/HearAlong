@@ -59,7 +59,7 @@ const plans = async (_prompt: string, options: PiTaskOptions): Promise<PiTaskRes
           options.onEvent?.({ type: 'tool_execution_start', toolCallId: file, toolName: 'read', args: { path: join(directory, file) } });
           options.onEvent?.({ type: 'tool_execution_end', toolCallId: file, toolName: 'read', result: { content: [{ type: 'text', text: 'fictional material' }] } });
         }
-        options.onEvent?.({ type: 'tool_execution_end', toolName: 'fetch_content', result: {} });
+        options.onEvent?.({ type: 'tool_execution_end', toolName: 'hearalong_fetch_content', result: {} });
         options.onEvent?.({ type: 'tool_execution_end', toolName: 'calculate', result: {} });
         await wait(planWrite.promise, options.signal);
       } else {

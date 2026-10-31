@@ -62,9 +62,9 @@ export function insideRoots(path: string, roots: ReadRoot[], targetInfo?: BigInt
 const TOOL_KEYS: Record<string, string[]> = {
   read: ['path', 'offset', 'limit'], grep: ['pattern', 'path', 'glob', 'ignoreCase', 'literal', 'context', 'limit'],
   find: ['pattern', 'path', 'limit'], ls: ['path', 'limit'], edit: ['path', 'edits'], write: ['path', 'content'],
-  calculate: ['code'], web_search: ['query', 'queries', 'numResults', 'recency', 'domain', 'domains', 'maxResults'],
-  fetch_content: ['url', 'urls', 'prompt', 'forceClone', 'maxLength'],
-  get_search_content: ['responseId', 'queryIndex', 'resultIndex', 'url', 'urls', 'offset', 'limit'],
+  calculate: ['code'], hearalong_web_search: ['query', 'queries', 'numResults', 'maxResults'],
+  hearalong_fetch_content: ['url', 'urls', 'maxLength'],
+  hearalong_get_search_content: ['responseId', 'queryIndex', 'resultIndex', 'urlIndex', 'url', 'offset', 'limit'],
 };
 export function explicitTools(tools: string | null | undefined): tools is string {
   return typeof tools === 'string' && tools.length > 0 && tools.split(',').every(name => Object.hasOwn(TOOL_KEYS, name));
@@ -102,7 +102,7 @@ export function pathDecision(tool: string, input: Record<string, unknown>, cwd: 
   if (!PATH_TOOLS.has(tool)) {
     if (input.urls !== undefined && (!Array.isArray(input.urls) || input.urls.length === 0)) return block;
     const urls = [...(input.url === undefined ? [] : [input.url]), ...(Array.isArray(input.urls) ? input.urls : [])];
-    if (urls.some(value => !safeWebUrl(value)) || (tool === 'fetch_content' && urls.length === 0)) return block;
+    if (urls.some(value => !safeWebUrl(value)) || (tool === 'hearalong_fetch_content' && urls.length === 0)) return block;
     return;
   }
   try {

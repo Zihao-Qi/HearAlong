@@ -407,7 +407,7 @@ test('web evidence keeps the matched page text; per-page quota errors pause disp
     structured: { urls: [{ url: 'https://x.example/p', title: 'P', content: 'Intro. The repair counter opens at 14:35 on Tuesdays. Outro.', error: null }] } }]);
   assert.match(checkWebSource({ id: 1, url: 'https://x.example/p', quote: 'repair counter opens at 14:35' }, evidence).excerpt!, /opens at 14:35 on Tuesdays/);
   assert.equal(toolsFor('explain', false), 'read,grep,find,ls', 'without web tools, Explain uses the materials only');
-  assert.equal(toolsFor('lookUp', true), 'web_search,fetch_content,get_search_content');
+  assert.equal(toolsFor('lookUp', true), 'hearalong_web_search,hearalong_fetch_content,hearalong_get_search_content');
 
   const f = await fixture();
   try {

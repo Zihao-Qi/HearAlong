@@ -2,6 +2,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { webToolKind } from './quota.ts';
 import { notesDiagnosticsRows, type NotesDiagnostics } from './notes-diagnostics.ts';
 
 /** Scan root-array objects in one pass across arbitrary deltas. Non-JSON preambles are
@@ -156,7 +157,7 @@ export function updatePlanProgress(p: PlanProgress, event: any, scanner: ItemSca
   if (event?.type === 'tool_execution_end') {
     if (p.phase === 'notes') p.phase = 'materials';
     if (event.toolName === 'read' || event.toolName === 'grep') p.files++;
-    else if (event.toolName === 'fetch_content' || event.toolName === 'get_search_content') p.pages++;
+    else if (['fetch', 'saved'].includes(webToolKind(event.toolName) ?? '')) p.pages++;
     else if (event.toolName === 'calculate') p.checks++;
   }
 }

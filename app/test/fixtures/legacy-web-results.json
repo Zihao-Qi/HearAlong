@@ -1,0 +1,18 @@
+[
+  {
+    "id": "old-search", "name": "web_search", "args": { "query": "fictional lantern shelf" }, "isError": false, "text": "Fictional search summary",
+    "structured": { "queries": [{ "query": "fictional lantern shelf", "results": [{ "url": "https://example.test/lantern", "title": "Fictional lantern guide", "snippet": "Lanterns belong on shelf seven." }] }] }
+  },
+  {
+    "id": "old-fetch", "name": "fetch_content", "args": { "url": "https://example.test/lantern" }, "isError": false, "text": "Fictional fetch summary",
+    "structured": { "urls": [{ "url": "https://example.test/lantern", "title": "Fictional lantern guide", "content": "Lanterns belong on shelf seven.", "error": null }] }
+  },
+  {
+    "id": "old-saved", "name": "get_search_content", "args": { "responseId": "fictional-response", "urlIndex": 0 }, "isError": false, "text": "Lanterns belong on shelf seven.",
+    "details": { "url": "https://example.test/lantern" }
+  },
+  {
+    "id": "old-quota", "name": "web_search", "args": { "query": "fictional lantern shelf" }, "isError": false, "text": "Fictional partial response",
+    "structured": { "queries": [{ "error": "HTTP 429: rate limit exceeded", "results": [] }] }
+  }
+]

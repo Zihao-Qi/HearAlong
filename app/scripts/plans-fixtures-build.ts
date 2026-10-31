@@ -242,7 +242,7 @@ async function world(directory: string, meetingId: string, roots: ReturnType<typ
       const lines = fileLines(path);
       await evidence.record(tool('read', { path: join(rootPath, path), offset: 1, limit: lines.length }, lines.join('\n')));
     }
-    for (const url of meta.pages ?? Object.keys(PAGES)) await evidence.record(tool('fetch_content', { url }, PAGES[url], { structured: { urls: [{ url, title: 'A page', content: PAGES[url] }] } }));
+    for (const url of meta.pages ?? Object.keys(PAGES)) await evidence.record(tool('hearalong_fetch_content', { url }, PAGES[url], { structured: { urls: [{ url, title: 'A page', content: PAGES[url] }] } }));
     for (const [n, [script, output]] of meta.python ?? []) {
       await evidence.record(tool('run_python', { code: script }, output, { details: { runNumber: n, script: `run-${n}.py`, status: 'exit 0', stdout: output, stderr: '' } }));
     }

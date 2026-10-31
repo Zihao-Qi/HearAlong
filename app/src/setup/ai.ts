@@ -25,14 +25,13 @@ export class AiSetup {
   readonly reader: PiModels;
   readonly localReader: PiModels;
   private initializing?: Promise<void>;
-  web = false;
+  get web() { return this.mode() === 'cloud'; }
   private version = 0;
   private generation = 0;
   private metadataGuard(mode: AiMode = this.mode(), preview = false) {
     const generation = this.generation;
     return () => !this.closed && this.options.cloud && this.env.MEETING_CLOUD !== '0' && (preview || (this.generation === generation && this.mode() === mode));
   }
-  private webVersion = 0;
   private access: { key: string; state: 'checking' | 'ready' | 'no-access'; detail?: string } | null = null;
   private tasks = new Set<Promise<void>>();
   private saveCheck?: { controller: AbortController; pending: boolean };
@@ -188,14 +187,13 @@ export class AiSetup {
     // Invalidate passive auth only. A saved pair's tiny check owns a separate generation.
     const mode = this.mode(), allowed = this.metadataGuard(mode);
     const reader = mode === 'local' ? this.localReader : this.reader;
-    const version = ++this.version, webVersion = ++this.webVersion;
+    const version = ++this.version;
     const save = this.saveCheck, pendingSave = save?.pending;
     if (!pendingSave) this.access = null;
     await this.options.keysReady?.();
     if (!allowed()) return;
-    const [, web] = await Promise.all([reader.read(true, allowed), mode === 'cloud' ? this.reader.web(allowed) : false]);
+    await reader.read(true, allowed);
     if (!allowed()) return;
-    if (webVersion === this.webVersion) this.web = web;
     // A recheck begun during Save shares its access obligation, even if metadata finishes after the tiny call.
     if (!pendingSave && save === this.saveCheck && version === this.version) await this.check(false);
   }
@@ -242,7 +240,7 @@ export class AiSetup {
       await this.initializing;
       const { main, quick, mode = this.mode() === 'off' ? 'cloud' : this.mode(), consent } = (value && typeof value === 'object' ? value : {}) as { main?: unknown; quick?: unknown; mode?: unknown; consent?: unknown };
       if (!['local', 'cloud', 'off'].includes(String(mode))) throw new Error('Choose On this Mac, Cloud or Off.');
-      if (mode === 'off') { await this.save({ ...this.settings(), aiMode: 'off' }); ++this.generation; this.saveCheck?.controller.abort(); this.web = false; return; }
+      if (mode === 'off') { await this.save({ ...this.settings(), aiMode: 'off' }); ++this.generation; this.saveCheck?.controller.abort(); return; }
       if (this.env.MEETING_HEAVY_MODEL !== undefined || this.env.MEETING_QUICK_MODEL !== undefined) throw new Error('AI model choices are set by the environment.');
       const list = await (mode === 'local' ? this.localReader : this.reader).read(false, this.metadataGuard(mode as AiMode, true));
       for (const id of [main, quick]) {
@@ -262,7 +260,6 @@ export class AiSetup {
       }
       await this.save(next);
       ++this.generation;
-      if (mode !== 'cloud') this.web = false;
       this.background(this.check(true)); // check sets checking synchronously; the response never waits for auth or inference.
     });
     this.mutations = mutation;

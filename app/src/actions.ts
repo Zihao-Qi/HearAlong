@@ -13,7 +13,7 @@ import type { Glossary } from './correction.ts';
 import type { Material } from './materials.ts';
 import { isPdf, pageAt, pdfQuoteSpan, quoteReadings, type PdfRoot, type PdfText } from './pdf-text.ts';
 import { speakerPrefix } from './speakers.ts';
-import { Cooldowns, RATE_LIMIT, toolErrors } from './quota.ts';
+import { Cooldowns, RATE_LIMIT, webRateLimited, webToolKind } from './quota.ts';
 import { actionOutcomes, recordQuoteChecks } from './quote-metrics.ts';
 import { allowedPath, readRoots } from '../pi-extensions/read-scope.ts';
 
@@ -21,7 +21,7 @@ export type ActionKind = 'explain' | 'answer' | 'compute' | 'findSource' | 'look
 type ActionSpec = { label: string; tools: string; needsMaterials: boolean; needsWeb?: boolean; extensions?: string[]; request: string; rules: string[] };
 const CALCULATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'pi-extensions', 'calculate.ts');
 const FILE_TOOLS = 'read,grep,find,ls';
-const WEB_TOOLS = 'web_search,fetch_content,get_search_content';
+const WEB_TOOLS = 'hearalong_web_search,hearalong_fetch_content,hearalong_get_search_content';
 
 export const ACTIONS: Record<ActionKind, ActionSpec> = {
   explain: {
@@ -392,13 +392,14 @@ export function webEvidence(results: ToolResult[]): WebEvidence {
   for (const r of results) {
     const structured = (r.structured ?? {}) as any;
     const details = (r.details ?? {}) as any;
-    if (r.name === 'web_search' && Array.isArray(structured.queries)) {
+    const kind = webToolKind(r.name);
+    if (kind === 'search' && Array.isArray(structured.queries)) {
       for (const q of structured.queries) for (const hit of Array.isArray(q?.results) ? q.results : []) {
         if (typeof hit?.url !== 'string') continue;
         const p = page(hit.url);
         p.snippets = `${p.snippets ?? ''}\n${hit.title ?? ''} ${hit.snippet ?? ''}`.slice(0, CAP);
       }
-    } else if (r.name === 'fetch_content') {
+    } else if (kind === 'fetch') {
       if (Array.isArray(structured.urls)) {
         for (const u of structured.urls) {
           if (typeof u?.url !== 'string') continue;
@@ -411,7 +412,7 @@ export function webEvidence(results: ToolResult[]): WebEvidence {
         const urls = urlsOf(r.args);
         if (urls.length === 1) { if (r.isError) page(urls[0]).failed = true; else { const p = page(urls[0]); p.text = `${p.text ?? ''}\n${r.text}`.slice(0, CAP); } }
       }
-    } else if (r.name === 'get_search_content' && !r.isError && typeof details.url === 'string') {
+    } else if (kind === 'saved' && !r.isError && typeof details.url === 'string') {
       const p = page(details.url);
       p.text = `${p.text ?? ''}\n${r.text}`.slice(0, CAP);
     }
@@ -566,9 +567,9 @@ const statusLine = (event: any): string | null => {
     case 'read': return `Reading ${basename(String(a.path ?? a.file_path ?? ''))}`;
     case 'grep': return `Searching the materials for “${short(a.pattern)}”`;
     case 'find': case 'ls': return 'Looking through the materials';
-    case 'web_search': return `Searching the web: ${short(a.query ?? (Array.isArray(a.queries) ? a.queries[0] : ''))}`;
-    case 'fetch_content': return `Reading ${short(a.url ?? (Array.isArray(a.urls) ? a.urls[0] : 'a page'))}`;
-    case 'get_search_content': return 'Reading saved search results';
+    case 'hearalong_web_search': case 'web_search': return `Searching the web: ${short(a.query ?? (Array.isArray(a.queries) ? a.queries[0] : ''))}`;
+    case 'hearalong_fetch_content': case 'fetch_content': return `Reading ${short(a.url ?? (Array.isArray(a.urls) ? a.urls[0] : 'a page'))}`;
+    case 'hearalong_get_search_content': case 'get_search_content': return 'Reading saved search results';
     case 'calculate': return 'Running a calculation';
     default: return event.toolName ? `Using ${event.toolName}` : null;
   }
@@ -835,7 +836,7 @@ export class ActionJobs {
         ok: !r.isError, packages: d.packages ?? [] };
     }).sort((a, b) => a.runNumber - b.runNumber);
     let finalResults: ToolResult[] = [];
-    const toolRateLimited = () => [...live, ...finalResults].some(r => toolErrors(r).some(e => RATE_LIMIT.test(e)));
+    const toolRateLimited = () => [...live, ...finalResults].some(webRateLimited);
     let finalState: Partial<ActionJob>;
     try {
       await this.persist(job);
@@ -881,7 +882,7 @@ export class ActionJobs {
         this.options.pdfText && { text: this.options.pdfText, view, deadline: Date.now() + 60_000, signal: controller.signal }, cwd);
       const model = result.provider && result.model ? `${result.provider}/${result.model}` : result.model ?? null;
       await recordQuoteChecks(this.options.directory, 'actions', model, actionOutcomes(checked.checks), this.options.clock());
-      const webCalls = results.filter(r => ['web_search', 'fetch_content', 'get_search_content'].includes(r.name) && !r.isError).length;
+      const webCalls = results.filter(r => webToolKind(r.name) !== undefined && !r.isError).length;
       if (controller.signal.aborted) throw new Error('cancelled');
       if (toolRateLimited()) this.cooldowns.hit('web', 'actions', LIMITS.rateLimitPauseMs);
       finalState = {

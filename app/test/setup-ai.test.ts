@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, copyFile, chmod, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOCAL_MODELS_EXTENSION, resolvePi } from '../src/pi-command.ts';
-import { PiModels, parseModels, hasWebPackage } from '../src/setup/pi-models.ts';
+import { PiModels, parseModels } from '../src/setup/pi-models.ts';
 import { AiSetup, modelChoices, CHOOSE_AI, type AiSettings } from '../src/setup/ai.ts';
 import { ModelRpc } from '../src/pi-rpc.ts';
 import { piNotesRunner } from '../src/notes.ts';
@@ -127,14 +127,12 @@ test('auth timeout is unknown, not proof of readiness', async t => {
   assert.equal((await new PiModels({ cwd: f.cwd, env: f.env, timeoutMs: 250 }).auth(chosen.mainModel)).state, 'unknown');
 });
 
-test('installed web package needs its following installed-path line; failed list clears it on recheck', async t => {
-  assert.equal(hasWebPackage('User packages:\n  npm:pi-web-access\n'), false);
-  assert.equal(hasWebPackage('User packages:\n  npm:pi-web-access\n  npm:other\n    /other\n'), false);
-  assert.equal(hasWebPackage('User packages:\n  npm:pi-web-access-extra\n    /package\n'), false);
-  const packages = 'User packages:\n  npm:pi-web-access@0.0.1 (filtered)\n    /example/package\n';
-  assert.equal(hasWebPackage(packages), true);
-  const f = await fixture(t, { packages }, chosen); await f.ai.recheck(); assert.equal(f.ai.status().web, true);
-  await f.configure({ packages, webCode: 1 }); await f.ai.recheck(); assert.equal(f.ai.status().web, false);
+test('bundled web is available in Cloud without any package probe, including failed model discovery', async t => {
+  const f = await fixture(t, {}, chosen);
+  assert.equal(f.ai.web, true);
+  await f.ai.recheck(); assert.equal(f.ai.status().web, true);
+  await f.configure({ listCode: 1 }); await f.ai.recheck(); assert.equal(f.ai.status().web, true);
+  assert.ok((await f.calls()).every(call => call.args[0] !== 'list'));
 });
 
 test('tiny quick call uses no tools and a 60s deadline, failure is no-access; recheck makes no tiny call', async t => {
@@ -152,8 +150,8 @@ test('tiny quick call uses no tools and a 60s deadline, failure is no-access; re
   assert.deepEqual(seen, [60_000]); await ai.close();
 });
 
-test('metadata completing late cannot bypass the tiny call or lose web detection; refreshing models keeps checking', async t => {
-  const f = await fixture(t, { webDelay: 300, taskDelay: 900, packages: 'User packages:\n  npm:pi-web-access\n    /example/web\n' });
+test('metadata completing late cannot bypass the tiny call; bundled web stays available while checking', async t => {
+  const f = await fixture(t, { listDelay: 300, taskDelay: 900 });
   f.ai.start(); await f.ai.reader.read();
   await f.ai.use({ main: chosen.mainModel, quick: chosen.quickModel });
   await until(async () => (await f.calls()).some(c => c.args.includes('json')));

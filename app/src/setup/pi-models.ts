@@ -1,7 +1,4 @@
 import { execFile, type ChildProcess } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { piLaunch, piKeysVersion, resolvePi, watchPiRun, type AiMode, type KeyProvider } from '../pi-command.ts';
 
 export type PiModel = { id: string; provider: string; model: string; context: string; maxOut: string; thinking: boolean; images: boolean };
@@ -22,9 +19,6 @@ export function parseModels(stdout: string): ModelList {
     models.push({ id: `${provider}/${model}`, provider, model, context, maxOut, thinking: thinking === 'yes', images: images === 'yes' });
   }
   return models.length ? { state: 'ok', models, count: models.length, providers: [...new Set(models.map(m => m.provider))] } : empty('unreadable');
-}
-export function hasWebPackage(stdout: string): boolean {
-  return /^ {2}npm:pi-web-access(?:@[^\s]+)?(?: \(filtered\))?\r?\n {4}\S[^\r\n]*$/m.test(plain(stdout));
 }
 
 export type PiModelsOptions = { cwd: string; mode?: AiMode; env?: NodeJS.ProcessEnv; root?: string; clock?: () => number; timeoutMs?: number };
@@ -103,21 +97,6 @@ export class PiModels {
       if (status === 'not_ready' && result.code === 1) return 'not_ready';
     } catch { /* Unknown output, timeout and spawn errors decide nothing. */ }
     return 'unknown';
-  }
-  async web(allowed: () => boolean = () => true): Promise<boolean> {
-    const result = await this.execute(['list'], undefined, allowed);
-    if (result.failed || !hasWebPackage(result.stdout)) return false;
-    const env = this.options.env ?? process.env;
-    try {
-      const settings = JSON.parse(await readFile(join(env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'settings.json'), 'utf8'));
-      const packages: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
-      const declaration = packages.find((item: any) => /^npm:pi-web-access(?:@[^\s]+)?$/.test(typeof item === 'string' ? item : item?.source ?? '')) as { extensions?: unknown } | undefined;
-      if (Array.isArray(declaration?.extensions) && declaration.extensions.length === 0) return false;
-      // Partial filters use package-relative globs and can target dynamically registered extensions. We cannot
-      // reliably identify the web_search registrar from the declaration alone; count nonempty filters as present.
-      // An absent/unreadable user declaration may also mean installation came from project settings.
-    } catch { /* Installation is known; retain it when the declaration cannot be determined. */ }
-    return true;
   }
   /** Own every probe, including foreground reads: kill and join pipes/exit before releasing shutdown. */
   async close(): Promise<void> {

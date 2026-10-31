@@ -68,22 +68,23 @@ for (const filter of [[], ['index.ts']] as string[][]) test(`FIX1.3 installed we
   const f = await fixture(t, { packages: 'User packages:\n  npm:pi-web-access (filtered)\n    /example/package\n' });
   const settings = join(f.env.PI_CODING_AGENT_DIR!, 'settings.json');
   await writeFile(settings, JSON.stringify({ packages: [{ source: 'npm:pi-web-access', extensions: [] }] }));
-  await f.ai.recheck(); assert.equal(f.ai.web, false, 'installed but all extensions disabled');
-  assert.ok(!toolsFor('explain', f.ai.web).includes('web_search'));
+  await f.ai.recheck(); assert.equal(f.ai.web, true, 'bundled web does not depend on user package filters');
+  assert.ok(toolsFor('explain', f.ai.web).includes('hearalong_web_search'));
   await writeFile(settings, JSON.stringify({ packages: [{ source: 'npm:pi-web-access', extensions: filter }] }));
-  await f.ai.recheck(); assert.equal(f.ai.web, filter.length > 0);
-  assert.equal(toolsFor('explain', f.ai.web).includes('web_search'), filter.length > 0);
+  await f.ai.recheck(); assert.equal(f.ai.web, true);
+  assert.equal(toolsFor('explain', f.ai.web).includes('hearalong_web_search'), true);
+  assert.ok((await f.calls()).every(call => call.args[0] !== 'list'));
 });
 
-for (const kind of ['foreground models', 'foreground recheck', 'background auth', 'background web'] as const) test(`FIX1.4 close kills and joins ${kind} probes promptly`, async t => {
+for (const kind of ['foreground models', 'foreground recheck', 'background auth'] as const) test(`FIX1.4 close kills and joins ${kind} probes promptly`, async t => {
   const f = await fixture(t); await f.ai.recheck();
   const before = (await f.calls()).length;
-  await f.configure(kind.includes('auth') ? { authDelay: 5000 } : kind.includes('web') ? { webDelay: 5000 } : { listDelay: 5000 });
+  await f.configure(kind.includes('auth') ? { authDelay: 5000 } : { listDelay: 5000 });
   let pending: Promise<unknown> | undefined;
   if (kind === 'foreground models') pending = f.ai.models(true);
   else if (kind === 'foreground recheck') pending = f.ai.recheck();
   else f.ai.start();
-  const isSlow = (args: string[]) => kind.includes('auth') ? args[0] === 'auth' : kind.includes('web') ? args[0] === 'list' : args.includes('--list-models');
+  const isSlow = (args: string[]) => kind.includes('auth') ? args[0] === 'auth' : args.includes('--list-models');
   await until(async () => (await f.calls()).slice(before).some(c => isSlow(c.args)));
   const pids = (await f.calls()).slice(before).filter(c => isSlow(c.args)).map(c => c.pid);
   try {
@@ -141,7 +142,7 @@ test('FIX1.5 a recheck begun during Save cannot overwrite the tiny failure when 
   f.ai.options.tiny = async () => { started = true; return held; };
   try {
     await f.ai.use({ main: chosen.mainModel, quick: chosen.quickModel }); await until(() => started);
-    await f.configure({ webDelay: 400 });
+    await f.configure({ listDelay: 400 });
     const pending = f.ai.recheck();
     rejectTiny(new Error('tiny failed before recheck ended'));
     await pending;

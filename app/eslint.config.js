@@ -70,7 +70,7 @@ const promisePlugin = { ...tseslint.plugin, rules: { ...tseslint.plugin.rules,
 export default [
   { ignores: ['public/vendor/**'] },
   {
-    files: ['{src,scripts,test}/**/*.ts'],
+    files: ['{src,scripts,test}/**/*.ts', 'pi-extensions/web-{http,search,url}.ts'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: { project: './tsconfig.json', tsconfigRootDir: import.meta.dirname },

@@ -31,7 +31,7 @@ import { activeJob, jobData, plansPage, runView, shownJobs, type ListedJob, type
 
 const CALCULATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pi-extensions', 'calculate.ts');
 /** Reading is confined to this run's material roots and scratch folder, in both AI modes; Cloud can send tool results and calculation output to the provider. */
-export const PLAN_TOOLS = { files: 'read,grep,find,ls', web: 'web_search,fetch_content,get_search_content', calc: 'calculate' };
+export const PLAN_TOOLS = { files: 'read,grep,find,ls', web: 'hearalong_web_search,hearalong_fetch_content,hearalong_get_search_content', calc: 'calculate' };
 /** calculate's limits per run: 3 runs of 60 s for the plan pass, 8 of 120 s for Explore further. */
 export const CALCULATE_LIMITS: Record<ExplorationKind, { ms: number; runs: number }> = { plan: { ms: 60_000, runs: 3 }, explore: { ms: 120_000, runs: 8 } };
 /**
@@ -54,7 +54,7 @@ export class PlanJobs {
     memory: Memory; projects: Projects; notes: NotesJobs; pdfText: PdfText;
     /** Plans can be made (cloud models on); off, saved plans stay readable and their to-dos can be added. */
     enabled: boolean;
-    /** The web tools are installed (pi-web-access). */
+    /** Bundled web tools are enabled in Cloud mode. */
     web: () => boolean;
     webUnavailable?: () => string | null;
     /** Returned memory-file blocks qualify only when they match a recorded app-written export. */
