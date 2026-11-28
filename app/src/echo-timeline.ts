@@ -125,6 +125,7 @@ export class EchoProcessor {
     this.leadMs = leadMs;
     this.aecDelaySamples = processingDelay(module);
     this.dtln = options.dtln ?? null;
+    this.dtln?.reset();
     this.dtlnDelay = this.dtln ? this.dtln.latencySamples : 0;
     this.delaySamples = this.dtln ? Math.max(this.aecDelaySamples, this.dtlnDelay) : this.aecDelaySamples;
     this.gate = new FarEndGate(options.gate);
@@ -154,6 +155,8 @@ export class EchoProcessor {
   }
   resetReference() {
     this.flush(true);
+    this.dtln?.reset();
+    this.gate.reset();
     this.referenceFrames = []; this.spans = []; this.referenceEndMs = -Infinity;
   }
   open(id: string, raw: Float32Array) {
@@ -310,8 +313,11 @@ export class EchoProcessor {
     while (this.dtln ? this.emitted < this.inputCount : this.processed < this.inputCount + this.delaySamples) this.block();
     if (this.targets.length) throw new Error('AEC did not flush its input tail.');
     this.aec.free(); this.aec = null;
-    this.dtln?.reset();
-    this.gate.reset();
+    if (this.dtln) {
+      if (this.dtln.clearBuffers) this.dtln.clearBuffers();
+      else this.dtln.reset();
+    }
+    this.gate.resetTransition();
     this.used = 0; this.inputCount = 0; this.processed = 0; this.fadeOutAt = Infinity;
     this.emitted = 0; this.aecReady = 0; this.dtlnRunning = false; this.dtlnOrigin = 0; this.dtlnProduced = 0; this.dtlnReady = 0; this.dtlnNeedUntil = 0;
   }

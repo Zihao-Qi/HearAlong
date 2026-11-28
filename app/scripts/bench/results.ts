@@ -112,7 +112,7 @@ export type CallLag = { me: { preview: CountSummary; final: CountSummary }; them
 /** What the server exposes about AEC/DTLN: its frame counter and wait totals (`capture.echoStats()`), and its once-per-recording raw notices. */
 export type CallAec = {
   micFrames: number; aecFrames: number; failures: number; referenceCoverage: number | null; meanWaitMs: number | null; maxWaitMs: number | null; notices: string[];
-  dtlnFrames?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number | null;
+  dtlnFrames?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number | null; dtlnUnavailable?: number;
 };
 export type CallPairResult = {
   name: string; pair: string; delayMs: number; gainDb: number; audioSeconds: number; error: string | null;
@@ -135,7 +135,7 @@ export type CallFile = MachineInfo & {
   condition: { mode: CallCondition; batch: string; pairs: string[]; blocks: number; smoke: boolean; room: string };
   pairs: CallPairResult[];
   /** Finished pairs only: summed counts, pooled lag samples. */
-  totals: { pairs: number; score: CallScore; lag: CallLag; diagnostic: CallLag; afterStop: { me: number; them: number }; aec: { micFrames: number; aecFrames: number; failures: number; notices: number; dtlnFrames?: number; dtlnComputeMs?: number } };
+  totals: { pairs: number; score: CallScore; lag: CallLag; diagnostic: CallLag; afterStop: { me: number; them: number }; aec: { micFrames: number; aecFrames: number; failures: number; notices: number; dtlnFrames?: number; dtlnComputeMs?: number; dtlnUnavailable?: number } };
 };
 export type BenchResult = WerFile | LiveFile | IhmFile | CallFile;
 
@@ -248,7 +248,8 @@ function parseCall(row: Record<string, unknown>): CallFile {
       aec: { micFrames: needCount(aec.micFrames, 'totals.aec.micFrames'), aecFrames: needCount(aec.aecFrames, 'totals.aec.aecFrames'),
         failures: needCount(aec.failures, 'totals.aec.failures'), notices: needCount(aec.notices, 'totals.aec.notices'),
         ...(aec.dtlnFrames !== undefined ? { dtlnFrames: needCount(aec.dtlnFrames, 'totals.aec.dtlnFrames') } : {}),
-        ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: needNumber(aec.dtlnComputeMs, 'totals.aec.dtlnComputeMs') } : {}) } },
+        ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: needNumber(aec.dtlnComputeMs, 'totals.aec.dtlnComputeMs') } : {}),
+        ...(aec.dtlnUnavailable !== undefined ? { dtlnUnavailable: needCount(aec.dtlnUnavailable, 'totals.aec.dtlnUnavailable') } : {}) } },
   };
 }
 
@@ -269,7 +270,8 @@ function parseCallPair(value: unknown, at: string): CallPairResult {
       maxWaitMs: nullable(aec.maxWaitMs, `${at}.aec.maxWaitMs`), notices: aec.notices.map(item => needString(item, `${at}.aec.notices`)),
       ...(aec.dtlnFrames !== undefined ? { dtlnFrames: needCount(aec.dtlnFrames, `${at}.aec.dtlnFrames`) } : {}),
       ...(aec.dtlnActiveShare !== undefined ? { dtlnActiveShare: nullable(aec.dtlnActiveShare, `${at}.aec.dtlnActiveShare`) } : {}),
-      ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: nullable(aec.dtlnComputeMs, `${at}.aec.dtlnComputeMs`) } : {}) },
+      ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: nullable(aec.dtlnComputeMs, `${at}.aec.dtlnComputeMs`) } : {}),
+      ...(aec.dtlnUnavailable !== undefined ? { dtlnUnavailable: needCount(aec.dtlnUnavailable, `${at}.aec.dtlnUnavailable`) } : {}) },
     timebase: { micZeroMs: needNumber(timebase.micZeroMs, `${at}.timebase.micZeroMs`), callZeroMs: needNumber(timebase.callZeroMs, `${at}.timebase.callZeroMs`),
       clockOffsetMs: nullable(timebase.clockOffsetMs, `${at}.timebase.clockOffsetMs`), callStartMs: nullable(timebase.callStartMs, `${at}.timebase.callStartMs`) },
   };

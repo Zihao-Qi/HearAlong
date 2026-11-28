@@ -69,7 +69,10 @@ export async function fetchDtlnWeights(options: FetchDtlnWeightsOptions = {}): P
     try {
       response = await fetchImpl(url, {
         redirect: 'follow',
-        headers: { 'User-Agent': 'HearAlong-fetch-dtln' },
+        headers: {
+          'User-Agent': 'HearAlong-fetch-dtln',
+          'Accept-Encoding': 'identity',
+        },
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -85,8 +88,10 @@ export async function fetchDtlnWeights(options: FetchDtlnWeightsOptions = {}): P
       throw new Error(`Failed to download DTLN weights from ${url}: empty response body.`);
     }
 
+    const contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase() ?? '';
+    const hasContentEncoding = contentEncoding !== '' && contentEncoding !== 'identity';
     const contentLengthHeader = response.headers.get('content-length');
-    if (contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader)) {
+    if (!hasContentEncoding && contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader)) {
       const declared = Number(contentLengthHeader);
       if (declared !== expectedBytes) {
         await response.body.cancel().catch(() => {});

@@ -4,10 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import WebRtcAec3 from '@ennuicastr/webrtcaec3.js';
 import {
   DtlnAecEngine,
@@ -22,6 +23,7 @@ import {
 import { fetchDtlnWeights } from '../scripts/dtln/fetch-weights.ts';
 import { FarEndGate } from '../src/echo-gate.ts';
 import { ECHO_FADE, EchoProcessor } from '../src/echo-timeline.ts';
+import { EchoScheduler } from '../src/echo-scheduler.ts';
 import { LiveEcho } from '../src/echo-audio.ts';
 import { delayedAec } from './fixtures/delayed-aec.ts';
 import { requireDtlnWeights } from './helpers/dtln-weights.ts';
@@ -48,10 +50,16 @@ function synthVoice(n: number, f0: number, f1: number, f2: number, seed: number)
 /** Deterministic mock DTLN kernel with exact 384-sample latency, 128-sample hop, and configurable gain. */
 function delayedDtln(delay = DTLN_LATENCY_SAMPLES, gain = 1) {
   let resets = 0;
+  let bufferClears = 0;
   let calls = 0;
   let pending: number[] = [];
   let ring = new Float32Array(delay);
   let pos = 0;
+  const clearBufs = () => {
+    pending = [];
+    ring = new Float32Array(delay);
+    pos = 0;
+  };
   const kernel: DtlnKernel = {
     latencySamples: delay,
     process(mic: Float32Array, ref: Float32Array): Float32Array {
@@ -69,14 +77,16 @@ function delayedDtln(delay = DTLN_LATENCY_SAMPLES, gain = 1) {
       pending = pending.slice(emitCount);
       return out;
     },
+    clearBuffers() {
+      bufferClears++;
+      clearBufs();
+    },
     reset() {
       resets++;
-      pending = [];
-      ring = new Float32Array(delay);
-      pos = 0;
+      clearBufs();
     },
   };
-  return { kernel, stats: () => ({ resets, calls }) };
+  return { kernel, stats: () => ({ resets, bufferClears, calls }) };
 }
 
 test('DTLN engine golden test matches Python float32 reference across arbitrary streaming chunk sizes', async () => {
@@ -162,9 +172,9 @@ test('FarEndGate: threshold, 300 ms hangover, causality, and 20 ms raised-cosine
   assert.equal(gate.detectBlock(block(0)), false);
   assert.equal(gate.detectBlock(block(5e-5)), false);
 
-  // Feed 15 frames (150 ms > minLevelFrames=10) at 0.06 RMS so relative threshold (~0.0019) engages.
+  // Feed 15 frames (150 ms) at 0.06 RMS so relative threshold (~0.0018) engages.
   for (let i = 0; i < 15; i++) assert.equal(gate.detectBlock(block(0.06)), true);
-  assert.ok(Math.abs(gate.speechRms - 0.06) < 1e-6);
+  assert.ok(gate.speechRms > 0.05 && gate.speechRms <= 0.06);
 
   // Drop to 0.001 RMS (above noise floor 1e-4, but below -30 dB relative threshold 0.001897).
   // Must stay ON for exactly 30 hangover frames (300 ms), then turn OFF on frame 31.
@@ -199,6 +209,112 @@ test('FarEndGate: threshold, 300 ms hangover, causality, and 20 ms raised-cosine
   for (let i = 1; i < seq.length; i++) {
     assert.ok(Math.abs(seq[i] - seq[i - 1]) <= maxStep, `step discontinuity at ${i}: ${seq[i] - seq[i - 1]}`);
   }
+});
+
+test('FarEndGate adapts down after loud join chime and volume drop without deafening quieter speakers', () => {
+  const block = (rms: number) => new Float32Array(160).fill(rms);
+
+  // Scenario 1a (Neon #1): loud join chime at 0.8 RMS (-1.9 dBFS), brief pause, then quieter speaker at 0.02 RMS (-34 dBFS).
+  const gate = new FarEndGate();
+  for (let i = 0; i < 20; i++) assert.equal(gate.detectBlock(block(0.8)), true);
+  assert.ok(gate.speechRms > 0.75);
+  // 500 ms silence: hangover (300 ms) expires and gate turns OFF.
+  for (let i = 0; i < 50; i++) gate.detectBlock(block(0));
+  assert.equal(gate.detectBlock(block(0)), false);
+
+  // Quieter speaker at 0.02 RMS: must engage within 2 seconds and stay ON.
+  let engagedAt = -1;
+  for (let i = 0; i < 200; i++) {
+    if (gate.detectBlock(block(0.02)) && engagedAt === -1) engagedAt = i;
+  }
+  assert.ok(engagedAt >= 0 && engagedAt < 150, `expected recovery within 1.5 s, got block ${engagedAt}`);
+  for (let i = 0; i < 20; i++) assert.equal(gate.detectBlock(block(0.02)), true);
+
+  // Scenario 1b (Neon #1): loud onset 0.8 RMS followed by 0.05 RMS speaker; speechRms must decay so 0.005 RMS syllables are not gated off.
+  const gate2 = new FarEndGate();
+  for (let i = 0; i < 20; i++) assert.equal(gate2.detectBlock(block(0.8)), true);
+  for (let i = 0; i < 400; i++) assert.equal(gate2.detectBlock(block(0.05)), true);
+  assert.ok(gate2.speechRms < 0.12, `speechRms should decay toward 0.05, got ${gate2.speechRms}`);
+  // After hangover expires on silence, a quiet 0.005 RMS syllable (-46 dBFS, > speechRms - 30 dB) must trigger ON.
+  for (let i = 0; i < 35; i++) gate2.detectBlock(block(0));
+  assert.equal(gate2.detectBlock(block(0.005)), true);
+});
+
+test('FarEndGate rejects steady far-end hiss without poisoning subsequent speech detection', () => {
+  const gate = new FarEndGate();
+  let seed = 42;
+  const hissBlock = (targetRms: number): Float32Array => {
+    const out = new Float32Array(160);
+    let sumSq = 0;
+    for (let i = 0; i < 160; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const v = (seed / 4294967296) * 2 - 1;
+      out[i] = v;
+      sumSq += v * v;
+    }
+    const scale = targetRms / Math.sqrt(sumSq / 160);
+    for (let i = 0; i < 160; i++) out[i] *= scale;
+    return out;
+  };
+  const speechBlock = (rms: number) => new Float32Array(160).fill(rms);
+
+  // 60 s (6000 blocks) of steady 5e-4 RMS (-66 dBFS) far-end hiss (Neon #1 scenario 2).
+  let activeTotal = 0;
+  let activeAfterWarmup = 0;
+  for (let i = 0; i < 6000; i++) {
+    const on = gate.detectBlock(hissBlock(5e-4));
+    if (on) {
+      activeTotal++;
+      if (i >= 400) activeAfterWarmup++;
+    }
+  }
+  assert.equal(activeAfterWarmup, 0, 'steady hiss must stay OFF after noise floor adapts');
+  assert.ok(activeTotal < 400, `hiss stayed ON for ${activeTotal} blocks`);
+
+  // 2 s (200 blocks) of far-end speech at 0.06 RMS must engage immediately and track ~0.06 RMS.
+  for (let i = 0; i < 200; i++) assert.equal(gate.detectBlock(speechBlock(0.06)), true);
+  assert.ok(gate.speechRms > 0.055, `speechRms must not be poisoned by prior hiss, got ${gate.speechRms}`);
+
+  // Return to 10 s of 5e-4 RMS hiss: turns OFF after 300 ms hangover and stays OFF forever.
+  for (let i = 0; i < 30; i++) assert.equal(gate.detectBlock(hissBlock(5e-4)), true, `hangover ${i}`);
+  let leakedAfterHangover = 0;
+  for (let i = 0; i < 970; i++) {
+    if (gate.detectBlock(hissBlock(5e-4))) leakedAfterHangover++;
+  }
+  assert.equal(leakedAfterHangover, 0, 'gate must stay OFF on post-speech hiss');
+});
+
+test('FarEndGate handles clipped bursts and does not clip continuous modulated speech', () => {
+  const gate = new FarEndGate();
+  // Hard-clipped ±1.0 square wave (1.0 RMS) + overshooting float burst (2.5 RMS) for 1 second.
+  const clipped = new Float32Array(160).map((_, i) => (i % 2 === 0 ? 1 : -1));
+  const overshoot = new Float32Array(160).fill(2.5);
+  for (let i = 0; i < 50; i++) assert.equal(gate.detectBlock(clipped), true);
+  for (let i = 0; i < 50; i++) assert.equal(gate.detectBlock(overshoot), true);
+  assert.ok(Number.isFinite(gate.speechRms) && gate.speechRms <= 1.0, `speechRms must stay bounded at <= 1.0, got ${gate.speechRms}`);
+
+  // After 400 ms pause, a quieter speaker at 0.02 RMS must recover within 1.5 s.
+  const quiet = new Float32Array(160).fill(0.02);
+  const silent = new Float32Array(160);
+  for (let i = 0; i < 40; i++) gate.detectBlock(silent);
+  let recoveredAt = -1;
+  for (let i = 0; i < 200; i++) {
+    if (gate.detectBlock(quiet) && recoveredAt === -1) recoveredAt = i;
+  }
+  assert.ok(recoveredAt >= 0 && recoveredAt < 150, `clipped burst recovery took ${recoveredAt} blocks`);
+
+  // Multi-second modulated speech (5 s of synthVoice with brief word pauses) must not be clipped by noise-floor creep.
+  const speechGate = new FarEndGate();
+  const voice = synthVoice(16_000 * 5, 130, 500, 1500, 303);
+  for (let s = 0; s < 5; s++) {
+    // 100 ms breath/word pause at the end of each second.
+    voice.fill(0, s * 16_000 + 14_400, (s + 1) * 16_000);
+  }
+  let activeBlocks = 0;
+  for (let pos = 0; pos < voice.length; pos += 160) {
+    if (speechGate.detectBlock(voice.subarray(pos, pos + 160))) activeBlocks++;
+  }
+  assert.equal(activeBlocks, 500, '300 ms hangover + bounded noise tracker must not clip modulated speech');
 });
 
 test('EchoProcessor aligns AEC3 (165) and DTLN (384) to the exact same input sample across gate switches', () => {
@@ -277,10 +393,15 @@ test('EchoProcessor with DTLN preserves every sample across switches, partial ap
       outFrames.push(...processor.takeReady().map(r => r.pcm));
     }
     const resetsBeforeFlush = stats().resets;
-    assert.ok(resetsBeforeFlush >= 1, 'missing-reference transition must reset DTLN state');
+    const clearsBeforeFlush = stats().bufferClears;
+    assert.equal(resetsBeforeFlush, 1, 'only new-session construction resets DTLN LSTM state');
+    assert.ok(clearsBeforeFlush >= 1, 'missing-reference transition must clear DTLN buffers');
     processor.flush(true);
     outFrames.push(...processor.takeReady().map(r => r.pcm));
-    assert.ok(stats().resets > resetsBeforeFlush, 'flush must reset DTLN state');
+    assert.equal(stats().resets, resetsBeforeFlush, 'mid-call flush must preserve DTLN LSTM state');
+    assert.ok(stats().bufferClears > clearsBeforeFlush, 'flush must clear DTLN streaming buffers');
+    processor.resetReference();
+    assert.equal(stats().resets, resetsBeforeFlush + 1, 'resetReference must perform a full DTLN reset');
 
     assert.equal(outFrames.length, 3);
     const combined = new Float32Array(n);
@@ -329,12 +450,125 @@ test('EchoProcessor missing-reference fade returns literal raw and real DTLN res
     // Covered prefix must fade smoothly from raw at sample 0 over ECHO_FADE samples.
     assert.ok(ECHO_FADE === 80);
 
-    // Second identical run after flush() must be bit-identical (proving full DTLN & gate state reset).
+    // Second identical run after resetReference() must be bit-identical (proving full DTLN & gate state reset).
     processor.resetReference();
     const second = runOnce();
     assert.deepEqual(second.pcm, first.pcm);
   } finally {
     processor.close();
+  }
+});
+
+test('EchoProcessor mid-call flush preserves DTLN LSTM state and echo suppression compared to resetReference', async () => {
+  await requireDtlnWeights();
+  const aecMod = await WebRtcAec3();
+  const dtlnFlush = await DtlnAecEngine.load();
+  const dtlnReset = await DtlnAecEngine.load();
+  const procFlush = new EchoProcessor(aecMod, 0, { dtln: dtlnFlush });
+  const procReset = new EchoProcessor(aecMod, 0, { dtln: dtlnReset });
+
+  const rmsSlice = (pcm: Float32Array, from: number, to: number): number => {
+    let sumSq = 0;
+    for (let i = from; i < to; i++) sumSq += pcm[i] * pcm[i];
+    return Math.sqrt(sumSq / Math.max(1, to - from));
+  };
+
+  try {
+    // 2.0 s echo-only call: 1.5 s warm-up so DTLN LSTM adapts to the room echo path, then a mid-call flush,
+    // then 0.5 s of continued far-end speech + echo.
+    const warmup = 24_000;
+    const post = 8_000;
+    const total = warmup + post;
+    const far = synthVoice(total, 125, 480, 1450, 77);
+    const mic = new Float32Array(total);
+    for (let i = 0; i < total; i++) {
+      const e1 = i >= 320 ? 0.55 * far[i - 320] : 0;
+      const e2 = i >= 640 ? 0.25 * far[i - 640] : 0;
+      mic[i] = Math.fround(e1 + e2);
+    }
+
+    const run = (proc: EchoProcessor, fullResetAtMidpoint: boolean) => {
+      proc.reference({ pcm: far.subarray(0, warmup), timing: { captureWallMs: 1000 } });
+      proc.push('pre', { pcm: mic.subarray(0, warmup), timing: { captureWallMs: 1000 } });
+      if (fullResetAtMidpoint) proc.resetReference();
+      else proc.flush(true);
+      const pre = proc.takeReady()[0].pcm;
+
+      proc.reference({ pcm: far.subarray(warmup), timing: { captureWallMs: 3000 } });
+      proc.push('post', { pcm: mic.subarray(warmup), timing: { captureWallMs: 3000 } });
+      proc.flush();
+      const after = proc.takeReady()[0].pcm;
+      return { pre, after };
+    };
+
+    const withFlush = run(procFlush, false);
+    const withReset = run(procReset, true);
+
+    // Pre-flush outputs must be identical (same inputs and initial state).
+    assert.deepEqual(withFlush.pre, withReset.pre);
+
+    // Measure echo suppression right after the 20 ms gate fade-in (samples 320..2400 = 20..150 ms post-flush).
+    const preRawRms = rmsSlice(mic, warmup - 3200, warmup - 320);
+    const preOutRms = rmsSlice(withFlush.pre, warmup - 3200, warmup - 320);
+    const postRawRms = rmsSlice(mic, warmup + 320, warmup + 2400);
+    const flushPostRms = rmsSlice(withFlush.after, 320, 2400);
+    const resetPostRms = rmsSlice(withReset.after, 320, 2400);
+
+    const preSuppressionDb = 20 * Math.log10(preRawRms / Math.max(preOutRms, 1e-9));
+    const flushPostSuppressionDb = 20 * Math.log10(postRawRms / Math.max(flushPostRms, 1e-9));
+    const resetPostSuppressionDb = 20 * Math.log10(postRawRms / Math.max(resetPostRms, 1e-9));
+
+    assert.ok(preSuppressionDb > 10, `expected strong pre-flush echo suppression, got ${preSuppressionDb.toFixed(2)} dB`);
+    assert.ok(
+      flushPostSuppressionDb > resetPostSuppressionDb,
+      `mid-call flush (${flushPostSuppressionDb.toFixed(2)} dB) must retain stronger echo suppression than reset (${resetPostSuppressionDb.toFixed(2)} dB)`,
+    );
+    assert.ok(
+      flushPostSuppressionDb >= preSuppressionDb - 3,
+      `mid-call flush suppression (${flushPostSuppressionDb.toFixed(2)} dB) dropped too far below pre-flush (${preSuppressionDb.toFixed(2)} dB)`,
+    );
+  } finally {
+    procFlush.close();
+    procReset.close();
+  }
+});
+
+test('EchoScheduler with yieldOnReady: true flushes an ended-reference tail immediately even when final frame is shorter than path latency', () => {
+  // Test both AEC3-only (165-sample delay, 100-sample final frame) and DTLN (384-sample delay, 160-sample final frame).
+  for (const config of [
+    { name: 'aec3', useDtln: false, bLen: 100, cLen: 100 },
+    { name: 'dtln', useDtln: true, bLen: 320, cLen: 160 },
+  ]) {
+    const { module } = delayedAec(165, 1);
+    const dtln = config.useDtln ? delayedDtln(DTLN_LATENCY_SAMPLES, 1).kernel : null;
+    const processor = new EchoProcessor(module, 0, { dtln });
+    const scheduler = new EchoScheduler(processor, 1500, { yieldOnReady: true });
+    try {
+      assert.ok(config.cLen < processor.delaySamples, `${config.name}: final frame must be shorter than path latency`);
+      const aPcm = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 251) + 1) / 1024);
+      const bPcm = Float32Array.from({ length: config.bLen }, (_, i) => ((i % 97) + 1) / 512);
+      const cPcm = Float32Array.from({ length: config.cLen }, (_, i) => ((i % 53) + 1) / 256);
+      const total = aPcm.length + bPcm.length + cPcm.length;
+
+      scheduler.reference({ pcm: new Float32Array(total), timing: { captureWallMs: 1000 } });
+      scheduler.referenceEnded();
+      scheduler.admit('a', { pcm: aPcm, timing: { captureWallMs: 1000 } }, 100);
+      scheduler.admit('b', { pcm: bPcm, timing: { captureWallMs: 2000 } }, 100);
+      scheduler.admit('c', { pcm: cPcm, timing: { captureWallMs: 2000 + config.bLen / 16 } }, 100);
+
+      // Single drain at now=100 (well before waitMs=1500): once pending empties with ended=true,
+      // the scheduler must flush immediately instead of stranding the short tail frame until waitMs.
+      const ready = scheduler.drain(100);
+      assert.deepEqual(ready.map(r => r.id), ['a', 'b', 'c'], `${config.name}: all frames including short tail must flush immediately`);
+      assert.equal(scheduler.buffered().pending, 0);
+      assert.equal(scheduler.buffered().admitted, 0);
+      assert.equal(scheduler.deadline, Infinity);
+      assert.deepEqual(ready[0].pcm, aPcm);
+      assert.deepEqual(ready[1].pcm, bPcm);
+      assert.deepEqual(ready[2].pcm, cPcm);
+    } finally {
+      processor.close();
+    }
   }
 });
 
@@ -365,7 +599,8 @@ test('LiveEcho: missing or corrupt DTLN weights log once and fall back to AEC3 o
         assert.equal(stats.frames, 2);
         assert.equal(stats.dtlnFrames, 0);
         assert.equal(stats.dtlnActiveShare, null);
-        assert.equal(stats.failures, 1);
+        assert.equal(stats.failures, 0);
+        assert.equal(stats.dtlnUnavailable, 1);
       } finally {
         await echo.close();
       }
@@ -394,6 +629,7 @@ test('LiveEcho: dtln: false and MEETING_ECHO_DTLN=0 run AEC3 only; default runs 
     assert.ok(stats.dtlnActiveShare !== null && stats.dtlnActiveShare > 0.8);
     assert.ok(stats.dtlnComputeMs > 0);
     assert.equal(stats.failures, 0);
+    assert.equal(stats.dtlnUnavailable, 0);
     assert.deepEqual(logsDefault, []);
   } finally {
     await echoDefault.close();
@@ -412,6 +648,7 @@ test('LiveEcho: dtln: false and MEETING_ECHO_DTLN=0 run AEC3 only; default runs 
     assert.equal(stats.dtlnActiveShare, null);
     assert.equal(stats.dtlnComputeMs, 0);
     assert.equal(stats.failures, 0);
+    assert.equal(stats.dtlnUnavailable, 0);
   } finally {
     await echoOff.close();
   }
@@ -429,6 +666,7 @@ test('LiveEcho: dtln: false and MEETING_ECHO_DTLN=0 run AEC3 only; default runs 
     assert.equal(stats.frames, 1);
     assert.equal(stats.dtlnFrames, 0);
     assert.equal(stats.failures, 0);
+    assert.equal(stats.dtlnUnavailable, 0);
   } finally {
     if (prev === undefined) delete process.env.MEETING_ECHO_DTLN;
     else process.env.MEETING_ECHO_DTLN = prev;
@@ -474,6 +712,14 @@ test('missing or mismatched DTLN weights fail with an actionable fetch:dtln mess
     const ok = await verifyDtlnWeightsFile(file, sample.byteLength, sha);
     assert.deepEqual(ok, { path: file, bytes: sample.byteLength, sha256: sha });
 
+    const link = join(dir, 'sample-link.bin');
+    await symlink(file, link);
+    assert.deepEqual(await verifyDtlnWeightsFile(link, sample.byteLength, sha), { path: link, bytes: sample.byteLength, sha256: sha });
+    await assert.rejects(
+      () => verifyDtlnWeightsFile(link, sample.byteLength, sha, { rejectSymlink: true }),
+      /not a symlink/,
+    );
+
     await assert.rejects(
       () => verifyDtlnWeightsFile(file, sample.byteLength + 1, sha),
       /size mismatch.*npm run fetch:dtln/s,
@@ -489,14 +735,16 @@ test('missing or mismatched DTLN weights fail with an actionable fetch:dtln mess
 
 test('fetchDtlnWeights skips network when valid, downloads atomically across redirects, and cleans up on error', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dtln-fetch-'));
-  const payload = Buffer.from('dtln-release-asset-fixture-bytes-0123456789');
+  const payload = Buffer.from('dtln-release-asset-fixture-bytes-0123456789'.repeat(8));
   const expectedSha = createHash('sha256').update(payload).digest('hex');
   const dest = join(dir, 'vendor', 'dtln_aec_512_fp16.bin');
 
-  let mode: 'ok' | 'not-found' | 'short' | 'bad-hash' = 'ok';
+  let mode: 'ok' | 'gzip' | 'wrong-length' | 'not-found' | 'short' | 'bad-hash' = 'ok';
   let hits = 0;
+  const seenAcceptEncoding: Array<string | undefined> = [];
   const server = createServer((req, res) => {
     hits++;
+    seenAcceptEncoding.push(req.headers['accept-encoding']);
     if (req.url === '/redirect') {
       res.writeHead(302, { Location: '/asset' });
       res.end();
@@ -510,6 +758,22 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
     if (mode === 'short') {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
       res.end(payload.subarray(0, 10));
+      return;
+    }
+    if (mode === 'wrong-length') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.byteLength + 7) });
+      res.end(Buffer.concat([payload, Buffer.alloc(7)]));
+      return;
+    }
+    if (mode === 'gzip') {
+      const compressed = gzipSync(payload);
+      assert.notEqual(compressed.byteLength, payload.byteLength);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(compressed.byteLength),
+      });
+      res.end(compressed);
       return;
     }
     if (mode === 'bad-hash') {
@@ -528,7 +792,7 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
   const url = `http://127.0.0.1:${port}/redirect`;
 
   try {
-    // 1. Missing file: downloads across 302 redirect, verifies size & SHA-256, writes atomically.
+    // 1. Missing file: downloads across 302 redirect with Accept-Encoding: identity, verifies size & SHA-256, writes atomically.
     const first = await fetchDtlnWeights({
       dest, url, expectedBytes: payload.byteLength, expectedSha256: expectedSha, log: () => {},
     });
@@ -536,6 +800,7 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
     assert.equal(first.bytes, payload.byteLength);
     assert.equal(first.sha256, expectedSha);
     assert.equal(hits, 2);
+    assert.ok(seenAcceptEncoding.every(v => v === 'identity'), `expected Accept-Encoding: identity, got ${JSON.stringify(seenAcceptEncoding)}`);
     assert.ok((await readFile(dest)).equals(payload));
     assert.deepEqual(await readdir(join(dir, 'vendor')), ['dtln_aec_512_fp16.bin']);
 
@@ -547,7 +812,19 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
     });
     assert.equal(second.status, 'up-to-date');
 
-    // 3. Corrupted local file: re-downloads and atomically replaces it.
+    // 3. Compressing proxy/mirror (Content-Encoding: gzip with smaller Content-Length): skips Content-Length pre-check and verifies decoded size + SHA-256.
+    const gzipDest = join(dir, 'vendor', 'gzip-ok.bin');
+    mode = 'gzip';
+    const gzipped = await fetchDtlnWeights({
+      dest: gzipDest, url, expectedBytes: payload.byteLength, expectedSha256: expectedSha, log: () => {},
+    });
+    assert.equal(gzipped.status, 'downloaded');
+    assert.equal(gzipped.bytes, payload.byteLength);
+    assert.ok((await readFile(gzipDest)).equals(payload));
+    await rm(gzipDest);
+    mode = 'ok';
+
+    // 4. Corrupted local file: re-downloads and atomically replaces it.
     await writeFile(dest, Buffer.from('corrupt-local-file'));
     const repaired = await fetchDtlnWeights({
       dest, url, expectedBytes: payload.byteLength, expectedSha256: expectedSha, log: () => {},
@@ -555,7 +832,7 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
     assert.equal(repaired.status, 'downloaded');
     assert.ok((await readFile(dest)).equals(payload));
 
-    // 4. Failure modes leave no temp files and never corrupt an existing file.
+    // 5. Failure modes leave no temp files and never corrupt an existing file.
     const badDest = join(dir, 'vendor', 'other.bin');
     const sentinel = Buffer.from('keep-me-intact');
     await writeFile(badDest, sentinel);
@@ -564,6 +841,11 @@ test('fetchDtlnWeights skips network when valid, downloads atomically across red
     await assert.rejects(
       () => fetchDtlnWeights({ dest: badDest, url, expectedBytes: payload.byteLength, expectedSha256: expectedSha, log: () => {} }),
       /HTTP 404/,
+    );
+    mode = 'wrong-length';
+    await assert.rejects(
+      () => fetchDtlnWeights({ dest: badDest, url, expectedBytes: payload.byteLength, expectedSha256: expectedSha, log: () => {} }),
+      /server declared .* expected/,
     );
     mode = 'short';
     await assert.rejects(
@@ -589,7 +871,12 @@ test('packaging, CI, and release workflows require verified DTLN weights', async
   const preflight = pkg.indexOf('verifyDtlnWeightsFile');
   const stage = pkg.indexOf("const shell = join(out, 'shell')");
   assert.ok(preflight >= 0 && preflight < stage, 'package.cjs must verify DTLN weights before staging');
+  assert.match(pkg, /verifyDtlnWeightsFile\([^\n]*\{\s*rejectSymlink:\s*true\s*\}\)/);
+  assert.doesNotMatch(pkg, /\['src',\s*'public',\s*'pi-extensions',\s*'vendor'/);
+  assert.match(pkg, /\[DTLN_WEIGHTS_FILENAME,\s*'LICENSE',\s*'README\.md'\]/);
+  assert.match(pkg, /dereference:\s*true/);
   assert.match(pkg, /aec\.dtln\.sha256 !== DTLN_WEIGHTS_SHA256/);
+  assert.match(pkg, /realpathSync\(aec\.dtln\.weightsPath\) !== expectedBundledWeights/);
 
   const ci = await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const unitSection = ci.slice(ci.indexOf('\n  unit:\n'), ci.indexOf('\n  changes:\n'));

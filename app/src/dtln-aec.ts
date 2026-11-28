@@ -1,7 +1,7 @@
 // Streaming DTLN-aec 512 inference in TypeScript + inline WebAssembly SIMD128 matvec kernel.
 // Zero runtime dependencies; runs inside the owned echo worker thread.
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 export const DTLN_BLOCK_LEN = 512;
@@ -29,14 +29,20 @@ export function defaultDtlnWeightsPath(): string {
   return fileURLToPath(new URL(`../vendor/dtln-aec/${DTLN_WEIGHTS_FILENAME}`, import.meta.url));
 }
 
+export type VerifyDtlnWeightsOptions = {
+  /** Reject symbolic links via lstat() (used by packaging to prevent shipping dangling symlinks). */
+  rejectSymlink?: boolean;
+};
+
 export async function verifyDtlnWeightsFile(
   weightsPath = defaultDtlnWeightsPath(),
   expectedBytes = DTLN_WEIGHTS_BYTES,
   expectedSha256 = DTLN_WEIGHTS_SHA256,
+  options: VerifyDtlnWeightsOptions = {},
 ): Promise<{ path: string; bytes: number; sha256: string }> {
   let info;
   try {
-    info = await stat(weightsPath);
+    info = options.rejectSymlink ? await lstat(weightsPath) : await stat(weightsPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error(
@@ -45,6 +51,9 @@ export async function verifyDtlnWeightsFile(
       );
     }
     throw error;
+  }
+  if (info.isSymbolicLink()) {
+    throw new Error(`DTLN weights path must be a regular file, not a symlink: ${weightsPath}.`);
   }
   if (!info.isFile()) {
     throw new Error(`DTLN weights path is not a regular file: ${weightsPath}.`);

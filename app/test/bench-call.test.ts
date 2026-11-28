@@ -341,34 +341,39 @@ test('aec3 uses the echo mix, validates in results with DTLN stats, and renders 
   assert.deepEqual(aec3Mix.call, echoMix.call);
   assert.equal(aec3Mix.room.condition, 'aec3');
 
-  const withDtln = (run: CallFile, dtlnFrames: number, dtlnActiveShare: number | null, dtlnComputeMs: number | null): CallFile => ({
+  const withDtln = (run: CallFile, dtlnFrames: number, dtlnActiveShare: number | null, dtlnComputeMs: number | null, dtlnUnavailable = 0): CallFile => ({
     ...run,
-    pairs: run.pairs.map(p => ({ ...p, aec: { ...p.aec, dtlnFrames, dtlnActiveShare, dtlnComputeMs } })),
-    totals: { ...run.totals, aec: { ...run.totals.aec, dtlnFrames, dtlnComputeMs: dtlnComputeMs ?? 0 } },
+    pairs: run.pairs.map(p => ({ ...p, aec: { ...p.aec, dtlnFrames, dtlnActiveShare, dtlnComputeMs, dtlnUnavailable } })),
+    totals: { ...run.totals, aec: { ...run.totals.aec, dtlnFrames, dtlnComputeMs: dtlnComputeMs ?? 0, dtlnUnavailable } },
   });
   const echoRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'echo', {
     ...score,
     doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 0.5, hits: 2, substitutions: 2, deletions: 0, insertions: 0 } },
-  }), 68, 0.58, 4200);
-  const aec3Run = withDtln(callRun('2026-01-02T00:00:00Z', null, 'aec3', score), 0, null, 0);
+  }), 68, 0.58, 4200, 0);
+  const aec3Run = withDtln(callRun('2026-01-02T00:00:00Z', null, 'aec3', score), 0, null, 0, 0);
   const controlRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'control', {
     ...score,
     doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 0.25, hits: 3, substitutions: 1, deletions: 0, insertions: 0 } },
-  }), 68, 0.58, 4100);
+  }), 0, null, 0, 1);
   const rawRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'raw', {
     ...score,
     doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 1, hits: 0, substitutions: 4, deletions: 0, insertions: 0 } },
-  }), 0, null, null);
+  }), 0, null, null, 0);
 
   const parsed = parseResult(JSON.parse(JSON.stringify(aec3Run)));
   assert.equal(parsed.kind === 'call' && parsed.condition.mode, 'aec3');
+  const parsedUnavailable = parseResult(JSON.parse(JSON.stringify(controlRun)));
+  assert.equal(parsedUnavailable.kind === 'call' && parsedUnavailable.pairs[0].aec.dtlnUnavailable, 1);
+  assert.equal(parsedUnavailable.kind === 'call' && parsedUnavailable.pairs[0].aec.failures, 0);
+  assert.equal(parsedUnavailable.kind === 'call' && parsedUnavailable.totals.aec.dtlnUnavailable, 1);
   assert.match(resultPath('/tmp/unused', 'call-aec3', new Date('2026-01-02T00:00:00Z')), /call-aec3-2026-01-02/);
 
   const doc = '<!-- bench:begin -->\n<!-- bench:end -->\n<!-- bench-call:begin -->\n<!-- bench-call:end -->\n';
   const out = renderBench(doc, [echoRun, aec3Run, controlRun, rawRun]);
   assert.match(out, /### Call cohort 2 — with echo, AEC3 only/);
-  assert.match(out, /\| Through DTLN \| DTLN active \| DTLN compute \|/);
-  assert.match(out, /\| 68 \| 58\.00% \| 4200 ms \|/);
+  assert.match(out, /\| Through DTLN \| DTLN active \| DTLN compute \| DTLN unavailable \|/);
+  assert.match(out, /\| 68 \| 58\.00% \| 4200 ms \| 0 \|/);
+  assert.match(out, /\| 0 \| n\/a \| 0 ms \| 1 \| 99\.00% \| 1000 ms \| 1040 ms \| 0 \| 0 \|/);
   assert.match(out, /### Echo against aec3, control and raw 1 \(call cohorts 1, 2, 3 and 4\)/);
   assert.match(out, /Median double-talk echo-minus-aec3 difference across 1 eligible run: -25\.00 pts/);
 });

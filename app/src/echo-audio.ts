@@ -15,7 +15,7 @@ export type EchoOptions = { leadMs?: number; waitMs?: number; deadlineMs?: numbe
 const monotonic = (options: EchoOptions) => options.clock?.() ?? performance.now();
 export type EchoStats = {
   frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number;
-  dtlnFrames: number; dtlnSamples: number; dtlnActiveSamples: number; dtlnActiveShare: number | null; dtlnComputeMs: number;
+  dtlnFrames: number; dtlnSamples: number; dtlnActiveSamples: number; dtlnActiveShare: number | null; dtlnComputeMs: number; dtlnUnavailable: number;
 };
 const floats = (pcm: Buffer) => new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
 type Job = { raw: Buffer; resolve: (pcm: Buffer) => void; timer: NodeJS.Timeout; at: number };
@@ -136,7 +136,7 @@ export class LiveEcho {
   private expiry: NodeJS.Timeout | undefined;
   private totals: EchoStats = {
     frames: 0, samples: 0, missingSamples: 0, computeMs: 0, delayMs: 0, maxDelayMs: 0, failures: 0,
-    dtlnFrames: 0, dtlnSamples: 0, dtlnActiveSamples: 0, dtlnActiveShare: null, dtlnComputeMs: 0,
+    dtlnFrames: 0, dtlnSamples: 0, dtlnActiveSamples: 0, dtlnActiveShare: null, dtlnComputeMs: 0, dtlnUnavailable: 0,
   };
   private options: EchoOptions;
   constructor(options: EchoOptions = {}) {
@@ -268,7 +268,7 @@ export class LiveEcho {
         this.totals.dtlnComputeMs += message.dtlnComputeMs ?? 0;
         if ([...this.references.get(meetingId)?.sources.values() ?? []].some(item => !item.ended)) this.missing(activeRecord, message.missingSamples, 'uncovered render samples');
       }, reason => {
-        this.totals.failures++;
+        this.totals.dtlnUnavailable++;
         this.warnDtln(activeRecord, reason);
       });
       entry = { meetingId, source: selected.source, session, record }; this.sessions.set(source, entry);

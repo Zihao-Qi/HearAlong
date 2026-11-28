@@ -272,7 +272,7 @@ async function runPair(index: number, pair: CallPair, condition: CallCondition, 
   const report = existsSync(join(directory, 'rehearsal.json')) ? JSON.parse(await readFile(join(directory, 'rehearsal.json'), 'utf8')) as {
     url?: string; reason?: string; errors?: string[]; startedAt?: number | null; meetingId?: string; failedChunks?: number; unfinishedChunks?: number;
     echo?: { frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number;
-      dtlnFrames?: number; dtlnSamples?: number; dtlnActiveSamples?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number } | null;
+      dtlnFrames?: number; dtlnSamples?: number; dtlnActiveSamples?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number; dtlnUnavailable?: number } | null;
   } : {};
   if (report.url && new URL(report.url).port === '4318') failure ??= 'The run bound port 4318. It must use an ephemeral port.';
   if (report.reason && report.reason !== 'audio ended') failure ??= `Rehearsal ended: ${report.reason}.`;
@@ -313,6 +313,7 @@ async function runPair(index: number, pair: CallPair, condition: CallCondition, 
     dtlnFrames: echo?.dtlnFrames ?? 0,
     dtlnActiveShare: echo?.dtlnActiveShare ?? null,
     dtlnComputeMs: echo ? echo.dtlnComputeMs ?? 0 : null,
+    dtlnUnavailable: echo?.dtlnUnavailable ?? 0,
   };
   const lag = lagOf({ me: meLags, them: themLags }), diag = lagOf(diagnostic);
   // Call audio played before the helper started is never sent. The far speaker's first utterance starts 0.3 s into the first block,
@@ -390,7 +391,8 @@ async function main(): Promise<void> {
         pairs: finished.length, score: sumCallScores(finished.map(pair => pair.score)),
         lag: lagOf(run.pooled), diagnostic: lagOf(run.pooledDiagnostic), afterStop: { me: sum(pair => pair.afterStop.me), them: sum(pair => pair.afterStop.them) },
         aec: { micFrames: sum(pair => pair.aec.micFrames), aecFrames: sum(pair => pair.aec.aecFrames), failures: sum(pair => pair.aec.failures), notices: sum(pair => pair.aec.notices.length),
-          dtlnFrames: sum(pair => pair.aec.dtlnFrames ?? 0), dtlnComputeMs: sum(pair => pair.aec.dtlnComputeMs ?? 0) },
+          dtlnFrames: sum(pair => pair.aec.dtlnFrames ?? 0), dtlnComputeMs: sum(pair => pair.aec.dtlnComputeMs ?? 0),
+          dtlnUnavailable: sum(pair => pair.aec.dtlnUnavailable ?? 0) },
       },
     };
     const output = resultPath(results, `call-${condition}`, started);

@@ -117,10 +117,10 @@ function renderCallRuns(runs: CallFile[]): string {
       aggregate('Me final p50', finished.filter(r => r.totals.lag.me.final.n).map(r => r.totals.lag.me.final.p50), formatLagValue),
       aggregate('Them preview p50', finished.filter(r => r.totals.lag.them.preview.n).map(r => r.totals.lag.them.preview.p50), formatLagValue),
       aggregate('Them final p50', finished.filter(r => r.totals.lag.them.final.n).map(r => r.totals.lag.them.final.p50), formatLagValue));
-    const hasDtln = group.some(run => run.pairs.some(pair => pair.aec.dtlnFrames !== undefined));
-    lines.push('', '#### Echo cancellation', '', 'From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.', '', ...markdownTable(
+    const hasDtln = group.some(run => run.pairs.some(pair => pair.aec.dtlnFrames !== undefined || pair.aec.dtlnUnavailable !== undefined));
+    lines.push('', '#### Echo cancellation', '', 'From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.', '', ...markdownTable(
       hasDtln
-        ? ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Through DTLN', 'DTLN active', 'DTLN compute', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices']
+        ? ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Through DTLN', 'DTLN active', 'DTLN compute', 'DTLN unavailable', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices']
         : ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices'],
       group.flatMap(run => run.pairs.map(pair => {
         const off = run.condition.mode === 'raw';
@@ -130,6 +130,7 @@ function renderCallRuns(runs: CallFile[]): string {
           dtlnOff ? 'off' : (pair.aec.dtlnFrames ?? 0),
           dtlnOff ? 'off' : (pair.aec.dtlnActiveShare === null || pair.aec.dtlnActiveShare === undefined ? 'n/a' : formatPercent(pair.aec.dtlnActiveShare)),
           dtlnOff ? 'off' : (pair.aec.dtlnComputeMs === null || pair.aec.dtlnComputeMs === undefined ? 'n/a' : `${Math.round(pair.aec.dtlnComputeMs)} ms`),
+          dtlnOff ? 'off' : (pair.aec.dtlnUnavailable ?? 0),
         ] : [];
         return [...base, ...dtlnCols,
           off ? 'off' : (pair.aec.referenceCoverage === null ? 'n/a' : formatPercent(pair.aec.referenceCoverage)),
