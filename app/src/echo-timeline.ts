@@ -7,6 +7,8 @@ import { FarEndGate, type FarEndGateOptions } from './echo-gate.ts';
 export const ECHO_RATE = 16_000;
 export const ECHO_BLOCK = 160;
 export const ECHO_FADE = 80; // <=5 ms, blending raw and cleaned values of the SAME input sample.
+export const ECHO_FULL_RESET_GAP_MS = 2000; // wall-clock jump or missing-reference stretch longer than this resets DTLN + gate
+const ECHO_FULL_RESET_GAP_SAMPLES = ECHO_FULL_RESET_GAP_MS * (ECHO_RATE / 1000);
 const DTLN_PRE_ROLL = 512; // 32 ms (one full STFT window) fed when waking DTLN from idle.
 export type TimedAudio = { pcm: Float32Array; timing?: CaptureTiming };
 export type AudioSpan = { wallMs: number; pcm: Float32Array };
@@ -120,6 +122,8 @@ export class EchoProcessor {
   private processed = 0;
   private fadeOutAt = Infinity;
   private lastEndMs: number | null = null;
+  private lastCoveredEndMs: number | null = null;
+  private missingStretchSamples = 0;
   constructor(module: EchoModule, leadMs: number, options: EchoProcessorOptions = {}) {
     this.module = module;
     this.leadMs = leadMs;
@@ -143,11 +147,28 @@ export class EchoProcessor {
     this.dtlnComputeMs = 0;
     return ms;
   }
+  private resetFullState() {
+    this.dtln?.reset();
+    this.gate.reset();
+    this.lastEndMs = null;
+    this.lastCoveredEndMs = null;
+    this.missingStretchSamples = 0;
+  }
   reference(audio: TimedAudio) {
     let frame: AudioSpan[] = [];
+    let fullReset = false;
     for (const span of audioSpans(audio, this.leadMs)) {
-      if (span.wallMs < this.referenceEndMs - 50) { this.referenceFrames = []; frame = []; }
+      if (span.wallMs < this.referenceEndMs - 50) {
+        this.referenceFrames = []; frame = [];
+        fullReset = true;
+      } else if (Number.isFinite(this.referenceEndMs) && span.wallMs - this.referenceEndMs > ECHO_FULL_RESET_GAP_MS) {
+        fullReset = true;
+      }
       frame.push(span); this.referenceEndMs = span.wallMs + span.pcm.length / 16;
+    }
+    if (fullReset) {
+      this.flush(true);
+      this.resetFullState();
     }
     this.referenceFrames.push(frame);
     if (this.referenceFrames.length > 10) this.referenceFrames.shift();
@@ -155,8 +176,7 @@ export class EchoProcessor {
   }
   resetReference() {
     this.flush(true);
-    this.dtln?.reset();
-    this.gate.reset();
+    this.resetFullState();
     this.referenceFrames = []; this.spans = []; this.referenceEndMs = -Infinity;
   }
   open(id: string, raw: Float32Array) {
@@ -167,18 +187,37 @@ export class EchoProcessor {
   append(id: string, offset: number, pcm: Float32Array, wallMs: number | null, allowReference = true) {
     const frame = this.byId.get(id);
     if (!frame || offset !== frame.appended || offset + pcm.length > frame.raw.length) throw new Error('AEC input sample order changed.');
-    if (wallMs !== null && this.lastEndMs !== null && Math.abs(wallMs - this.lastEndMs) > 50) this.flush(true);
+    if (wallMs !== null && this.lastEndMs !== null) {
+      const gapMs = Math.abs(wallMs - this.lastEndMs);
+      if (gapMs > 50) {
+        this.flush(true);
+        if (gapMs > ECHO_FULL_RESET_GAP_MS) this.resetFullState();
+      }
+    }
     for (let pos = 0; pos < pcm.length;) {
       const count = Math.min(ECHO_BLOCK - this.used, pcm.length - pos);
-      const reference = allowReference && wallMs !== null ? referenceBlock(this.spans, wallMs + pos / 16, count) : null;
+      const chunkWallMs = wallMs === null ? null : wallMs + pos / 16;
+      const reference = allowReference && chunkWallMs !== null ? referenceBlock(this.spans, chunkWallMs, count) : null;
       if (!reference || reference.missing) {
         this.flush(true); // Drain the delayed clean prefix BEFORE switching to same-position raw samples.
+        const prevMissing = this.missingStretchSamples;
+        this.missingStretchSamples += count;
+        if (prevMissing <= ECHO_FULL_RESET_GAP_SAMPLES && this.missingStretchSamples > ECHO_FULL_RESET_GAP_SAMPLES) {
+          this.resetFullState();
+          this.missingStretchSamples = prevMissing + count;
+        }
         frame.written += count; frame.missingSamples += count;
       } else {
+        if (this.lastCoveredEndMs !== null && Math.abs(chunkWallMs! - this.lastCoveredEndMs) > ECHO_FULL_RESET_GAP_MS) {
+          this.flush(true);
+          this.resetFullState();
+        }
+        this.missingStretchSamples = 0;
         this.aec ??= new this.module.AEC3(48_000, 1, 1);
         this.targets.push({ frame, offset: offset + pos, start: this.inputCount, count });
         this.input.set(pcm.subarray(pos, pos + count), this.used); this.render.set(reference.pcm.subarray(0, count), this.used);
         this.used += count; this.inputCount += count;
+        this.lastCoveredEndMs = chunkWallMs! + count / 16;
         if (this.used === ECHO_BLOCK) this.block();
       }
       pos += count;

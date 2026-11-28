@@ -6,11 +6,12 @@ export const GATE_FRAME_MS = 10;
 export const GATE_FADE_MS = 20;
 export const GATE_HANGOVER_MS = 300;
 export const GATE_THRESHOLD_DB = -30;
-export const GATE_NOISE_FLOOR_RMS = 1e-4; // -80 dBFS absolute minimum threshold
+export const GATE_NOISE_FLOOR_RMS = 1e-3; // -60 dBFS absolute minimum threshold (rejects steady -66 dBFS hiss)
 export const GATE_NOISE_MARGIN_DB = 10;
+export const GATE_NOISE_CAP_DB = -20; // cap tracked noise floor at speechLevel - 20 dB
 export const GATE_SPEECH_ATTACK_MS = 50;
-export const GATE_SPEECH_RELEASE_MS = 1500;
-export const GATE_NOISE_WINDOW_MS = 1000;
+export const GATE_SPEECH_RELEASE_MS = 1000; // ~8.7 dB/s release (recovers -3 dBFS chime -> -45 dBFS speech in ~1.4 s)
+export const GATE_NOISE_WINDOW_MS = 6000; // 6 s minimum-statistics window
 export const GATE_NOISE_DOWN_MS = 50;
 export const GATE_NOISE_RISE_DB_PER_SEC = 8;
 
@@ -21,6 +22,7 @@ export type FarEndGateOptions = {
   thresholdDb?: number;
   noiseFloorRms?: number;
   noiseMarginDb?: number;
+  noiseCapDb?: number;
   speechAttackMs?: number;
   speechReleaseMs?: number;
   noiseWindowMs?: number;
@@ -34,6 +36,7 @@ export class FarEndGate {
   readonly thresholdFactor: number;
   readonly noiseFloorRms: number;
   readonly noiseMarginFactor: number;
+  readonly noiseCapFactor: number;
   readonly fadeSamples: number;
   private readonly fadeStep: number;
   private readonly speechAttackAlpha: number;
@@ -57,6 +60,7 @@ export class FarEndGate {
     const hangoverMs = options.hangoverMs ?? GATE_HANGOVER_MS;
     const thresholdDb = options.thresholdDb ?? GATE_THRESHOLD_DB;
     const noiseMarginDb = options.noiseMarginDb ?? GATE_NOISE_MARGIN_DB;
+    const noiseCapDb = options.noiseCapDb ?? GATE_NOISE_CAP_DB;
     const speechAttackMs = options.speechAttackMs ?? GATE_SPEECH_ATTACK_MS;
     const speechReleaseMs = options.speechReleaseMs ?? GATE_SPEECH_RELEASE_MS;
     const noiseWindowMs = options.noiseWindowMs ?? GATE_NOISE_WINDOW_MS;
@@ -67,6 +71,7 @@ export class FarEndGate {
     if (!Number.isFinite(frameMs) || frameMs <= 0) throw new Error(`Invalid gate frameMs: ${frameMs}`);
     if (!Number.isFinite(hangoverMs) || hangoverMs < 0) throw new Error(`Invalid gate hangoverMs: ${hangoverMs}`);
     if (!Number.isFinite(fadeMs) || fadeMs < 0) throw new Error(`Invalid gate fadeMs: ${fadeMs}`);
+    if (!Number.isFinite(noiseCapDb) || noiseCapDb > 0) throw new Error(`Invalid gate noiseCapDb: ${noiseCapDb}`);
     if (!Number.isFinite(speechAttackMs) || speechAttackMs <= 0) throw new Error(`Invalid gate speechAttackMs: ${speechAttackMs}`);
     if (!Number.isFinite(speechReleaseMs) || speechReleaseMs <= 0) throw new Error(`Invalid gate speechReleaseMs: ${speechReleaseMs}`);
     if (!Number.isFinite(noiseWindowMs) || noiseWindowMs <= 0) throw new Error(`Invalid gate noiseWindowMs: ${noiseWindowMs}`);
@@ -77,6 +82,7 @@ export class FarEndGate {
     this.thresholdFactor = 10 ** (thresholdDb / 20);
     this.noiseFloorRms = options.noiseFloorRms ?? GATE_NOISE_FLOOR_RMS;
     this.noiseMarginFactor = 10 ** (noiseMarginDb / 20);
+    this.noiseCapFactor = 10 ** (noiseCapDb / 20);
     this.fadeSamples = Math.max(1, Math.round(sampleRate * fadeMs / 1000));
     this.fadeStep = 1 / this.fadeSamples;
 
@@ -109,6 +115,17 @@ export class FarEndGate {
     const threshold = Math.max(this.noiseFloorRms, speechThreshold, noiseThreshold);
     const aboveThreshold = rms > threshold;
 
+    let active: boolean;
+    if (aboveThreshold) {
+      this.hangRemaining = this.hangFrames;
+      active = true;
+    } else if (this.hangRemaining > 0) {
+      this.hangRemaining--;
+      active = true;
+    } else {
+      active = false;
+    }
+
     // Cap tracker input at 0 dBFS (1.0 RMS) so clipped/overshooting bursts keep bounded recovery time.
     const trackedRms = Math.min(rms, 1);
 
@@ -116,18 +133,26 @@ export class FarEndGate {
     this.windowPos = (this.windowPos + 1) % this.minWindowFrames;
     if (this.windowCount < this.minWindowFrames) this.windowCount++;
 
+    // Minimum-statistics noise floor tracker:
+    // - Tracks down quickly when quieter audio arrives.
+    // - Never rises while the gate is active or in hangover (prevents creep into steady music/dense speech).
+    // - Caps upward tracking at speechLevel - 20 dB so noiseThreshold never overtakes speech.
     if (trackedRms < this.noiseLevel) {
       this.noiseLevel = Math.max(
         this.minNoiseState,
         this.noiseLevel + (trackedRms - this.noiseLevel) * this.noiseDownAlpha,
       );
-    } else if (this.windowCount === this.minWindowFrames) {
+    } else if (!active && this.windowCount === this.minWindowFrames) {
       let windowMin = this.windowRms[0];
       for (let i = 1; i < this.minWindowFrames; i++) {
         if (this.windowRms[i] < windowMin) windowMin = this.windowRms[i];
       }
-      if (windowMin > this.noiseLevel) {
-        this.noiseLevel = Math.min(windowMin, this.noiseLevel * this.noiseUpFactor);
+      const noiseCap = this.speechLevel > 0
+        ? Math.max(this.minNoiseState, this.speechLevel * this.noiseCapFactor)
+        : windowMin;
+      const targetNoise = Math.min(windowMin, noiseCap);
+      if (targetNoise > this.noiseLevel) {
+        this.noiseLevel = Math.min(targetNoise, this.noiseLevel * this.noiseUpFactor);
       }
     }
 
@@ -137,15 +162,7 @@ export class FarEndGate {
       this.speechLevel = this.speechLevel * this.speechReleaseDecay + trackedRms * (1 - this.speechReleaseDecay);
     }
 
-    if (aboveThreshold) {
-      this.hangRemaining = this.hangFrames;
-      return true;
-    }
-    if (this.hangRemaining > 0) {
-      this.hangRemaining--;
-      return true;
-    }
-    return false;
+    return active;
   }
 
   /** Crossfade one aligned sample between AEC3 (`targetActive=false`) and DTLN-aec (`targetActive=true`). */

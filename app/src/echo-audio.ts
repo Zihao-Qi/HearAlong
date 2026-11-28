@@ -213,6 +213,7 @@ export class LiveEcho {
       reference = { source, audio: [], lastAt: this.now(), endMs: -Infinity, ended: false, timed: false };
       meeting.sources.set(source, reference);
     }
+    const wasEnded = reference.ended;
     reference.lastAt = this.now(); reference.ended = false; reference.timed = Boolean(timing);
     if (!timing) {
       reference.audio = []; reference.endMs = -Infinity;
@@ -225,7 +226,7 @@ export class LiveEcho {
     }
     const audio = { pcm: floats(pcm), timing };
     const spans = audioSpans(audio);
-    if (spans.some((span, i) => span.wallMs < (i ? spans[i - 1].wallMs + spans[i - 1].pcm.length / 16 : reference.endMs) - 50)) reference.audio = [];
+    if (wasEnded || spans.some((span, i) => span.wallMs < (i ? spans[i - 1].wallMs + spans[i - 1].pcm.length / 16 : reference.endMs) - 50)) reference.audio = [];
     reference.audio.push(audio); if (reference.audio.length > 10) reference.audio.shift();
     reference.endMs = audioEnd(audio);
     this.select(meeting);

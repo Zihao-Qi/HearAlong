@@ -168,18 +168,19 @@ test('FarEndGate: threshold, 300 ms hangover, causality, and 20 ms raised-cosine
   const gate = new FarEndGate();
   const block = (rms: number) => new Float32Array(160).fill(rms);
 
-  // Below -80 dBFS noise floor stays off.
+  // Below -60 dBFS noise floor stays off.
   assert.equal(gate.detectBlock(block(0)), false);
   assert.equal(gate.detectBlock(block(5e-5)), false);
+  assert.equal(gate.detectBlock(block(5e-4)), false);
 
   // Feed 15 frames (150 ms) at 0.06 RMS so relative threshold (~0.0018) engages.
   for (let i = 0; i < 15; i++) assert.equal(gate.detectBlock(block(0.06)), true);
   assert.ok(gate.speechRms > 0.05 && gate.speechRms <= 0.06);
 
-  // Drop to 0.001 RMS (above noise floor 1e-4, but below -30 dB relative threshold 0.001897).
+  // Drop to 0.0012 RMS (above -60 dBFS noise floor 1e-3, but below -30 dB relative threshold ~0.0018).
   // Must stay ON for exactly 30 hangover frames (300 ms), then turn OFF on frame 31.
-  for (let i = 0; i < 30; i++) assert.equal(gate.detectBlock(block(0.001)), true, `hangover frame ${i}`);
-  assert.equal(gate.detectBlock(block(0.001)), false, 'hangover must expire after 300 ms');
+  for (let i = 0; i < 30; i++) assert.equal(gate.detectBlock(block(0.0012)), true, `hangover frame ${i}`);
+  assert.equal(gate.detectBlock(block(0.0012)), false, 'hangover must expire after 300 ms');
 
   // Signal above relative threshold (0.01 RMS) turns ON immediately.
   assert.equal(gate.detectBlock(block(0.01)), true);
@@ -315,6 +316,83 @@ test('FarEndGate handles clipped bursts and does not clip continuous modulated s
     if (speechGate.detectBlock(voice.subarray(pos, pos + 160))) activeBlocks++;
   }
   assert.equal(activeBlocks, 500, '300 ms hangover + bounded noise tracker must not clip modulated speech');
+});
+
+test('FarEndGate stays ON for 60 s steady music (-20/-40 dBFS) and dense speech (8 dB dips), rejects -66 dBFS hiss, and recovers from -3 dBFS chime to -45 dBFS speech within ~1.5 s', () => {
+  const db = (x: number) => 10 ** (x / 20);
+  const runSim = (level: (t: number) => number, secs: number) => {
+    let seed = 3;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    const gate = new FarEndGate({ sampleRate: 16_000 });
+    const initialNoise = gate.noiseRms;
+    const total = secs * 100;
+    let active = 0;
+    const decisions = new Uint8Array(total);
+    for (let f = 0; f < total; f++) {
+      const blk = new Float32Array(160);
+      const amp = level(f / 100);
+      for (let i = 0; i < 160; i++) blk[i] = amp * (rnd() * 2 - 1) * Math.sqrt(3);
+      const on = gate.detectBlock(blk);
+      decisions[f] = on ? 1 : 0;
+      if (on) active++;
+    }
+    return { active, total, decisions, gate, initialNoise };
+  };
+
+  // Steady music at -20 dBFS (±3 dB slow modulation) for 60 s: must stay 100% ON, noise floor must not creep.
+  const music20 = runSim(t => db(-20 + 3 * Math.sin(2 * Math.PI * 0.5 * t)), 60);
+  assert.equal(music20.active, 6000, `steady -20 dBFS music turned OFF (${music20.active}/6000)`);
+  assert.equal(music20.gate.noiseRms, music20.initialNoise, 'noise floor must not rise while gate is active');
+
+  // Steady music at -40 dBFS (±3 dB slow modulation) for 60 s: must stay 100% ON.
+  const music40 = runSim(t => db(-40 + 3 * Math.sin(2 * Math.PI * 0.5 * t)), 60);
+  assert.equal(music40.active, 6000, `steady -40 dBFS music turned OFF (${music40.active}/6000)`);
+  assert.equal(music40.gate.noiseRms, music40.initialNoise);
+
+  // Constant unmodulated -26 dBFS (0.05 RMS) hold music / screen share for 60 s: must stay 100% ON.
+  const flatMusic = runSim(() => 0.05, 60);
+  assert.equal(flatMusic.active, 6000, `flat 0.05 RMS audio turned OFF (${flatMusic.active}/6000)`);
+
+  // Dense speech with 8 dB dips (4 Hz syllables, -20 to -28 dBFS) for 60 s: must stay 100% ON.
+  const dense8 = runSim(t => db(-20 - 4 + 4 * Math.cos(2 * Math.PI * 4 * t)), 60);
+  assert.equal(dense8.active, 6000, `dense speech (8 dB dips) turned OFF (${dense8.active}/6000)`);
+
+  // Dense speech with 12/20 dB dips and speech over a -30 dBFS music bed (30 s): must stay 100% ON.
+  assert.equal(runSim(t => db(-20 - 6 + 6 * Math.cos(2 * Math.PI * 4 * t)), 30).active, 3000);
+  assert.equal(runSim(t => db(-20 - 10 + 10 * Math.cos(2 * Math.PI * 4 * t)), 30).active, 3000);
+  assert.equal(runSim(t => Math.max(db(-30), db(-20 - 10 + 10 * Math.cos(2 * Math.PI * 4 * t))), 30).active, 3000);
+
+  // Steady far-end hiss alone (-66 dBFS) for 60 s: must stay OFF.
+  const hiss66 = runSim(() => db(-66), 60);
+  assert.equal(hiss66.active, 0, `steady -66 dBFS hiss stayed ON for ${hiss66.active}/6000 blocks`);
+
+  // Loud chime (-3 dBFS for 0.3 s) followed by quiet speech (-45 dBFS peaks, 20 dB valleys):
+  // must recover within ~1.5 s after the chime ends (block <= 185) and stay ON for the rest of the 5 s run.
+  const chimeQuiet = runSim(t => (t < 0.3 ? db(-3) : db(-45 - 10 + 10 * Math.cos(2 * Math.PI * 4 * t))), 5);
+  let recoveredAt = -1;
+  for (let f = 60; f < chimeQuiet.total; f++) {
+    if (chimeQuiet.decisions[f] === 1) { recoveredAt = f; break; }
+  }
+  assert.ok(recoveredAt >= 60 && recoveredAt <= 185, `expected chime recovery within ~1.5 s after chime (block <= 185), got block ${recoveredAt}`);
+  for (let f = recoveredAt; f < chimeQuiet.total; f++) {
+    assert.equal(chimeQuiet.decisions[f], 1, `quiet speech dropped OFF at block ${f} after recovery`);
+  }
+
+  // Noise floor cap invariant: when adapting while OFF, noiseRms never rises during hangover and stays <= speechRms - 20 dB.
+  const capGate = new FarEndGate({ noiseFloorRms: 1e-4, noiseWindowMs: 5000 });
+  const blk = (rms: number) => new Float32Array(160).fill(rms);
+  for (let i = 0; i < 600; i++) assert.equal(capGate.detectBlock(blk(0.1)), true);
+  const floorDuringSpeech = capGate.noiseRms;
+  // Drop to 0.002 (below 0.1 * 0.0316 = 0.00316): during 30 hangover frames, noiseRms must stay frozen.
+  for (let i = 0; i < 30; i++) {
+    assert.equal(capGate.detectBlock(blk(0.002)), true);
+    assert.equal(capGate.noiseRms, floorDuringSpeech, `noiseRms must not rise during hangover frame ${i}`);
+  }
+  // Once OFF, noiseRms may rise toward windowMin but must stay capped at speechRms - 20 dB.
+  for (let i = 0; i < 20; i++) {
+    const on = capGate.detectBlock(blk(0.002));
+    if (!on) assert.ok(capGate.noiseRms <= Math.max(capGate.noiseFloorRms / capGate.noiseMarginFactor, capGate.speechRms * capGate.noiseCapFactor) + 1e-12);
+  }
 });
 
 test('EchoProcessor aligns AEC3 (165) and DTLN (384) to the exact same input sample across gate switches', () => {
@@ -568,6 +646,224 @@ test('EchoScheduler with yieldOnReady: true flushes an ended-reference tail imme
       assert.deepEqual(ready[2].pcm, cPcm);
     } finally {
       processor.close();
+    }
+  }
+});
+
+test('EchoProcessor performs full DTLN+gate reset on >2 s mic/reference jumps, >2 s missing reference, and restarted reference timeline, while short flushes preserve state', () => {
+  const constPcm = (len: number, v: number) => new Float32Array(len).fill(v);
+
+  // (a1) Mic wall-clock jump > 2 s (+3000 ms and -3000 ms) resets both DTLN and gate independently of reference() restarts.
+  for (const secondWallMs of [5000, -1000]) {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    try {
+      const mic1 = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 251) + 1) / 1024);
+      const mic2 = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 199) + 1) / 1024);
+      // Pre-load continuous reference covering both segments so only the mic jump triggers the reset.
+      const ref = new Float32Array(7 * 16_000).fill(0.01); // [-1000..6000 ms]
+      ref.fill(0.8, 2 * 16_000, 3 * 16_000); // [1000..2000 ms] loud 0.8 RMS chime
+      processor.reference({ pcm: ref, timing: { captureWallMs: -1000 } });
+      processor.push('f1', { pcm: mic1, timing: { captureWallMs: 1000 } });
+      const resetsBeforeJump = stats().resets;
+      processor.push('f2', { pcm: mic2, timing: { captureWallMs: secondWallMs } });
+      processor.flush(true);
+      const ready = processor.takeReady();
+      assert.equal(ready.length, 2);
+      assert.equal(stats().resets, resetsBeforeJump + 1, `mic wall-clock jump (${secondWallMs - 2000} ms) must trigger full DTLN reset`);
+      // Quiet 0.01 RMS (-40 dBFS) after a 0.8 RMS chime would be deafened (< 0.0253) without gate.reset().
+      assert.equal(ready[1].dtlnActiveSamples, 16_000, `gate must reset across ${secondWallMs - 2000} ms mic jump`);
+      assert.deepEqual(ready[0].pcm, mic1);
+      assert.deepEqual(ready[1].pcm, mic2);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // (a2) Reference timeline forward jump > 2 s resets DTLN and gate.
+  {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    try {
+      const mic = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 211) + 1) / 1024);
+      processor.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
+      processor.push('f1', { pcm: mic, timing: { captureWallMs: 1000 } });
+      const resetsBeforeRefJump = stats().resets;
+      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 5000 } });
+      assert.equal(stats().resets, resetsBeforeRefJump + 1, 'reference jump > 2 s must trigger full DTLN reset');
+      processor.push('f2', { pcm: mic, timing: { captureWallMs: 5000 } });
+      processor.flush(true);
+      const ready = processor.takeReady();
+      assert.equal(ready.length, 2);
+      assert.equal(ready[1].dtlnActiveSamples, 16_000, 'gate must reset on > 2 s reference jump');
+      assert.deepEqual(ready[0].pcm, mic);
+      assert.deepEqual(ready[1].pcm, mic);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // (a3) Missing-reference stretch > 2 s (2.5 s = 40_000 samples) resets DTLN and gate.
+  {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    try {
+      const mic1 = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 197) + 1) / 1024);
+      const micGap = Float32Array.from({ length: 40_000 }, (_, i) => ((i % 193) + 1) / 1024);
+      const mic2 = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 191) + 1) / 1024);
+      processor.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
+      processor.push('f1', { pcm: mic1, timing: { captureWallMs: 1000 } });
+      const resetsBeforeGap = stats().resets;
+      processor.push('gap', { pcm: micGap, timing: { captureWallMs: 2000 } });
+      assert.equal(stats().resets, resetsBeforeGap + 1, 'missing-reference stretch > 2 s must trigger full DTLN reset once');
+      // Provide resumed reference at 4500 ms (contiguous with end of missing stretch).
+      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 4500 } });
+      processor.push('f2', { pcm: mic2, timing: { captureWallMs: 4500 } });
+      processor.flush(true);
+      const ready = processor.takeReady();
+      assert.equal(ready.length, 3);
+      assert.equal(ready[1].missingSamples, 40_000);
+      assert.deepEqual(ready[1].pcm, micGap);
+      assert.equal(ready[2].dtlnActiveSamples, 16_000, 'gate must reset after > 2 s missing-reference stretch');
+      assert.deepEqual(ready[0].pcm, mic1);
+      assert.deepEqual(ready[2].pcm, mic2);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // (b) Reference timeline restart (backward jump clearing referenceFrames) resets DTLN and gate.
+  {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    try {
+      const mic = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 179) + 1) / 1024);
+      processor.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 10_000 } });
+      processor.push('f1', { pcm: mic, timing: { captureWallMs: 10_000 } });
+      const resetsBeforeRestart = stats().resets;
+      // Backward step by 1000 ms (< 2 s magnitude, but restarts referenceFrames).
+      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 10_000 } });
+      assert.equal(stats().resets, resetsBeforeRestart + 1, 'restarted reference timeline must trigger full DTLN reset');
+      processor.push('f2', { pcm: mic, timing: { captureWallMs: 10_000 } });
+      processor.flush(true);
+      const ready = processor.takeReady();
+      assert.equal(ready.length, 2);
+      assert.equal(ready[1].dtlnActiveSamples, 16_000, 'gate must reset when reference timeline restarts');
+      assert.deepEqual(ready[0].pcm, mic);
+      assert.deepEqual(ready[1].pcm, mic);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // Short flushes (< 2 s mic jump, < 2 s missing reference, timeout checkpoint) keep using clearBuffers() + resetTransition().
+  {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    const scheduler = new EchoScheduler(processor, 1500);
+    try {
+      const mic = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 173) + 1) / 1024);
+      // 1. Timeout checkpoint (waitMs = 1500 ms) after 0.8 RMS chime.
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
+      scheduler.admit('t1', { pcm: mic, timing: { captureWallMs: 1000 } }, 0);
+      scheduler.drain(0);
+      const resetsStart = stats().resets;
+      const clearsStart = stats().bufferClears;
+      const t1 = scheduler.drain(1500);
+      assert.equal(t1.length, 1);
+      assert.equal(stats().resets, resetsStart, 'timeout flush must NOT call dtln.reset()');
+      assert.ok(stats().bufferClears > clearsStart, 'timeout flush must call dtln.clearBuffers()');
+
+      // 2. Short mic/reference jump (500 ms < 2 s): gate must retain 0.8 RMS speechLevel so 0.01 RMS does NOT immediately trigger on block 0.
+      const clearsBeforeShortJump = stats().bufferClears;
+      scheduler.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 2500 } });
+      scheduler.admit('t2', { pcm: mic, timing: { captureWallMs: 2500 } }, 1600);
+      scheduler.drain(1600);
+      const t2 = scheduler.drain(3100);
+      assert.equal(t2.length, 1);
+      assert.equal(stats().resets, resetsStart, 'short 500 ms jump must NOT call dtln.reset()');
+      assert.ok(stats().bufferClears > clearsBeforeShortJump);
+      assert.ok(t2[0].dtlnActiveSamples < 16_000, `short jump must preserve gate speechLevel (got ${t2[0].dtlnActiveSamples}/16000 active)`);
+
+      // 3. Short missing-reference stretch (1000 ms < 2 s): must NOT call dtln.reset().
+      scheduler.admit('gap', { pcm: mic, timing: { captureWallMs: 3500 } }, 3200);
+      const gapOut = scheduler.drain(4700);
+      assert.equal(gapOut.length, 1);
+      assert.equal(gapOut[0].missingSamples, 16_000);
+      assert.equal(stats().resets, resetsStart, 'short 1000 ms missing-reference stretch must NOT call dtln.reset()');
+    } finally {
+      processor.close();
+    }
+  }
+});
+
+test('EchoScheduler and LiveEcho perform full DTLN+gate reset when an ended reference restarts on the same source', async () => {
+  await requireDtlnWeights();
+  const constPcm = (len: number, v: number) => new Float32Array(len).fill(v);
+
+  // (c1) EchoScheduler: ended reference restarts on the same source after a short 200 ms gap (< 2 s).
+  {
+    const { module } = delayedAec(165, 1);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    const scheduler = new EchoScheduler(processor, 1500);
+    try {
+      const mic = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 167) + 1) / 1024);
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
+      scheduler.admit('call1', { pcm: mic, timing: { captureWallMs: 1000 } }, 10);
+      scheduler.drain(10);
+      scheduler.referenceEnded();
+      const first = scheduler.drain(10);
+      assert.equal(first.length, 1);
+      assert.equal(first[0].dtlnActiveSamples, 16_000);
+
+      const resetsBeforeRestart = stats().resets;
+      // Restart same source just 200 ms after previous call ended (< 2 s gap, so only ended->restart triggers reset).
+      scheduler.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 2200 } });
+      assert.equal(stats().resets, resetsBeforeRestart + 1, 'restarting an ended reference must trigger full DTLN reset');
+      scheduler.admit('call2', { pcm: mic, timing: { captureWallMs: 2200 } }, 20);
+      scheduler.drain(20);
+      const second = scheduler.drain(1520);
+      assert.equal(second.length, 1);
+      assert.equal(second[0].dtlnActiveSamples, 16_000, 'restarted ended reference must reset gate so 0.01 RMS engages immediately');
+      assert.deepEqual(second[0].pcm, mic);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // (c2) LiveEcho: ended reference restarts on the same source within the 10 s retention window.
+  {
+    let now = 0;
+    const echo = new LiveEcho({ leadMs: 0, clock: () => now });
+    try {
+      const loudRef = Buffer.from(constPcm(16_000, 0.8).buffer);
+      const quietRef = Buffer.from(constPcm(16_000, 0.01).buffer);
+      const micBuf = Buffer.from(synthVoice(16_000, 195, 620, 1900, 202).buffer);
+
+      echo.reference('m', 'app:call', loudRef, { captureWallMs: 1000 });
+      const p1 = echo.microphone('m', 'mic:1', 'f1', micBuf, { captureWallMs: 1000 })!;
+      await echo.end('m', 'app:call');
+      await p1;
+      const statsAfterFirst = echo.stats();
+      assert.equal(statsAfterFirst.dtlnActiveSamples, 16_000);
+
+      // Restart the SAME source 200 ms later (within the 10 s retention window, keeping the worker session alive).
+      now = 200;
+      echo.reference('m', 'app:call', quietRef, { captureWallMs: 2200 });
+      const p2 = echo.microphone('m', 'mic:1', 'f2', micBuf, { captureWallMs: 2200 })!;
+      await echo.flush();
+      await p2;
+      const statsAfterSecond = echo.stats();
+      const secondActive = statsAfterSecond.dtlnActiveSamples - statsAfterFirst.dtlnActiveSamples;
+      assert.equal(secondActive, 16_000, `same-source restart must reset gate so 0.01 RMS engages immediately (got ${secondActive}/16000)`);
+    } finally {
+      await echo.close();
     }
   }
 });

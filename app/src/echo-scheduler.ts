@@ -16,7 +16,13 @@ export class EchoScheduler {
     const spans = audioSpans(audio);
     this.pending.push({ id, receivedAt, spans: spans.length ? spans : [{ pcm: audio.pcm, wallMs: null }], span: 0, pos: 0, offset: 0 });
   }
-  reference(audio: TimedAudio) { this.ended = false; this.processor.reference(audio); }
+  reference(audio: TimedAudio) {
+    if (this.ended) {
+      this.processor.resetReference();
+      this.ended = false;
+    }
+    this.processor.reference(audio);
+  }
   referenceEnded() { this.ended = true; }
   switchReference(audio: TimedAudio[], now: number) {
     const results = this.drain(now, true, true);
