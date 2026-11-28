@@ -5,12 +5,14 @@ import { EchoProcessor, referenceBlock } from '../src/echo-timeline.ts';
 import { EchoScheduler } from '../src/echo-scheduler.ts';
 import { delayedAec } from './fixtures/delayed-aec.ts';
 import { observeEcho } from './helpers/observe-echo.ts';
+import { requireDtlnWeights } from './helpers/dtln-weights.ts';
 
 const audio = (wall: number, samples = 16000) => ({ pcm: new Float32Array(samples), timing: { captureWallMs: wall } });
 const raw = () => Buffer.from(new Float32Array(16000).fill(0.2).buffer);
 const fake = new URL('./fixtures/echo-worker.ts', import.meta.url);
 
 test('review3: worker-local -1 s UTC step cannot extend a reference wait or disable AEC', async t => {
+  await requireDtlnWeights();
   const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 120, deadlineMs: 5000,
     workerScript: new URL('./fixtures/echo-date-step-worker.ts', import.meta.url), log: line => logs.push(line) });
   try {
@@ -78,6 +80,7 @@ test('review3: backward reference step drops old high-water render and waits for
 const rawFloats = () => new Float32Array(16000).fill(0.2);
 
 for (const jump of [10000, 30000]) test(`review3: pinned reference survives mic-first in-frame +${jump} ms boundary then call arrives after the wait begins`, async t => {
+  await requireDtlnWeights();
   let now = 0;
   const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript, clock: () => now, log: line => logs.push(line) });
   try {

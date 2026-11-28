@@ -74,8 +74,9 @@ function provenanceTable(group: BenchResult[]): string[] {
       run.kind === 'call' || run.kind === 'live' ? run.unfinishedChunks ?? 'n/a' : (run.sessions.every(s => s.unfinishedChunks !== undefined) ? run.sessions.reduce((n, s) => n + s.unfinishedChunks!, 0) : 'n/a')]));
 }
 
-const CALL_MODE_ORDER: Record<CallCondition, number> = { echo: 0, control: 1, raw: 2 };
-const CALL_MODE_LABELS: Record<CallCondition, string> = { echo: 'with echo', control: 'control, no echo', raw: 'raw, with echo, AEC off' };
+const CALL_MODE_ORDER: Record<CallCondition, number> = { echo: 0, aec3: 1, control: 2, raw: 3 };
+const CALL_MODE_LABELS: Record<CallCondition, string> = { echo: 'with echo', aec3: 'with echo, AEC3 only', control: 'control, no echo', raw: 'raw, with echo, AEC off' };
+const CALL_MODES: readonly CallCondition[] = ['echo', 'aec3', 'control', 'raw'];
 
 function renderCallRuns(runs: CallFile[]): string {
   const lines = [ATTRIBUTION, '', 'Accuracy is custom-normalized WER; not directly comparable to published Whisper/NIST scores. Echo is simulated (see Method).'];
@@ -116,12 +117,21 @@ function renderCallRuns(runs: CallFile[]): string {
       aggregate('Me final p50', finished.filter(r => r.totals.lag.me.final.n).map(r => r.totals.lag.me.final.p50), formatLagValue),
       aggregate('Them preview p50', finished.filter(r => r.totals.lag.them.preview.n).map(r => r.totals.lag.them.preview.p50), formatLagValue),
       aggregate('Them final p50', finished.filter(r => r.totals.lag.them.final.n).map(r => r.totals.lag.them.final.p50), formatLagValue));
-    lines.push('', '#### Echo cancellation', '', 'From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.', '', ...markdownTable(
-      ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices'],
+    const hasDtln = group.some(run => run.pairs.some(pair => pair.aec.dtlnFrames !== undefined));
+    lines.push('', '#### Echo cancellation', '', 'From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.', '', ...markdownTable(
+      hasDtln
+        ? ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Through DTLN', 'DTLN active', 'DTLN compute', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices']
+        : ['Run', 'Pair', 'Mic frames', 'Through AEC', 'Reference covered', 'Mean wait', 'Max wait', 'Worker failures', 'Raw notices'],
       group.flatMap(run => run.pairs.map(pair => {
         const off = run.condition.mode === 'raw';
-        return [n(run), pair.pair, pair.aec.micFrames,
-          off ? 'off' : pair.aec.aecFrames,
+        const dtlnOff = off || run.condition.mode === 'aec3';
+        const base = [n(run), pair.pair, pair.aec.micFrames, off ? 'off' : pair.aec.aecFrames];
+        const dtlnCols = hasDtln ? [
+          dtlnOff ? 'off' : (pair.aec.dtlnFrames ?? 0),
+          dtlnOff ? 'off' : (pair.aec.dtlnActiveShare === null || pair.aec.dtlnActiveShare === undefined ? 'n/a' : formatPercent(pair.aec.dtlnActiveShare)),
+          dtlnOff ? 'off' : (pair.aec.dtlnComputeMs === null || pair.aec.dtlnComputeMs === undefined ? 'n/a' : `${Math.round(pair.aec.dtlnComputeMs)} ms`),
+        ] : [];
+        return [...base, ...dtlnCols,
           off ? 'off' : (pair.aec.referenceCoverage === null ? 'n/a' : formatPercent(pair.aec.referenceCoverage)),
           off ? 'off' : (pair.aec.meanWaitMs === null ? 'n/a' : `${Math.round(pair.aec.meanWaitMs)} ms`),
           off ? 'off' : (pair.aec.maxWaitMs === null ? 'n/a' : `${Math.round(pair.aec.maxWaitMs)} ms`),
@@ -142,9 +152,9 @@ function renderCallRuns(runs: CallFile[]): string {
 }
 
 type WerScore = { referenceWords: number; wer: number };
-type MatchedBatch = { batch: string; echo?: CallFile; control?: CallFile; raw?: CallFile; createdAt: string };
+type MatchedBatch = { batch: string; echo?: CallFile; aec3?: CallFile; control?: CallFile; raw?: CallFile; createdAt: string };
 
-function formatCohortList(values: number[]): string {
+function formatList(values: (string | number)[]): string {
   if (values.length <= 1) return values.map(String).join('');
   if (values.length === 2) return `${values[0]} and ${values[1]}`;
   return `${values.slice(0, -1).join(', ')} and ${values.at(-1)}`;
@@ -153,11 +163,11 @@ function formatCohortList(values: number[]): string {
 /** Me WER and side-by-side metrics across conditions from the same run, matched by batch, cohort by cohort. Never pooled across modes. */
 function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number>): string[] {
   // Newest first, as cohorts() orders them, so the output does not depend on the order of the input files.
-  const pairsOf = new Map<string, { echo: CallFile[]; control: CallFile[]; raw: CallFile[] }>();
+  const pairsOf = new Map<string, Record<CallCondition, CallFile[]>>();
   for (const run of [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || CALL_MODE_ORDER[a.condition.mode] - CALL_MODE_ORDER[b.condition.mode] || a.condition.batch.localeCompare(b.condition.batch))) {
     const key = cohortKey({ ...run, condition: { ...run.condition, mode: 'echo' } });
     if (!key) continue;
-    const entry = pairsOf.get(key) ?? { echo: [], control: [], raw: [] };
+    const entry = pairsOf.get(key) ?? { echo: [], aec3: [], control: [], raw: [] };
     entry[run.condition.mode].push(run); pairsOf.set(key, entry);
   }
   const lines: string[] = [];
@@ -167,8 +177,8 @@ function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number
   const points = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)} pts`;
   let index = 0;
   for (const group of pairsOf.values()) {
-    const batches = new Map<string, { echo?: CallFile; control?: CallFile; raw?: CallFile }>();
-    for (const mode of ['echo', 'control', 'raw'] as const) {
+    const batches = new Map<string, Partial<Record<CallCondition, CallFile>>>();
+    for (const mode of CALL_MODES) {
       for (const run of group[mode]) {
         if (run.error) continue;
         const item = batches.get(run.condition.batch) ?? {};
@@ -177,17 +187,18 @@ function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number
       }
     }
     const matched: MatchedBatch[] = [...batches.entries()]
-      .map(([batch, entry]) => ({ batch, ...entry, createdAt: (entry.echo ?? entry.control ?? entry.raw)!.createdAt }))
-      .filter(m => Number(Boolean(m.echo)) + Number(Boolean(m.control)) + Number(Boolean(m.raw)) >= 2)
+      .map(([batch, entry]) => ({ batch, ...entry, createdAt: (entry.echo ?? entry.aec3 ?? entry.control ?? entry.raw)!.createdAt }))
+      .filter(m => CALL_MODES.reduce((count, mode) => count + Number(Boolean(m[mode])), 0) >= 2)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.batch.localeCompare(a.batch));
     if (!matched.length) continue;
     const hasRaw = matched.some(m => m.raw !== undefined);
+    const hasAec3 = matched.some(m => m.aec3 !== undefined);
     const differences = (pick: (m: MatchedBatch) => [WerScore | undefined, WerScore | undefined]) =>
       matched.flatMap(m => {
         const [a, b] = pick(m);
         return a && b && a.referenceWords && b.referenceWords && Number.isFinite(a.wer - b.wer) ? [a.wer - b.wer] : [];
       });
-    if (!hasRaw) {
+    if (!hasRaw && !hasAec3) {
       const example = matched[0].echo!.condition;
       const echoNo = numbers.get(cohortKey(matched[0].echo!)!), controlNo = numbers.get(cohortKey(matched[0].control!)!);
       lines.push('', `### Echo against control ${++index} (call cohorts ${echoNo} and ${controlNo})`, '', `Me WER with the simulated echo and in the control (the same microphone without echo, AEC still running), from the same runs. ${example.blocks} blocks per pair${example.smoke ? ' (smoke run)' : ''}; pairs ${example.pairs.join(', ')}. The difference is echo minus control, in percentage points.`, '',
@@ -205,49 +216,74 @@ function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number
         }))));
       continue;
     }
+    const modes = CALL_MODES.filter(mode => matched.some(m => m[mode] !== undefined));
     const firstOf = (mode: CallCondition) => matched.find(m => m[mode])?.[mode];
-    const cohortNos = (['echo', 'control', 'raw'] as const).flatMap(mode => {
+    const cohortNos = modes.flatMap(mode => {
       const sample = firstOf(mode);
       const no = sample ? numbers.get(cohortKey(sample)!) : undefined;
       return no !== undefined ? [no] : [];
     });
-    const example = (matched[0].echo ?? matched[0].raw ?? matched[0].control)!.condition;
-    lines.push('', `### Echo against control and raw ${++index} (call cohorts ${formatCohortList(cohortNos)})`, '',
-      `Me WER with the simulated echo (echo, AEC on), without echo (control, AEC on), and raw (with echo, AEC off), from the same runs. ${example.blocks} blocks per pair${example.smoke ? ' (smoke run)' : ''}; pairs ${example.pairs.join(', ')}. The difference column is echo minus control, in percentage points.`, '',
-      ...markdownTable(['Batch', 'Near only, echo', 'Near only, control', 'Near only, raw', 'Near only, difference', 'Double talk, echo', 'Double talk, control', 'Double talk, raw', 'Double talk, difference'],
-        matched.map(m => {
-          const e = m.echo?.totals.score, c = m.control?.totals.score, r = m.raw?.totals.score;
-          return [m.batch, wer(e?.nearOnly.me), wer(c?.nearOnly.me), wer(r?.nearOnly.me), diff(e?.nearOnly.me, c?.nearOnly.me),
-            wer(e?.doubleTalk.me), wer(c?.doubleTalk.me), wer(r?.doubleTalk.me), diff(e?.doubleTalk.me, c?.doubleTalk.me)];
-        })));
-    lines.push('',
+    const example = (matched[0].echo ?? matched[0].aec3 ?? matched[0].raw ?? matched[0].control)!.condition;
+    const otherModes = modes.filter(mode => mode !== 'echo');
+    const heading = otherModes.length ? `Echo against ${formatList(otherModes)}` : 'Echo comparison';
+    const modeDescriptions: Record<CallCondition, string> = {
+      echo: hasAec3 ? 'with the simulated echo (echo, AEC3 + gated DTLN)' : 'with the simulated echo (echo, AEC on)',
+      aec3: 'with the simulated echo and AEC3 only (aec3, DTLN off)',
+      control: 'without echo (control, AEC on)',
+      raw: 'raw (with echo, AEC off)',
+    };
+    lines.push('', `### ${heading} ${++index} (call cohorts ${formatList(cohortNos)})`, '',
+      `Me WER ${formatList(modes.map(mode => modeDescriptions[mode]))}, from the same runs. ${example.blocks} blocks per pair${example.smoke ? ' (smoke run)' : ''}; pairs ${example.pairs.join(', ')}. The difference column is echo minus control, in percentage points.`, '',
+      ...markdownTable(
+        ['Batch', ...modes.map(mode => `Near only, ${mode}`), 'Near only, difference', ...modes.map(mode => `Double talk, ${mode}`), 'Double talk, difference'],
+        matched.map(m => [
+          m.batch,
+          ...modes.map(mode => wer(m[mode]?.totals.score.nearOnly.me)),
+          diff(m.echo?.totals.score.nearOnly.me, m.control?.totals.score.nearOnly.me),
+          ...modes.map(mode => wer(m[mode]?.totals.score.doubleTalk.me)),
+          diff(m.echo?.totals.score.doubleTalk.me, m.control?.totals.score.doubleTalk.me),
+        ])));
+    const aggs = [
       aggregate('near-only difference', differences(m => [m.echo?.totals.score.nearOnly.me, m.control?.totals.score.nearOnly.me]), points),
       aggregate('double-talk difference', differences(m => [m.echo?.totals.score.doubleTalk.me, m.control?.totals.score.doubleTalk.me]), points),
-      aggregate('double-talk raw-minus-control difference', differences(m => [m.raw?.totals.score.doubleTalk.me, m.control?.totals.score.doubleTalk.me]), points),
-      aggregate('double-talk echo-minus-raw difference', differences(m => [m.echo?.totals.score.doubleTalk.me, m.raw?.totals.score.doubleTalk.me]), points));
-    lines.push('', '#### Per pair', '', ...markdownTable(['Batch', 'Pair', 'Near only, echo', 'Near only, control', 'Near only, raw', 'Near only, difference', 'Double talk, echo', 'Double talk, control', 'Double talk, raw', 'Double talk, difference'],
+    ];
+    if (hasAec3) aggs.push(aggregate('double-talk echo-minus-aec3 difference', differences(m => [m.echo?.totals.score.doubleTalk.me, m.aec3?.totals.score.doubleTalk.me]), points));
+    if (hasRaw) {
+      aggs.push(
+        aggregate('double-talk raw-minus-control difference', differences(m => [m.raw?.totals.score.doubleTalk.me, m.control?.totals.score.doubleTalk.me]), points),
+        aggregate('double-talk echo-minus-raw difference', differences(m => [m.echo?.totals.score.doubleTalk.me, m.raw?.totals.score.doubleTalk.me]), points),
+      );
+    }
+    lines.push('', ...aggs);
+    lines.push('', '#### Per pair', '', ...markdownTable(
+      ['Batch', 'Pair', ...modes.map(mode => `Near only, ${mode}`), 'Near only, difference', ...modes.map(mode => `Double talk, ${mode}`), 'Double talk, difference'],
       matched.flatMap(m => {
-        const order = (m.echo ?? m.raw ?? m.control)!.pairs.map(item => item.pair);
+        const order = (m.echo ?? m.aec3 ?? m.raw ?? m.control)!.pairs.map(item => item.pair);
         return order.flatMap(pairName => {
-          const pe = m.echo?.pairs.find(item => item.pair === pairName && !item.error);
-          const pc = m.control?.pairs.find(item => item.pair === pairName && !item.error);
-          const pr = m.raw?.pairs.find(item => item.pair === pairName && !item.error);
-          if (Number(Boolean(pe)) + Number(Boolean(pc)) + Number(Boolean(pr)) < 2) return [];
-          return [[m.batch, pairName, wer(pe?.score.nearOnly.me), wer(pc?.score.nearOnly.me), wer(pr?.score.nearOnly.me), diff(pe?.score.nearOnly.me, pc?.score.nearOnly.me),
-            wer(pe?.score.doubleTalk.me), wer(pc?.score.doubleTalk.me), wer(pr?.score.doubleTalk.me), diff(pe?.score.doubleTalk.me, pc?.score.doubleTalk.me)]];
+          const byMode = Object.fromEntries(modes.map(mode => [mode, m[mode]?.pairs.find(item => item.pair === pairName && !item.error)])) as Partial<Record<CallCondition, CallFile['pairs'][number]>>;
+          if (modes.reduce((count, mode) => count + Number(Boolean(byMode[mode])), 0) < 2) return [];
+          return [[
+            m.batch, pairName,
+            ...modes.map(mode => wer(byMode[mode]?.score.nearOnly.me)),
+            diff(byMode.echo?.score.nearOnly.me, byMode.control?.score.nearOnly.me),
+            ...modes.map(mode => wer(byMode[mode]?.score.doubleTalk.me)),
+            diff(byMode.echo?.score.doubleTalk.me, byMode.control?.score.doubleTalk.me),
+          ]];
         });
       })));
     const optLeak = (leak?: Leak) => leak ? formatLeak(leak) : 'n/a';
     lines.push('', '#### Far words in Me', '', ...markdownTable(
-      ['Batch', 'Echo-only Me words, echo', 'Echo-only Me words, control', 'Echo-only Me words, raw', 'Echo-only far words, echo', 'Echo-only far words, control', 'Echo-only far words, raw', 'Double-talk far words, echo', 'Double-talk far words, control', 'Double-talk far words, raw'],
-      matched.map(m => [m.batch,
-        m.echo ? m.echo.totals.score.echoOnly.leak.meWords : 'n/a', m.control ? m.control.totals.score.echoOnly.leak.meWords : 'n/a', m.raw ? m.raw.totals.score.echoOnly.leak.meWords : 'n/a',
-        optLeak(m.echo?.totals.score.echoOnly.leak), optLeak(m.control?.totals.score.echoOnly.leak), optLeak(m.raw?.totals.score.echoOnly.leak),
-        optLeak(m.echo?.totals.score.doubleTalk.leak), optLeak(m.control?.totals.score.doubleTalk.leak), optLeak(m.raw?.totals.score.doubleTalk.leak)])),
+      ['Batch', ...modes.map(mode => `Echo-only Me words, ${mode}`), ...modes.map(mode => `Echo-only far words, ${mode}`), ...modes.map(mode => `Double-talk far words, ${mode}`)],
+      matched.map(m => [
+        m.batch,
+        ...modes.map(mode => m[mode] ? m[mode]!.totals.score.echoOnly.leak.meWords : 'n/a'),
+        ...modes.map(mode => optLeak(m[mode]?.totals.score.echoOnly.leak)),
+        ...modes.map(mode => optLeak(m[mode]?.totals.score.doubleTalk.leak)),
+      ])),
       '', UPPER_BOUNDS);
     lines.push('', '#### Read-time echo rule', '', ...markdownTable(
       ['Batch', 'Talk state', 'Condition', 'Me lines hidden', 'Me words hidden', 'Far words in Me, raw', 'Far words in Me, shown', 'Genuine Me words hidden', 'Me WER raw', 'Me WER shown'],
-      matched.flatMap(m => TALK_STATES.flatMap(state => (['echo', 'control', 'raw'] as const).flatMap(cond => {
+      matched.flatMap(m => TALK_STATES.flatMap(state => modes.flatMap(cond => {
         const run = m[cond];
         if (!run) return [];
         const t = run.totals.score[state];
@@ -256,12 +292,15 @@ function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number
       })))),
       '', UPPER_BOUNDS);
     lines.push('', '#### Them (call source)', '', ...markdownTable(
-      ['Batch', 'Far alone, echo', 'Far alone, control', 'Far alone, raw', 'Double talk, echo', 'Double talk, control', 'Double talk, raw'],
-      matched.map(m => [m.batch, wer(m.echo?.totals.score.echoOnly.them), wer(m.control?.totals.score.echoOnly.them), wer(m.raw?.totals.score.echoOnly.them),
-        wer(m.echo?.totals.score.doubleTalk.them), wer(m.control?.totals.score.doubleTalk.them), wer(m.raw?.totals.score.doubleTalk.them)])));
+      ['Batch', ...modes.map(mode => `Far alone, ${mode}`), ...modes.map(mode => `Double talk, ${mode}`)],
+      matched.map(m => [
+        m.batch,
+        ...modes.map(mode => wer(m[mode]?.totals.score.echoOnly.them)),
+        ...modes.map(mode => wer(m[mode]?.totals.score.doubleTalk.them)),
+      ])));
     lines.push('', '#### Lag during a call', '', ...markdownTable(
       ['Batch', 'Source', 'Condition', 'Preview p50', 'Preview p95', 'Preview max', 'Preview n', 'Final p50', 'Final p95', 'Final max', 'Final n', 'After Stop'],
-      matched.flatMap(m => (['me', 'them'] as const).flatMap(role => (['echo', 'control', 'raw'] as const).flatMap(cond => {
+      matched.flatMap(m => (['me', 'them'] as const).flatMap(role => modes.flatMap(cond => {
         const run = m[cond];
         if (!run) return [];
         const lag = run.totals.lag[role];
@@ -269,7 +308,7 @@ function renderCallControl(runs: CallFile[], numbers: ReadonlyMap<string, number
       })))),
       '', '##### Diagnostic: reached server to available on server', '', ...markdownTable(
         ['Batch', 'Source', 'Condition', 'Preview p50', 'Preview p95', 'Preview max', 'Preview n', 'Final p50', 'Final p95', 'Final max', 'Final n'],
-        matched.flatMap(m => (['me', 'them'] as const).flatMap(role => (['echo', 'control', 'raw'] as const).flatMap(cond => {
+        matched.flatMap(m => (['me', 'them'] as const).flatMap(role => modes.flatMap(cond => {
           const run = m[cond];
           if (!run) return [];
           const lag = run.totals.diagnostic[role];

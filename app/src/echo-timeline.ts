@@ -1,10 +1,13 @@
 // Worker-owned sample timeline. AEC's delayed output is NEVER used at its input position.
 import type WebRtcAec3 from '@ennuicastr/webrtcaec3.js';
 import { captureDiscontinuities, type CaptureTiming } from './capture-gaps.ts';
+import type { DtlnKernel } from './dtln-aec.ts';
+import { FarEndGate, type FarEndGateOptions } from './echo-gate.ts';
 
 export const ECHO_RATE = 16_000;
 export const ECHO_BLOCK = 160;
 export const ECHO_FADE = 80; // <=5 ms, blending raw and cleaned values of the SAME input sample.
+const DTLN_PRE_ROLL = 512; // 32 ms (one full STFT window) fed when waking DTLN from idle.
 export type TimedAudio = { pcm: Float32Array; timing?: CaptureTiming };
 export type AudioSpan = { wallMs: number; pcm: Float32Array };
 type Kernel = Pick<WebRtcAec3.AEC3, 'analyze' | 'process' | 'free'>;
@@ -65,19 +68,45 @@ export function processingDelay(module: EchoModule): number {
   return delay;
 }
 
-type OutputFrame = { id: string; raw: Float32Array; pcm: Float32Array<ArrayBuffer>; written: number; appended: number; missingSamples: number };
+type OutputFrame = { id: string; raw: Float32Array; pcm: Float32Array<ArrayBuffer>; written: number; appended: number; missingSamples: number; dtlnSamples: number; dtlnActiveSamples: number };
 type Target = { frame: OutputFrame; offset: number; start: number; count: number };
-export type EchoOutput = { id: string; pcm: Float32Array<ArrayBuffer>; missingSamples: number };
+export type EchoOutput = { id: string; pcm: Float32Array<ArrayBuffer>; missingSamples: number; dtlnSamples: number; dtlnActiveSamples: number };
+export type EchoProcessorOptions = { dtln?: DtlnKernel | null; gate?: FarEndGateOptions };
+
+function nextPow2(n: number): number {
+  let size = 1;
+  while (size < n) size <<= 1;
+  return size;
+}
 
 /** Open a frame, append its spans in sample order, then takeReady(). Outputs can need the next
- * capture's first ~10 ms; flush() drains that tail with trailing input at Stop/checkpoint/reset.
- * Partial blocks carry across contiguous spans/frames; padding occurs ONLY when draining/resetting.
+ * capture's first ~10 ms (~24 ms with DTLN enabled); flush() drains that tail with trailing input
+ * at Stop/checkpoint/reset. Partial blocks carry across contiguous spans/frames; padding occurs
+ * ONLY when draining/resetting.
  */
 export class EchoProcessor {
   private module: EchoModule;
   readonly leadMs: number;
+  readonly aecDelaySamples: number;
   readonly delaySamples: number;
   private aec: Kernel | null = null;
+  private dtln: DtlnKernel | null;
+  private dtlnDelay: number;
+  private gate: FarEndGate;
+  private ringMask: number;
+  private rawInBuf: Float32Array;
+  private rawRefBuf: Float32Array;
+  private aecBuf: Float32Array;
+  private dtlnBuf: Float32Array;
+  private gateBuf: Uint8Array;
+  private aecReady = 0;
+  private dtlnRunning = false;
+  private dtlnOrigin = 0;
+  private dtlnProduced = 0;
+  private dtlnReady = 0;
+  private dtlnNeedUntil = 0;
+  private emitted = 0;
+  private dtlnComputeMs = 0;
   private referenceFrames: AudioSpan[][] = [];
   private spans: AudioSpan[] = [];
   referenceEndMs = -Infinity;
@@ -91,8 +120,27 @@ export class EchoProcessor {
   private processed = 0;
   private fadeOutAt = Infinity;
   private lastEndMs: number | null = null;
-  constructor(module: EchoModule, leadMs: number) {
-    this.module = module; this.leadMs = leadMs; this.delaySamples = processingDelay(module);
+  constructor(module: EchoModule, leadMs: number, options: EchoProcessorOptions = {}) {
+    this.module = module;
+    this.leadMs = leadMs;
+    this.aecDelaySamples = processingDelay(module);
+    this.dtln = options.dtln ?? null;
+    this.dtlnDelay = this.dtln ? this.dtln.latencySamples : 0;
+    this.delaySamples = this.dtln ? Math.max(this.aecDelaySamples, this.dtlnDelay) : this.aecDelaySamples;
+    this.gate = new FarEndGate(options.gate);
+    const ringSize = this.dtln ? nextPow2(Math.max(2048, this.delaySamples + DTLN_PRE_ROLL + 512)) : 0;
+    this.ringMask = ringSize ? ringSize - 1 : 0;
+    this.rawInBuf = new Float32Array(ringSize);
+    this.rawRefBuf = new Float32Array(ringSize);
+    this.aecBuf = new Float32Array(ringSize);
+    this.dtlnBuf = new Float32Array(ringSize);
+    this.gateBuf = new Uint8Array(ringSize);
+  }
+  get dtlnEnabled(): boolean { return this.dtln !== null; }
+  takeDtlnComputeMs(): number {
+    const ms = this.dtlnComputeMs;
+    this.dtlnComputeMs = 0;
+    return ms;
   }
   reference(audio: TimedAudio) {
     let frame: AudioSpan[] = [];
@@ -110,7 +158,7 @@ export class EchoProcessor {
   }
   open(id: string, raw: Float32Array) {
     if (this.byId.has(id) || this.frames.length >= 32) throw new Error('AEC frame queue invalid or full.');
-    const frame = { id, raw, pcm: raw.slice(), written: 0, appended: 0, missingSamples: 0 };
+    const frame = { id, raw, pcm: raw.slice(), written: 0, appended: 0, missingSamples: 0, dtlnSamples: 0, dtlnActiveSamples: 0 };
     this.frames.push(frame); this.byId.set(id, frame);
   }
   append(id: string, offset: number, pcm: Float32Array, wallMs: number | null, allowReference = true) {
@@ -149,18 +197,109 @@ export class EchoProcessor {
     this.aec.analyze([this.render], { sampleRateIn: ECHO_RATE });
     this.aec.process([cleaned], [this.input], { sampleRateIn: ECHO_RATE, sampleRateOut: ECHO_RATE });
     if (!cleaned.every(Number.isFinite)) throw new Error('AEC produced nonfinite PCM.');
-    const start = this.processed - this.delaySamples, end = start + ECHO_BLOCK;
-    while (this.targets.length && this.targets[0].start < end) {
-      const target = this.targets[0], first = target.start, last = Math.min(first + target.count, end);
-      if (first < Math.max(0, start)) throw new Error('AEC output skipped an input sample.');
+
+    if (!this.dtln) {
+      const start = this.processed - this.aecDelaySamples, end = start + ECHO_BLOCK;
+      while (this.targets.length && this.targets[0].start < end) {
+        const target = this.targets[0], first = target.start, last = Math.min(first + target.count, end);
+        if (first < Math.max(0, start)) throw new Error('AEC output skipped an input sample.');
+        for (let i = first; i < last; i++) {
+          const gain = Math.max(0, Math.min(1, (i + 1) / ECHO_FADE, (this.fadeOutAt + ECHO_FADE - i - 1) / ECHO_FADE));
+          const at = target.offset + i - first, raw = target.frame.raw[at];
+          target.frame.pcm[at] = raw + gain * (cleaned[i - start] - raw);
+        }
+        const count = last - first;
+        target.frame.written += count; target.offset += count; target.start += count; target.count -= count;
+        if (!target.count) this.targets.shift();
+      }
+      this.processed += ECHO_BLOCK; this.used = 0; this.input.fill(0); this.render.fill(0);
+      return;
+    }
+
+    const mask = this.ringMask;
+    for (let j = 0; j < ECHO_BLOCK; j++) {
+      const idx = (this.processed + j) & mask;
+      this.rawInBuf[idx] = this.input[j];
+      this.rawRefBuf[idx] = this.render[j];
+    }
+
+    const aecStart = this.processed - this.aecDelaySamples;
+    for (let j = 0; j < ECHO_BLOCK; j++) {
+      const s = aecStart + j;
+      if (s >= 0) this.aecBuf[s & mask] = cleaned[j];
+    }
+    this.aecReady = Math.max(0, aecStart + ECHO_BLOCK);
+
+    const gateRef = this.used > 0 && this.used < ECHO_BLOCK ? this.render.subarray(0, this.used) : this.render;
+    const active = this.processed < this.inputCount ? this.gate.detectBlock(gateRef) : false;
+    const gateVal = active ? 1 : 0;
+    for (let j = 0; j < ECHO_BLOCK; j++) this.gateBuf[(this.processed + j) & mask] = gateVal;
+    if (active) {
+      this.dtlnNeedUntil = Math.max(this.dtlnNeedUntil, this.processed + ECHO_BLOCK + this.gate.fadeSamples);
+    }
+
+    if (!this.dtlnRunning && active) {
+      const wakeStart = Math.max(0, this.processed - DTLN_PRE_ROLL);
+      const feedLen = this.processed + ECHO_BLOCK - wakeStart;
+      const wakeIn = new Float32Array(feedLen);
+      const wakeRef = new Float32Array(feedLen);
+      for (let j = 0; j < feedLen; j++) {
+        const idx = (wakeStart + j) & mask;
+        wakeIn[j] = this.rawInBuf[idx];
+        wakeRef[j] = this.rawRefBuf[idx];
+      }
+      if (this.dtln.clearBuffers) this.dtln.clearBuffers();
+      else this.dtln.reset();
+      this.dtlnOrigin = wakeStart;
+      this.dtlnProduced = 0;
+      this.dtlnRunning = true;
+      const dtlnStart = performance.now();
+      const dtlnOut = this.dtln.process(wakeIn, wakeRef);
+      this.dtlnComputeMs += performance.now() - dtlnStart;
+      if (!dtlnOut.every(Number.isFinite)) throw new Error('DTLN produced nonfinite PCM.');
+      for (let j = 0; j < dtlnOut.length; j++) {
+        const s = this.dtlnOrigin + j - this.dtlnDelay;
+        if (s >= 0) this.dtlnBuf[s & mask] = dtlnOut[j];
+      }
+      this.dtlnProduced += dtlnOut.length;
+      this.dtlnReady = Math.max(this.emitted, this.dtlnOrigin + this.dtlnProduced - this.dtlnDelay);
+    } else if (this.dtlnRunning) {
+      const dtlnStart = performance.now();
+      const dtlnOut = this.dtln.process(this.input, this.render);
+      this.dtlnComputeMs += performance.now() - dtlnStart;
+      if (!dtlnOut.every(Number.isFinite)) throw new Error('DTLN produced nonfinite PCM.');
+      for (let j = 0; j < dtlnOut.length; j++) {
+        const s = this.dtlnOrigin + this.dtlnProduced + j - this.dtlnDelay;
+        if (s >= 0) this.dtlnBuf[s & mask] = dtlnOut[j];
+      }
+      this.dtlnProduced += dtlnOut.length;
+      this.dtlnReady = Math.max(0, this.dtlnOrigin + this.dtlnProduced - this.dtlnDelay);
+    } else {
+      this.dtlnReady = Math.max(0, this.processed + ECHO_BLOCK - this.dtlnDelay);
+    }
+
+    const ready = Math.min(this.aecReady, this.dtlnReady, this.processed + ECHO_BLOCK);
+    while (this.targets.length && this.targets[0].start < ready) {
+      const target = this.targets[0], first = target.start, last = Math.min(first + target.count, ready);
+      if (first < this.emitted) throw new Error('AEC output skipped an input sample.');
       for (let i = first; i < last; i++) {
+        const isActive = this.gateBuf[i & mask] === 1;
+        target.frame.dtlnSamples++;
+        if (isActive) target.frame.dtlnActiveSamples++;
+        const mixed = this.gate.mixSample(this.aecBuf[i & mask], this.dtlnBuf[i & mask], isActive);
         const gain = Math.max(0, Math.min(1, (i + 1) / ECHO_FADE, (this.fadeOutAt + ECHO_FADE - i - 1) / ECHO_FADE));
         const at = target.offset + i - first, raw = target.frame.raw[at];
-        target.frame.pcm[at] = raw + gain * (cleaned[i - start] - raw);
+        target.frame.pcm[at] = raw + gain * (mixed - raw);
       }
       const count = last - first;
       target.frame.written += count; target.offset += count; target.start += count; target.count -= count;
       if (!target.count) this.targets.shift();
+    }
+    if (ready > this.emitted) this.emitted = ready;
+    if (this.dtlnRunning && !active && this.emitted >= this.dtlnNeedUntil && this.gate.currentGain === 0 && this.processed + ECHO_BLOCK >= this.dtlnNeedUntil) {
+      this.dtlnRunning = false;
+      if (this.dtln.clearBuffers) this.dtln.clearBuffers();
+      else this.dtln.reset();
     }
     this.processed += ECHO_BLOCK; this.used = 0; this.input.fill(0); this.render.fill(0);
   }
@@ -168,15 +307,22 @@ export class EchoProcessor {
     if (!this.aec) return;
     if (fadeToRaw) this.fadeOutAt = this.inputCount - ECHO_FADE;
     if (this.used) this.block(); // The unused suffix was zeroed after the previous block.
-    while (this.processed < this.inputCount + this.delaySamples) this.block();
+    while (this.dtln ? this.emitted < this.inputCount : this.processed < this.inputCount + this.delaySamples) this.block();
     if (this.targets.length) throw new Error('AEC did not flush its input tail.');
-    this.aec.free(); this.aec = null; this.used = 0; this.inputCount = 0; this.processed = 0; this.fadeOutAt = Infinity;
+    this.aec.free(); this.aec = null;
+    this.dtln?.reset();
+    this.gate.reset();
+    this.used = 0; this.inputCount = 0; this.processed = 0; this.fadeOutAt = Infinity;
+    this.emitted = 0; this.aecReady = 0; this.dtlnRunning = false; this.dtlnOrigin = 0; this.dtlnProduced = 0; this.dtlnReady = 0; this.dtlnNeedUntil = 0;
+  }
+  hasReady(): boolean {
+    return this.frames.length > 0 && this.frames[0].written === this.frames[0].raw.length && this.frames[0].appended === this.frames[0].raw.length;
   }
   takeReady(): EchoOutput[] {
     const result: EchoOutput[] = [];
     while (this.frames.length && this.frames[0].written === this.frames[0].raw.length && this.frames[0].appended === this.frames[0].raw.length) {
       const frame = this.frames.shift()!; this.byId.delete(frame.id);
-      result.push({ id: frame.id, pcm: frame.pcm, missingSamples: frame.missingSamples });
+      result.push({ id: frame.id, pcm: frame.pcm, missingSamples: frame.missingSamples, dtlnSamples: frame.dtlnSamples, dtlnActiveSamples: frame.dtlnActiveSamples });
     }
     return result;
   }

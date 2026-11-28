@@ -8,15 +8,20 @@ import type { CaptureTiming } from './capture-gaps.ts';
 export const ECHO_WAIT_MS = 1500;
 export const ECHO_DEADLINE_MS = 2000;
 export const ECHO_REFERENCE_LEAD_MS = 100;
-export type EchoOptions = { leadMs?: number; waitMs?: number; deadlineMs?: number; workerScript?: URL; log?: (message: string) => void;
+export type EchoOptions = { leadMs?: number; waitMs?: number; deadlineMs?: number; dtln?: boolean; dtlnWeightsPath?: string; workerScript?: URL; log?: (message: string) => void;
   clock?: () => number; // Monotonic elapsed clock, never capture UTC.
   wallClock?: () => number; // Watchdog diagnosis only: a UTC step must not permanently disable AEC.
 };
 const monotonic = (options: EchoOptions) => options.clock?.() ?? performance.now();
-export type EchoStats = { frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number };
+export type EchoStats = {
+  frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number;
+  dtlnFrames: number; dtlnSamples: number; dtlnActiveSamples: number; dtlnActiveShare: number | null; dtlnComputeMs: number;
+};
 const floats = (pcm: Buffer) => new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
 type Job = { raw: Buffer; resolve: (pcm: Buffer) => void; timer: NodeJS.Timeout; at: number };
-type AudioReply = { kind: 'audio'; id: string; pcm: Float32Array; missingSamples: number; computeMs: number };
+type AudioReply = { kind: 'audio'; id: string; pcm: Float32Array; missingSamples: number; computeMs: number;
+  dtlnFrames?: number; dtlnSamples?: number; dtlnActiveSamples?: number; dtlnComputeMs?: number };
+type ReadyReply = { kind: 'ready'; delaySamples?: number; dtlnEnabled?: boolean; dtlnError?: string };
 
 class EchoSession {
   private worker: Worker | null = null;
@@ -26,16 +31,23 @@ class EchoSession {
   private options: EchoOptions;
   private onFailure: (resumable: boolean) => void;
   private onAudio: (message: AudioReply, delay: number) => void;
+  private onDtlnUnavailable: (reason: string) => void;
   private finishing: Promise<void> | null = null;
   failed = false;
-  constructor(options: EchoOptions, fail: (resumable: boolean) => void, audio: EchoSession['onAudio']) {
-    this.options = options; this.onFailure = fail; this.onAudio = audio;
+  constructor(options: EchoOptions, fail: (resumable: boolean) => void, audio: EchoSession['onAudio'], dtlnUnavailable: (reason: string) => void = () => {}) {
+    this.options = options; this.onFailure = fail; this.onAudio = audio; this.onDtlnUnavailable = dtlnUnavailable;
     try {
-      const worker = new Worker(options.workerScript ?? new URL('./echo-worker.ts', import.meta.url), { workerData: { leadMs: options.leadMs, waitMs: options.waitMs ?? ECHO_WAIT_MS } });
+      const worker = new Worker(options.workerScript ?? new URL('./echo-worker.ts', import.meta.url), {
+        workerData: { leadMs: options.leadMs, waitMs: options.waitMs ?? ECHO_WAIT_MS, dtln: options.dtln, dtlnWeightsPath: options.dtlnWeightsPath },
+      });
       this.worker = worker;
-      worker.on('message', (message: AudioReply | { kind: 'flushed'; request: number }) => {
+      worker.on('message', (message: AudioReply | ReadyReply | { kind: 'flushed'; request: number }) => {
         if (this.worker !== worker) return;
-        if (message.kind === 'flushed') {
+        if (message.kind === 'ready') {
+          if (message.dtlnError) {
+            try { this.onDtlnUnavailable(message.dtlnError); } catch { /* Even logging must not break AEC3. */ }
+          }
+        } else if (message.kind === 'flushed') {
           const control = this.controls.get(message.request);
           if (control) { clearTimeout(control.timer); this.controls.delete(message.request); control.resolve(); }
         } else if (message.kind === 'audio') {
@@ -113,7 +125,7 @@ class EchoSession {
 
 type Reference = { source: string; audio: TimedAudio[]; lastAt: number; endMs: number; ended: boolean; timed: boolean };
 type MeetingReference = { pinned: string | null; sources: Map<string, Reference> };
-type MicRecord = { meetingId: string; logged: boolean; disabled: boolean; missing: number };
+type MicRecord = { meetingId: string; logged: boolean; dtlnLogged: boolean; disabled: boolean; missing: number };
 type Entry = { meetingId: string; source: string; session: EchoSession; record: MicRecord };
 
 export class LiveEcho {
@@ -122,17 +134,31 @@ export class LiveEcho {
   private records = new Map<string, MicRecord>();
   private retiring = new Set<Promise<void>>();
   private expiry: NodeJS.Timeout | undefined;
-  private totals: EchoStats = { frames: 0, samples: 0, missingSamples: 0, computeMs: 0, delayMs: 0, maxDelayMs: 0, failures: 0 };
+  private totals: EchoStats = {
+    frames: 0, samples: 0, missingSamples: 0, computeMs: 0, delayMs: 0, maxDelayMs: 0, failures: 0,
+    dtlnFrames: 0, dtlnSamples: 0, dtlnActiveSamples: 0, dtlnActiveShare: null, dtlnComputeMs: 0,
+  };
   private options: EchoOptions;
   constructor(options: EchoOptions = {}) {
     const configured = Number(process.env.MEETING_AEC_REFERENCE_LEAD_MS ?? ECHO_REFERENCE_LEAD_MS);
-    this.options = { ...options, leadMs: options.leadMs ?? (Number.isFinite(configured) && configured >= 0 && configured <= 300 ? configured : ECHO_REFERENCE_LEAD_MS) };
+    const dtlnEnv = process.env.MEETING_ECHO_DTLN;
+    const dtlnDefault = dtlnEnv !== '0' && dtlnEnv !== 'false';
+    this.options = {
+      ...options,
+      leadMs: options.leadMs ?? (Number.isFinite(configured) && configured >= 0 && configured <= 300 ? configured : ECHO_REFERENCE_LEAD_MS),
+      dtln: options.dtln ?? dtlnDefault,
+    };
   }
   private now() { return monotonic(this.options); }
   private warn(record: MicRecord, reason: string) {
     if (record.logged) return;
     record.logged = true;
     try { this.options.log?.(`AEC passes raw for this recording: ${reason}.`); } catch { /* Recording must not depend on a logger. */ }
+  }
+  private warnDtln(record: MicRecord, reason: string) {
+    if (record.dtlnLogged) return;
+    record.dtlnLogged = true;
+    try { this.options.log?.(`DTLN-aec unavailable, running AEC3 only: ${reason}.`); } catch { /* Recording must not depend on a logger. */ }
   }
   private missing(record: MicRecord, samples: number, reason: string) {
     record.missing += samples;
@@ -211,7 +237,7 @@ export class LiveEcho {
     const meeting = this.references.get(meetingId);
     let entry = this.sessions.get(source), record = this.records.get(source);
     if (!meeting && !entry && !record) return null;
-    if (!record) { record = { meetingId, logged: false, disabled: false, missing: 0 }; this.records.set(source, record); }
+    if (!record) { record = { meetingId, logged: false, dtlnLogged: false, disabled: false, missing: 0 }; this.records.set(source, record); }
     const micStart = timing?.captureWallMs ?? Infinity;
     const crossesGap = timing?.discontinuities?.some(cut => cut.toWallMs > cut.fromWallMs);
     const current = entry && meeting?.sources.get(entry.source);
@@ -236,7 +262,14 @@ export class LiveEcho {
       }, (message, delay) => {
         this.totals.frames++; this.totals.samples += message.pcm.length; this.totals.missingSamples += message.missingSamples;
         this.totals.computeMs += message.computeMs; this.totals.delayMs += delay; this.totals.maxDelayMs = Math.max(this.totals.maxDelayMs, delay);
+        this.totals.dtlnFrames += message.dtlnFrames ?? 0;
+        this.totals.dtlnSamples += message.dtlnSamples ?? 0;
+        this.totals.dtlnActiveSamples += message.dtlnActiveSamples ?? 0;
+        this.totals.dtlnComputeMs += message.dtlnComputeMs ?? 0;
         if ([...this.references.get(meetingId)?.sources.values() ?? []].some(item => !item.ended)) this.missing(activeRecord, message.missingSamples, 'uncovered render samples');
+      }, reason => {
+        this.totals.failures++;
+        this.warnDtln(activeRecord, reason);
       });
       entry = { meetingId, source: selected.source, session, record }; this.sessions.set(source, entry);
       for (const audio of selected.audio) session.reference(audio);
@@ -270,7 +303,12 @@ export class LiveEcho {
     if (entry) this.retire(source, entry);
     await Promise.all([...this.retiring]); this.records.delete(source);
   }
-  stats(): EchoStats { return { ...this.totals }; }
+  stats(): EchoStats {
+    return {
+      ...this.totals,
+      dtlnActiveShare: this.totals.dtlnSamples ? this.totals.dtlnActiveSamples / this.totals.dtlnSamples : null,
+    };
+  }
   buffered() { return { meetings: this.references.size, sessions: this.sessions.size, records: this.records.size, retiring: this.retiring.size,
     referenceFrames: [...this.references.values()].reduce((sum, meeting) => sum + [...meeting.sources.values()].reduce((n, ref) => n + ref.audio.length, 0), 0) }; }
   prune(existing: ReadonlySet<string>) {

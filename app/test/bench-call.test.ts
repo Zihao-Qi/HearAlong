@@ -156,10 +156,12 @@ test('call flags: five pairs of six blocks by default; --smoke is one pair and o
   assert.deepEqual(parseCallArgs([], 5), { pairs: [1, 2, 3, 4, 5], blocks: 6, smoke: false, condition: 'both', label: null, allowDirty: false });
   assert.deepEqual(parseCallArgs(['--smoke'], 5), { pairs: [1], blocks: 3, smoke: true, condition: 'both', label: null, allowDirty: false });
   assert.deepEqual(parseCallArgs(['--smoke', '--pairs', '3,2', '--condition', 'control', '--run-label', 'x', '--allow-dirty'], 5), { pairs: [3], blocks: 3, smoke: true, condition: 'control', label: 'x', allowDirty: true });
+  assert.deepEqual(parseCallArgs(['--condition', 'aec3'], 5), { pairs: [1, 2, 3, 4, 5], blocks: 6, smoke: false, condition: 'aec3', label: null, allowDirty: false });
   assert.deepEqual(parseCallArgs(['--condition', 'raw'], 5), { pairs: [1, 2, 3, 4, 5], blocks: 6, smoke: false, condition: 'raw', label: null, allowDirty: false });
   assert.deepEqual(parseCallArgs(['--condition', 'all'], 5), { pairs: [1, 2, 3, 4, 5], blocks: 6, smoke: false, condition: 'all', label: null, allowDirty: false });
   assert.deepEqual(callConditions('both'), ['echo', 'control']);
-  assert.deepEqual(callConditions('all'), ['echo', 'control', 'raw']);
+  assert.deepEqual(callConditions('all'), ['echo', 'aec3', 'control', 'raw']);
+  assert.deepEqual(callConditions('aec3'), ['aec3']);
   assert.deepEqual(callConditions('raw'), ['raw']);
   assert.deepEqual([0, 1, 2, 3].map(step => rotateConditions(['echo', 'control', 'raw'], step)), [
     ['echo', 'control', 'raw'],
@@ -168,7 +170,7 @@ test('call flags: five pairs of six blocks by default; --smoke is one pair and o
     ['echo', 'control', 'raw'],
   ]);
   assert.deepEqual([0, 1].map(step => rotateConditions(['echo', 'control'], step)), [['echo', 'control'], ['control', 'echo']]);
-  assert.throws(() => parseCallArgs(['--condition', 'none'], 5), /echo, control, raw, both or all/);
+  assert.throws(() => parseCallArgs(['--condition', 'none'], 5), /echo, aec3, control, raw, both or all/);
   assert.throws(() => parseCallArgs(['--pairs', '6'], 5), /1 to 5/);
   assert.throws(() => parseCallArgs(['--smoke', '--smoke'], 5), /Repeated/);
   assert.throws(() => parseCallArgs(['--minutes', '1'], 5), /Unknown/);
@@ -328,4 +330,45 @@ test('raw uses the echo mix, validates in results, and renders with AEC off and 
   assert.match(out, /#### Read-time echo rule[\s\S]*\| 2026-01-02T00:00:00Z \| Double talk \| raw \|/);
   assert.match(out, /#### Them \(call source\)/);
   assert.match(out, /#### Lag during a call[\s\S]*\| 2026-01-02T00:00:00Z \| Me \| raw \|/);
+});
+
+test('aec3 uses the echo mix, validates in results with DTLN stats, and renders alongside echo, control and raw', () => {
+  const n = 16000, near = new Float32Array(n), far = new Float32Array(n);
+  for (let i = 0; i < n; i++) { near[i] = 2 * Math.sin(i / 9); far[i] = Math.sin(i / 5); }
+  const echoMix = mixMicrophone(near, far, { delayMs: 30, gainDb: -6 }, 9, 'echo');
+  const aec3Mix = mixMicrophone(near, far, { delayMs: 30, gainDb: -6 }, 9, 'aec3');
+  assert.deepEqual(aec3Mix.mic, echoMix.mic);
+  assert.deepEqual(aec3Mix.call, echoMix.call);
+  assert.equal(aec3Mix.room.condition, 'aec3');
+
+  const withDtln = (run: CallFile, dtlnFrames: number, dtlnActiveShare: number | null, dtlnComputeMs: number | null): CallFile => ({
+    ...run,
+    pairs: run.pairs.map(p => ({ ...p, aec: { ...p.aec, dtlnFrames, dtlnActiveShare, dtlnComputeMs } })),
+    totals: { ...run.totals, aec: { ...run.totals.aec, dtlnFrames, dtlnComputeMs: dtlnComputeMs ?? 0 } },
+  });
+  const echoRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'echo', {
+    ...score,
+    doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 0.5, hits: 2, substitutions: 2, deletions: 0, insertions: 0 } },
+  }), 68, 0.58, 4200);
+  const aec3Run = withDtln(callRun('2026-01-02T00:00:00Z', null, 'aec3', score), 0, null, 0);
+  const controlRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'control', {
+    ...score,
+    doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 0.25, hits: 3, substitutions: 1, deletions: 0, insertions: 0 } },
+  }), 68, 0.58, 4100);
+  const rawRun = withDtln(callRun('2026-01-02T00:00:00Z', null, 'raw', {
+    ...score,
+    doubleTalk: { ...score.doubleTalk, me: { ...score.doubleTalk.me, wer: 1, hits: 0, substitutions: 4, deletions: 0, insertions: 0 } },
+  }), 0, null, null);
+
+  const parsed = parseResult(JSON.parse(JSON.stringify(aec3Run)));
+  assert.equal(parsed.kind === 'call' && parsed.condition.mode, 'aec3');
+  assert.match(resultPath('/tmp/unused', 'call-aec3', new Date('2026-01-02T00:00:00Z')), /call-aec3-2026-01-02/);
+
+  const doc = '<!-- bench:begin -->\n<!-- bench:end -->\n<!-- bench-call:begin -->\n<!-- bench-call:end -->\n';
+  const out = renderBench(doc, [echoRun, aec3Run, controlRun, rawRun]);
+  assert.match(out, /### Call cohort 2 — with echo, AEC3 only/);
+  assert.match(out, /\| Through DTLN \| DTLN active \| DTLN compute \|/);
+  assert.match(out, /\| 68 \| 58\.00% \| 4200 ms \|/);
+  assert.match(out, /### Echo against aec3, control and raw 1 \(call cohorts 1, 2, 3 and 4\)/);
+  assert.match(out, /Median double-talk echo-minus-aec3 difference across 1 eligible run: -25\.00 pts/);
 });
