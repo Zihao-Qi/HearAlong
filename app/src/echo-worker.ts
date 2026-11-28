@@ -91,8 +91,11 @@ if (workerData.selfTest) {
     else if (Number.isFinite(scheduler.deadline)) timer = setTimeout(() => drain(), Math.max(1, scheduler.deadline - now));
   };
   port.on('message', (message: Message) => {
-    if (message.kind === 'reference') scheduler.reference(message);
-    else if (message.kind === 'microphone') scheduler.admit(message.id, message, message.receivedAt);
+    if (message.kind === 'reference') {
+      const start = performance.now();
+      scheduler.reference(message);
+      computeMs += performance.now() - start;
+    } else if (message.kind === 'microphone') scheduler.admit(message.id, message, message.receivedAt);
     else if (message.kind === 'reference-ended') scheduler.referenceEnded();
     else if (message.kind === 'switch') {
       const start = performance.now(), results = scheduler.switchReference(message.audio, performance.now());

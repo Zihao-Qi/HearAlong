@@ -133,10 +133,20 @@ export class FarEndGate {
     this.windowPos = (this.windowPos + 1) % this.minWindowFrames;
     if (this.windowCount < this.minWindowFrames) this.windowCount++;
 
+    if (aboveThreshold && trackedRms > this.speechLevel) {
+      this.speechLevel += (trackedRms - this.speechLevel) * this.speechAttackAlpha;
+    } else if (trackedRms < this.speechLevel) {
+      this.speechLevel = this.speechLevel * this.speechReleaseDecay + trackedRms * (1 - this.speechReleaseDecay);
+    }
+
+    const noiseCap = this.speechLevel > 0
+      ? Math.max(this.minNoiseState, this.speechLevel * this.noiseCapFactor)
+      : Infinity;
+
     // Minimum-statistics noise floor tracker:
     // - Tracks down quickly when quieter audio arrives.
     // - Never rises while the gate is active or in hangover (prevents creep into steady music/dense speech).
-    // - Caps upward tracking at speechLevel - 20 dB so noiseThreshold never overtakes speech.
+    // - Enforces the speechLevel - 20 dB cap in both directions so noiseThreshold never overtakes or latches above speech.
     if (trackedRms < this.noiseLevel) {
       this.noiseLevel = Math.max(
         this.minNoiseState,
@@ -147,19 +157,13 @@ export class FarEndGate {
       for (let i = 1; i < this.minWindowFrames; i++) {
         if (this.windowRms[i] < windowMin) windowMin = this.windowRms[i];
       }
-      const noiseCap = this.speechLevel > 0
-        ? Math.max(this.minNoiseState, this.speechLevel * this.noiseCapFactor)
-        : windowMin;
       const targetNoise = Math.min(windowMin, noiseCap);
       if (targetNoise > this.noiseLevel) {
         this.noiseLevel = Math.min(targetNoise, this.noiseLevel * this.noiseUpFactor);
       }
     }
-
-    if (aboveThreshold && trackedRms > this.speechLevel) {
-      this.speechLevel += (trackedRms - this.speechLevel) * this.speechAttackAlpha;
-    } else if (trackedRms < this.speechLevel) {
-      this.speechLevel = this.speechLevel * this.speechReleaseDecay + trackedRms * (1 - this.speechReleaseDecay);
+    if (this.noiseLevel > noiseCap) {
+      this.noiseLevel = noiseCap;
     }
 
     return active;

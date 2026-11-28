@@ -154,19 +154,25 @@ export class EchoProcessor {
     this.lastCoveredEndMs = null;
     this.missingStretchSamples = 0;
   }
+  willRestartReference(audio: TimedAudio): boolean {
+    let endMs = this.referenceEndMs;
+    for (const span of audioSpans(audio, this.leadMs)) {
+      if (span.wallMs < endMs - 50) return true;
+      endMs = span.wallMs + span.pcm.length / 16;
+    }
+    return false;
+  }
   reference(audio: TimedAudio) {
     let frame: AudioSpan[] = [];
-    let fullReset = false;
+    let restarted = false;
     for (const span of audioSpans(audio, this.leadMs)) {
       if (span.wallMs < this.referenceEndMs - 50) {
         this.referenceFrames = []; frame = [];
-        fullReset = true;
-      } else if (Number.isFinite(this.referenceEndMs) && span.wallMs - this.referenceEndMs > ECHO_FULL_RESET_GAP_MS) {
-        fullReset = true;
+        restarted = true;
       }
       frame.push(span); this.referenceEndMs = span.wallMs + span.pcm.length / 16;
     }
-    if (fullReset) {
+    if (restarted) {
       this.flush(true);
       this.resetFullState();
     }

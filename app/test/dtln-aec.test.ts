@@ -395,6 +395,69 @@ test('FarEndGate stays ON for 60 s steady music (-20/-40 dBFS) and dense speech 
   }
 });
 
+test('FarEndGate enforces noiseCap downward after loud audio and never ratchets across repeated loud/quiet cycles', () => {
+  const db = (x: number) => 10 ** (x / 20);
+  const blk = (rms: number) => new Float32Array(160).fill(rms);
+  const assertCapInvariant = (gate: FarEndGate, label: string) => {
+    if (gate.speechRms > 0) {
+      const cap = Math.max(gate.noiseFloorRms / gate.noiseMarginFactor, gate.speechRms * gate.noiseCapFactor);
+      assert.ok(gate.noiseRms <= cap + 1e-12, `${label}: noiseRms (${gate.noiseRms}) exceeded cap (${cap})`);
+    }
+  };
+
+  // Scenario 1 (BRIEF-5 #1): 6 s at -3 dBFS, then -50 dBFS continuous for 10 s, then -42 dBFS speech.
+  // The -42 dBFS speech must turn the gate ON within ~1.5 s (and stay ON).
+  for (const quietSecs of [10, 3]) {
+    const gate = new FarEndGate();
+    for (let i = 0; i < 600; i++) {
+      assert.equal(gate.detectBlock(blk(db(-3))), true);
+      assertCapInvariant(gate, `loud[${i}]`);
+    }
+    for (let i = 0; i < quietSecs * 100; i++) {
+      gate.detectBlock(blk(db(-50)));
+      assertCapInvariant(gate, `quiet(${quietSecs}s)[${i}]`);
+    }
+    let engagedAt = -1;
+    for (let i = 0; i < 200; i++) {
+      const on = gate.detectBlock(blk(db(-42)));
+      assertCapInvariant(gate, `speech(${quietSecs}s)[${i}]`);
+      if (on && engagedAt === -1) engagedAt = i;
+      if (engagedAt !== -1) assert.equal(on, true, `gate dropped OFF at block ${i} after engaging`);
+    }
+    assert.ok(engagedAt >= 0 && engagedAt <= 150, `expected -42 dBFS speech after ${quietSecs} s at -50 dBFS to engage within 1.5 s, got block ${engagedAt}`);
+  }
+
+  // Scenario 2: repeated loud/quiet cycles must not ratchet the noise floor upward.
+  const cycleGate = new FarEndGate();
+  const minNoise = cycleGate.noiseFloorRms / cycleGate.noiseMarginFactor;
+  const cycleEndFloors: number[] = [];
+  for (let cycle = 0; cycle < 5; cycle++) {
+    for (let i = 0; i < 600; i++) {
+      cycleGate.detectBlock(blk(db(-3)));
+      assertCapInvariant(cycleGate, `cycle${cycle}-loud[${i}]`);
+    }
+    for (let i = 0; i < 1000; i++) {
+      cycleGate.detectBlock(blk(db(-50)));
+      assertCapInvariant(cycleGate, `cycle${cycle}-quiet[${i}]`);
+    }
+    let engagedAt = -1;
+    for (let i = 0; i < 200; i++) {
+      const on = cycleGate.detectBlock(blk(db(-42)));
+      assertCapInvariant(cycleGate, `cycle${cycle}-speech[${i}]`);
+      if (on && engagedAt === -1) engagedAt = i;
+    }
+    assert.ok(engagedAt >= 0 && engagedAt <= 150, `cycle ${cycle}: -42 dBFS speech engaged too late (${engagedAt})`);
+    cycleEndFloors.push(cycleGate.noiseRms);
+  }
+  for (let c = 0; c < cycleEndFloors.length; c++) {
+    assert.ok(
+      cycleEndFloors[c] <= Math.max(minNoise, db(-42) * cycleGate.noiseCapFactor) + 1e-12,
+      `cycle ${c} noise floor ratcheted to ${cycleEndFloors[c]}`,
+    );
+  }
+  assert.ok(cycleEndFloors.at(-1)! <= cycleEndFloors[0] + 1e-12, `noise floor ratcheted across cycles: ${cycleEndFloors.join(', ')}`);
+});
+
 test('EchoProcessor aligns AEC3 (165) and DTLN (384) to the exact same input sample across gate switches', () => {
   const { module } = delayedAec(165, 2);
   const { kernel } = delayedDtln(384, 3);
@@ -681,25 +744,52 @@ test('EchoProcessor performs full DTLN+gate reset on >2 s mic/reference jumps, >
     }
   }
 
-  // (a2) Reference timeline forward jump > 2 s resets DTLN and gate.
+  // (a2) Reference timeline forward jump > 2 s does NOT eagerly flush/reset in reference();
+  // pre-gap in-flight mic audio M2 uses warm AEC3/DTLN/gate and pre-gap reference R2, and M3 triggers exactly one full reset.
   {
-    const { module } = delayedAec(165, 1);
-    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 1);
+    const { module, counts } = delayedAec(165, 2);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 3);
     const processor = new EchoProcessor(module, 0, { dtln: kernel });
     try {
-      const mic = Float32Array.from({ length: 16_000 }, (_, i) => ((i % 211) + 1) / 1024);
+      const mic = new Float32Array(16_000).fill(0.2);
+      // R1 [1000, 2000) loud 0.8 RMS, R2 [2000, 3000) quiet 0.01 RMS (below 0.8 - 30 dB = 0.0253 while gate is warm).
       processor.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
-      processor.push('f1', { pcm: mic, timing: { captureWallMs: 1000 } });
+      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 2000 } });
+      processor.push('m1', { pcm: mic, timing: { captureWallMs: 1000 } });
       const resetsBeforeRefJump = stats().resets;
-      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 5000 } });
-      assert.equal(stats().resets, resetsBeforeRefJump + 1, 'reference jump > 2 s must trigger full DTLN reset');
-      processor.push('f2', { pcm: mic, timing: { captureWallMs: 5000 } });
+      const freedBeforeRefJump = counts.freed;
+
+      // R3 arrives after a 3 s forward gap BEFORE M2 is appended: must NOT eagerly flush or reset!
+      processor.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 6000 } });
+      assert.equal(stats().resets, resetsBeforeRefJump, 'forward >2 s reference jump must NOT eagerly reset DTLN');
+      assert.equal(counts.freed, freedBeforeRefJump, 'forward >2 s reference jump must NOT eagerly flush/free AEC3');
+      assert.equal(processor.takeReady().length, 0, 'M1 must remain in-flight awaiting M2');
+
+      // M2 [2000, 3000) is contiguous with M1 and covered by pre-gap R2: must run on warm AEC3/DTLN/gate!
+      processor.push('m2', { pcm: mic, timing: { captureWallMs: 2000 } });
+      assert.equal(stats().resets, resetsBeforeRefJump, 'pre-gap M2 must NOT trigger a reset');
+      assert.equal(counts.freed, freedBeforeRefJump, 'pre-gap M2 must continue on the same warm AEC3 instance');
+      const m1Ready = processor.takeReady();
+      assert.equal(m1Ready.length, 1);
+      assert.equal(m1Ready[0].id, 'm1');
+      assert.equal(m1Ready[0].missingSamples, 0);
+      // M1's final sample must NOT have been faded to raw (0.2) — it stays cancelled at DTLN gain 3 (0.6).
+      assert.ok(Math.abs(m1Ready[0].pcm[15_999] - 0.6) < 1e-4, `M1 tail was prematurely faded to raw: ${m1Ready[0].pcm[15_999]}`);
+
+      // M3 [6000, 7000) crosses the 3 s gap: triggers EXACTLY ONE full reset (draining M2 cleanly first).
+      processor.push('m3', { pcm: mic, timing: { captureWallMs: 6000 } });
+      assert.equal(stats().resets, resetsBeforeRefJump + 1, 'crossing the 3 s gap at M3 must trigger exactly one full DTLN reset');
+      assert.equal(counts.freed, freedBeforeRefJump + 1, 'crossing the 3 s gap at M3 must flush/free pre-gap AEC3 once');
       processor.flush(true);
-      const ready = processor.takeReady();
-      assert.equal(ready.length, 2);
-      assert.equal(ready[1].dtlnActiveSamples, 16_000, 'gate must reset on > 2 s reference jump');
-      assert.deepEqual(ready[0].pcm, mic);
-      assert.deepEqual(ready[1].pcm, mic);
+      const rest = processor.takeReady();
+      assert.equal(rest.length, 2);
+      assert.equal(rest[0].id, 'm2');
+      assert.equal(rest[1].id, 'm3');
+      assert.equal(rest[0].missingSamples, 0, 'M2 must use pre-gap R2 reference');
+      assert.ok(rest[0].dtlnActiveSamples < 16_000, `M2 must keep warm 0.8 RMS gate speechLevel (got ${rest[0].dtlnActiveSamples}/16000 active)`);
+      assert.equal(rest[1].missingSamples, 0, 'M3 must use post-gap R3 reference');
+      assert.equal(rest[1].dtlnActiveSamples, 16_000, 'M3 must get fresh reset gate so 0.01 RMS engages immediately');
+      assert.equal(stats().resets, resetsBeforeRefJump + 1, 'no duplicate full reset after M3');
     } finally {
       processor.close();
     }
@@ -864,6 +954,80 @@ test('EchoScheduler and LiveEcho perform full DTLN+gate reset when an ended refe
       assert.equal(secondActive, 16_000, `same-source restart must reset gate so 0.01 RMS engages immediately (got ${secondActive}/16000)`);
     } finally {
       await echo.close();
+    }
+  }
+
+  // (c3) EchoScheduler with yieldOnReady: true — end, then immediate restart on the same source while a frame is pending:
+  // the pending frame must be drained and cancelled against the OLD reference (not emitted raw), before resetting for the new call.
+  {
+    const { module } = delayedAec(165, 2);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 3);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    const scheduler = new EchoScheduler(processor, 1500, { yieldOnReady: true });
+    try {
+      const mic = new Float32Array(16_000).fill(0.2);
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 1000 } });
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 2000 } });
+      scheduler.admit('f1', { pcm: mic, timing: { captureWallMs: 1000 } }, 10);
+      scheduler.admit('f2', { pcm: mic, timing: { captureWallMs: 2000 } }, 10);
+      scheduler.referenceEnded();
+
+      // First drain yields right after f1 completes, leaving f2's tail pending (yieldOnReady: true).
+      const first = scheduler.drain(10);
+      assert.deepEqual(first.map(r => r.id), ['f1']);
+      assert.equal(scheduler.buffered().pending, 1, 'f2 must still be pending after yieldOnReady');
+
+      const resetsBeforeRestart = stats().resets;
+      // Same source immediately restarts before the follow-up drain fires.
+      scheduler.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 3200 } });
+      assert.equal(stats().resets, resetsBeforeRestart + 1, 'restart after end must perform exactly one full DTLN reset after draining f2');
+      assert.equal(scheduler.buffered().pending, 0);
+      const drainedOnRestart = scheduler.drain(20);
+      assert.deepEqual(drainedOnRestart.map(r => r.id), ['f2'], 'restart after end must drain pending f2 first');
+      assert.equal(drainedOnRestart[0].missingSamples, 0, 'f2 must be cancelled against old R2 reference, not emitted raw');
+      assert.equal(drainedOnRestart[0].dtlnActiveSamples, 16_000);
+      assert.ok(Math.abs(drainedOnRestart[0].pcm[8000] - 0.6) < 1e-4, `f2 middle must be cancelled (0.6), not raw (0.2): got ${drainedOnRestart[0].pcm[8000]}`);
+
+      // Call 2 frame f3 must run with the fresh reset gate against R3 (0.01 RMS).
+      scheduler.admit('f3', { pcm: mic, timing: { captureWallMs: 3200 } }, 30);
+      scheduler.drain(30);
+      const call2 = scheduler.drain(1530);
+      assert.deepEqual(call2.map(r => r.id), ['f3']);
+      assert.equal(call2[0].missingSamples, 0);
+      assert.equal(call2[0].dtlnActiveSamples, 16_000, 'call 2 must use fresh reset gate');
+      assert.ok(Math.abs(call2[0].pcm[8000] - 0.6) < 1e-4);
+    } finally {
+      processor.close();
+    }
+  }
+
+  // (c4) EchoScheduler with yieldOnReady: true — backward reference restart while a frame is pending:
+  // pending frame covered by the old reference is drained and cancelled before referenceFrames is cleared.
+  {
+    const { module } = delayedAec(165, 2);
+    const { kernel, stats } = delayedDtln(DTLN_LATENCY_SAMPLES, 3);
+    const processor = new EchoProcessor(module, 0, { dtln: kernel });
+    const scheduler = new EchoScheduler(processor, 1500, { yieldOnReady: true });
+    try {
+      const mic = new Float32Array(16_000).fill(0.2);
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 10_000 } });
+      scheduler.reference({ pcm: constPcm(16_000, 0.8), timing: { captureWallMs: 11_000 } });
+      scheduler.admit('f1', { pcm: mic, timing: { captureWallMs: 10_000 } }, 10);
+      scheduler.admit('f2', { pcm: mic, timing: { captureWallMs: 11_000 } }, 10);
+
+      const first = scheduler.drain(10);
+      assert.deepEqual(first.map(r => r.id), ['f1']);
+      assert.equal(scheduler.buffered().pending, 1);
+
+      const resetsBeforeBackward = stats().resets;
+      scheduler.reference({ pcm: constPcm(16_000, 0.01), timing: { captureWallMs: 10_000 } });
+      assert.equal(stats().resets, resetsBeforeBackward + 1);
+      const drainedOnBackward = scheduler.drain(20);
+      assert.deepEqual(drainedOnBackward.map(r => r.id), ['f2'], 'backward reference restart must drain pending f2 first');
+      assert.equal(drainedOnBackward[0].missingSamples, 0, 'f2 must be cancelled against old pre-restart reference');
+      assert.ok(Math.abs(drainedOnBackward[0].pcm[8000] - 0.6) < 1e-4);
+    } finally {
+      processor.close();
     }
   }
 });

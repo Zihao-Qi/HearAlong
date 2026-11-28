@@ -16,10 +16,39 @@ export class EchoScheduler {
     const spans = audioSpans(audio);
     this.pending.push({ id, receivedAt, spans: spans.length ? spans : [{ pcm: audio.pcm, wallMs: null }], span: 0, pos: 0, offset: 0 });
   }
+  private appendAllPending() {
+    while (this.pending.length) {
+      const next = this.pending[0], span = next.spans[next.span];
+      const count = Math.min(ECHO_BLOCK, span.pcm.length - next.pos);
+      const wall = span.wallMs === null ? null : span.wallMs + next.pos / 16;
+      this.processor.append(next.id, next.offset, span.pcm.subarray(next.pos, next.pos + count), wall);
+      next.pos += count; next.offset += count;
+      if (next.pos === span.pcm.length) { next.pos = 0; next.span++; }
+      if (next.span === next.spans.length) this.pending.shift();
+    }
+  }
+  private appendCoveredPending() {
+    while (this.pending.length) {
+      const next = this.pending[0], span = next.spans[next.span];
+      const wall = span.wallMs === null ? null : span.wallMs + next.pos / 16;
+      if (wall === null) break;
+      const available = Math.floor((this.processor.referenceEndMs - wall) * 16);
+      if (available <= 0) break;
+      const count = Math.min(ECHO_BLOCK, span.pcm.length - next.pos, available);
+      this.processor.append(next.id, next.offset, span.pcm.subarray(next.pos, next.pos + count), wall);
+      next.pos += count; next.offset += count;
+      if (next.pos === span.pcm.length) { next.pos = 0; next.span++; }
+      if (next.span === next.spans.length) this.pending.shift();
+    }
+  }
   reference(audio: TimedAudio) {
     if (this.ended) {
+      // Drain pending frames against the old reference before resetting it, keeping completed frames queued for drain().
+      this.appendAllPending();
       this.processor.resetReference();
       this.ended = false;
+    } else if (this.processor.willRestartReference(audio)) {
+      this.appendCoveredPending();
     }
     this.processor.reference(audio);
   }
