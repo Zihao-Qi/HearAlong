@@ -86,12 +86,12 @@ export function parseLiveArgs(argv: string[]): LiveArgs {
 }
 
 export type CallArgs = { pairs: number[]; blocks: number; smoke: boolean; condition: CallCondition | 'both' | 'all'; label: string | null; allowDirty: boolean };
-const CALL_USAGE = 'Usage: npm run bench:call -- [--pairs 1,2,3,4,5] [--condition echo|control|raw|both|all] [--smoke] [--run-label text] [--allow-dirty]';
+const CALL_USAGE = 'Usage: npm run bench:call -- [--pairs 1,2,3,4,5] [--condition echo|aec3|control|raw|both|all] [--smoke] [--run-label text] [--allow-dirty]';
 
 /** Expand a `--condition` flag into the concrete call conditions to run. */
 export function callConditions(condition: CallArgs['condition']): CallCondition[] {
   if (condition === 'both') return ['echo', 'control'];
-  if (condition === 'all') return ['echo', 'control', 'raw'];
+  if (condition === 'all') return ['echo', 'aec3', 'control', 'raw'];
   return [condition];
 }
 
@@ -104,7 +104,7 @@ export function rotateConditions(conditions: readonly CallCondition[], step: num
 
 /**
  * Pairs are 1-based indices into PAIRS (default all five). Each pair plays 6 blocks of 20 s (two of each talk state).
- * `--condition both` (the default) runs `echo` and `control`; `all` runs `echo`, `control`, and `raw`.
+ * `--condition both` (the default) runs `echo` and `control`; `all` runs `echo`, `aec3`, `control`, and `raw`.
  * `--smoke` is the short development run: one pair (the first given, default pair 1) and one block of each talk state.
  */
 export function parseCallArgs(argv: string[], pairCount: number): CallArgs {
@@ -121,7 +121,7 @@ export function parseCallArgs(argv: string[], pairCount: number): CallArgs {
     else if (arg === '--run-label') label = take(argv, ++i, arg);
     else if (arg === '--condition') {
       const value = take(argv, ++i, arg);
-      if (value !== 'echo' && value !== 'control' && value !== 'raw' && value !== 'both' && value !== 'all') throw new Error('--condition must be echo, control, raw, both or all.');
+      if (value !== 'echo' && value !== 'aec3' && value !== 'control' && value !== 'raw' && value !== 'both' && value !== 'all') throw new Error('--condition must be echo, aec3, control, raw, both or all.');
       condition = value;
     } else if (arg === '--pairs') {
       const list = take(argv, ++i, arg).split(',').map(item => item.trim());

@@ -55,8 +55,8 @@ test('reference arrival unblocks capture, including cross-source out-of-order ar
     await observed.waitFor(event => event.event === 'drain' && event.pending === 1);
     assert.equal(resolved, false, 'do not process beyond arrived reference');
     echo.reference('m', call, pcm(0.2), { captureWallMs: 2000 });
-    echo.reference('m', call, pcm(0.2, 320), { captureWallMs: 3000 });
-    const lookahead = echo.microphone('m', mic, 'lookahead', pcm(0, 320), { captureWallMs: 3000 });
+    echo.reference('m', call, pcm(0.2, 480), { captureWallMs: 3000 });
+    const lookahead = echo.microphone('m', mic, 'lookahead', pcm(0, 480), { captureWallMs: 3000 });
     const cleaned = await pending;
     observed.assertReleased('1', 'reference');
     await echo.flush(); await lookahead;

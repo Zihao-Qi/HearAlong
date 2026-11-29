@@ -133,13 +133,14 @@ export function speakerEcho(far: Float32Array, delayMs: number, taps: Tap[] = ro
   return echo;
 }
 
-export type CallCondition = 'echo' | 'control' | 'raw';
+export type CallCondition = 'echo' | 'aec3' | 'control' | 'raw';
 /**
  * The microphone: near speech plus the speaker echo at `gainDb` below the near speech power (whole-file powers, as in aec-run.ts),
  * plus white noise at -65 dBFS from a fixed seed. Everything (including the far source sent as the call) is scaled together so the
  * loudest sample of the echo mix is at most 0.9: no clipping, and the echo, noise and speech ratios stay as set.
  * The `control` condition is the same microphone with the echo left out (echo gain zero): the same near speech, noise and common
  * scale, and the same call source, so `echo` and `control` differ only by the echo.
+ * The `aec3` condition uses the exact same microphone mix and call source as `echo`, while the runner runs AEC3 only (DTLN off).
  * The `raw` condition uses the exact same microphone mix and call source as `echo`, while the runner runs the server with AEC off.
  */
 export function mixMicrophone(near: Float32Array, far: Float32Array, pair: Pick<CallPair, 'delayMs' | 'gainDb'>, seed: number, condition: CallCondition = 'echo') {

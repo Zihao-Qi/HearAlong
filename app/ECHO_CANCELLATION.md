@@ -1,7 +1,16 @@
 # Live acoustic echo cancellation
 
 When a microphone and a live call (app or tab) record the same meeting, the
-server uses the call audio as WebRTC AEC3's far-end reference. The microphone's
+server uses the call audio as the far-end reference for WebRTC AEC3 and a
+far-end-gated neural echo suppressor (`DTLN-aec` 512, fp16 weights in
+`vendor/dtln-aec/dtln_aec_512_fp16.bin`, zero-dependency TS + inline WASM SIMD
+in `src/dtln-aec.ts`). A causal far-end activity gate (`src/echo-gate.ts`,
+-30 dB below running active-speech RMS, 300 ms hangover, 20 ms raised-cosine
+crossfade) outputs DTLN-aec while the far end is active and AEC3 otherwise,
+delaying the AEC3 branch to match DTLN-aec's 384-sample (24 ms) latency so
+switches never jump in time. Set `MEETING_ECHO_DTLN=0` (or `EchoOptions.dtln:
+false`) to run AEC3 only; missing or SHA-256-mismatched weights log once and
+fall back to AEC3 only without blocking recording. The microphone's
 cleaned stream feeds **both grey previews and sealed recognition chunks**.
 Microphone playback after sealing intentionally plays that cleaned audio. The
 text echo rules remain a backup; AEC is not a guarantee of perfect recognition.
@@ -139,14 +148,22 @@ exercise this without a real process tap.
 
 ## Packaging, license, and checks
 
-`@ennuicastr/webrtcaec3.js` is an exact **0.3.0 production dependency**. The desktop
-packager installs production dependencies and copies `src/` plus all root
-`THIRD-PARTY-LICENSES/` notices into the app. It runs the shipped Node against
-`src/echo-audio.ts --self-test` after signing: this test-only headless switch
-starts a worker, loads the adjacent packaged `.wasm`, processes a terminal impulse in otherwise silent audio, verifies its flushed
-tail and measured processing delay, reports its in-bundle path, and exits. No server, Electron UI, audio device, playback,
-process tap or network access is involved. The signature is verified again after
-loading, ensuring no bundle writes were needed.
+`@ennuicastr/webrtcaec3.js` is an exact **0.3.0 production dependency**, and
+`vendor/dtln-aec/dtln_aec_512_fp16.bin` (MIT-licensed pretrained DTLN-aec 512
+weights, see `vendor/dtln-aec/README.md`) is fetched from the GitHub release
+asset via `npm run fetch:dtln` with zero added npm dependencies (kept out of git
+by the 2 MB file-size guard, and bundled into the desktop app at packaging time).
+The desktop packager verifies the weights file's size and SHA-256 before building
+(failing if missing or mismatched), installs production dependencies, and copies
+`src/`, `vendor/`, and all root `THIRD-PARTY-LICENSES/` notices into the app. It
+runs the shipped Node against `src/echo-audio.ts --self-test` after signing:
+this test-only headless switch starts a worker, loads the adjacent packaged
+`.wasm` and SHA-256-verified DTLN weights, processes a terminal impulse in
+otherwise silent audio plus an active-reference DTLN block, verifies their
+flushed tail, finite outputs and processing delay, reports both in-bundle paths,
+and exits. No server, Electron UI, audio device, playback, process tap or
+network access is involved. The signature is verified again after loading,
+ensuring no bundle writes were needed.
 
 The dependency is dormant upstream (last release/commit January 2024) and has no
 internal delay getter. Its notices include WebRTC BSD-3-Clause and patent grant,

@@ -31,6 +31,7 @@ type Role = 'me' | 'them' | 'none';
 type RoleSight = DomSight & { role: Role };
 const APP = { id: 'bench.call.app', name: 'Bench Call' };
 const AEC_NOTICE = 'AEC passes raw for this recording:';
+const DTLN_NOTICE = 'DTLN-aec unavailable, running AEC3 only:';
 
 // As live-run.ts, plus the paragraph's speaker class (.para.me / .para.them) on every sight.
 const DOM_WATCH = `(() => {
@@ -152,7 +153,7 @@ type Settle = { waitedMs: number; chunksTerminal: boolean; expected: number; mis
 async function runPair(index: number, pair: CallPair, condition: CallCondition, audio: { near: PairAudio; far: PairAudio }, layout: Layout, modelPath: string, out: string, notices: string[]) {
   const name = `pair-${index}-${condition}`, folder = join(out, name);
   await mkdir(folder, { mode: 0o700 });
-  console.log(`${name}: ${pairName(pair)}, ${condition === 'control' ? 'control: no echo on the microphone' : `echo ${pair.delayMs} ms at ${pair.gainDb} dB${condition === 'raw' ? ', AEC off' : ''}`}`);
+  console.log(`${name}: ${pairName(pair)}, ${condition === 'control' ? 'control: no echo on the microphone' : `echo ${pair.delayMs} ms at ${pair.gainDb} dB${condition === 'raw' ? ', AEC off' : condition === 'aec3' ? ', AEC3 only (DTLN off)' : ''}`}`);
   const { near, far } = audio;
   const mixed = mixMicrophone(near.pcm, far.pcm, pair, 123 + index, condition);
   const micWav = join(folder, 'microphone.wav');
@@ -232,7 +233,7 @@ async function runPair(index: number, pair: CallPair, condition: CallCondition, 
       const ticks = setInterval(tick, 250), sightTicks = setInterval(takeSights, 100);
       stop = () => { clearInterval(ticks); clearInterval(sightTicks); };
       tick(); takeSights();
-    }, attach, { modelPath, terminalTimeoutMs: 30 * 60_000, directory, ...(condition === 'raw' ? { echo: null } : {}), callApp: {
+    }, attach, { modelPath, terminalTimeoutMs: 30 * 60_000, directory, ...(condition === 'raw' ? { echo: null } : condition === 'aec3' ? { echo: { dtln: false } } : {}), callApp: {
       app: helper.app, connect: url => helper.connect(url), anchor: at => helper.anchor(at),
       // After Stop and every job settled: confirm every chunk of both sources is terminal on the server, then wait (bounded) until
       // the page shows each final line the segments view lists, so tail lines are timed too.
@@ -270,7 +271,8 @@ async function runPair(index: number, pair: CallPair, condition: CallCondition, 
   await idle; await sightsIdle;
   const report = existsSync(join(directory, 'rehearsal.json')) ? JSON.parse(await readFile(join(directory, 'rehearsal.json'), 'utf8')) as {
     url?: string; reason?: string; errors?: string[]; startedAt?: number | null; meetingId?: string; failedChunks?: number; unfinishedChunks?: number;
-    echo?: { frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number } | null;
+    echo?: { frames: number; samples: number; missingSamples: number; computeMs: number; delayMs: number; maxDelayMs: number; failures: number;
+      dtlnFrames?: number; dtlnSamples?: number; dtlnActiveSamples?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number; dtlnUnavailable?: number } | null;
   } : {};
   if (report.url && new URL(report.url).port === '4318') failure ??= 'The run bound port 4318. It must use an ephemeral port.';
   if (report.reason && report.reason !== 'audio ended') failure ??= `Rehearsal ended: ${report.reason}.`;
@@ -308,6 +310,10 @@ async function runPair(index: number, pair: CallPair, condition: CallCondition, 
     referenceCoverage: echo && echo.samples ? 1 - echo.missingSamples / echo.samples : null,
     meanWaitMs: echo && echo.frames ? echo.delayMs / echo.frames : null, maxWaitMs: echo?.maxDelayMs ?? null,
     notices: notices.slice(noticesBefore),
+    dtlnFrames: echo?.dtlnFrames ?? 0,
+    dtlnActiveShare: echo?.dtlnActiveShare ?? null,
+    dtlnComputeMs: echo ? echo.dtlnComputeMs ?? 0 : null,
+    dtlnUnavailable: echo?.dtlnUnavailable ?? 0,
   };
   const lag = lagOf({ me: meLags, them: themLags }), diag = lagOf(diagnostic);
   // Call audio played before the helper started is never sent. The far speaker's first utterance starts 0.3 s into the first block,
@@ -352,7 +358,7 @@ async function main(): Promise<void> {
   // The server logs AEC fallback once per recording through console.warn; count those lines, and still print them.
   const notices: string[] = [];
   const warn = console.warn;
-  console.warn = (...items: unknown[]) => { const text = items.map(String).join(' '); if (text.includes(AEC_NOTICE)) notices.push(text); warn(...items); };
+  console.warn = (...items: unknown[]) => { const text = items.map(String).join(' '); if (text.includes(AEC_NOTICE) || text.includes(DTLN_NOTICE)) notices.push(text); warn(...items); };
   const pool = (): Samples => ({ me: { preview: [], final: [] }, them: { preview: [], final: [] } });
   const runs = new Map(conditions.map(condition => [condition, { pairs: [] as CallPairResult[], pooled: pool(), pooledDiagnostic: pool() }]));
   try {
@@ -384,7 +390,9 @@ async function main(): Promise<void> {
       totals: {
         pairs: finished.length, score: sumCallScores(finished.map(pair => pair.score)),
         lag: lagOf(run.pooled), diagnostic: lagOf(run.pooledDiagnostic), afterStop: { me: sum(pair => pair.afterStop.me), them: sum(pair => pair.afterStop.them) },
-        aec: { micFrames: sum(pair => pair.aec.micFrames), aecFrames: sum(pair => pair.aec.aecFrames), failures: sum(pair => pair.aec.failures), notices: sum(pair => pair.aec.notices.length) },
+        aec: { micFrames: sum(pair => pair.aec.micFrames), aecFrames: sum(pair => pair.aec.aecFrames), failures: sum(pair => pair.aec.failures), notices: sum(pair => pair.aec.notices.length),
+          dtlnFrames: sum(pair => pair.aec.dtlnFrames ?? 0), dtlnComputeMs: sum(pair => pair.aec.dtlnComputeMs ?? 0),
+          dtlnUnavailable: sum(pair => pair.aec.dtlnUnavailable ?? 0) },
       },
     };
     const output = resultPath(results, `call-${condition}`, started);

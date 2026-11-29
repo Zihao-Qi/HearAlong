@@ -88,7 +88,7 @@ Every 1 s, `ps -axo pid=,ppid=,pcpu=,rss=,command=` samples the Node process tha
 
 ### Calls through speakers
 
-`npm run bench:call` measures a call heard through speakers, through the same path v0.3.1 uses: the real page and server, the server's AEC3 echo canceller (its alignment by capture time and its wait for call audio), the read-time echo rule that hides doubled Me lines, and the Me and Them paragraphs. The app is not changed: the microphone is a file played in real time, and the native capture helper is replaced by a stand-in that speaks its protocol.
+`npm run bench:call` measures a call heard through speakers, through the shipped live path: the real page and server, the server's echo cancellation worker (WebRTC AEC3 + far-end-gated DTLN-aec by default, with capture-time alignment and reference waiting), the read-time echo rule that hides doubled Me lines, and the Me and Them paragraphs. The app is not changed: the microphone is a file played in real time, and the native capture helper is replaced by a stand-in that speaks its protocol.
 
 **Pairs.** Five fixed pairs of AMI individual-headset speakers (`bench:fetch -- --mic Headset`). In each pair the near speaker ("Me") and the far speaker ("Them") come from different meetings, so they share no headset bleed. The pairs, with the simulated echo delay and level:
 
@@ -104,11 +104,12 @@ Every 1 s, `ps -axo pid=,ppid=,pcpu=,rss=,command=` samples the Node process tha
 
 **Simulated echo.** The microphone is the near speaker plus the far speaker as a speaker in a room would return it: a one-pole 3 kHz low-pass for the speaker, then a fixed room response (a direct path; reflections at 4, 9 and 17 ms with gains 0.4, -0.25 and 0.15; and one tap per millisecond from 20 to 80 ms, gain 0.06 decaying with a 20 ms time constant, signs from a fixed seed), delayed by the pair's echo delay. The echo is set to the pair's level below the near speaker (whole-file power), and white noise at -65 dBFS is added from a fixed seed. If any sample would pass 0.9, the microphone and the call audio are scaled down together. The room response and the pairs are the same in every run (`ROOM_VERSION` in `scripts/bench/call-mix.ts`, stored in each result).
 
-**Control and raw.** By default each pair is played twice (`--condition echo|control|raw|both|all`, default `both`, which runs `echo` and `control`; `all` runs `echo`, `control`, and `raw`; the order rotates across pairs so no condition always runs first). The **control** uses the same microphone without the echo: the same near speech, the same noise, the same common scale, and the same call source played through the same path, so AEC still runs with nothing to cancel. The **raw** condition uses the exact same microphone with the simulated echo and the same call source as `echo`, but the server runs with echo cancellation off (`echo: null`) while the read-time echo text rule stays on. Comparing the three conditions separates what the echo does from what AEC does:
+**Control, AEC3-only and raw.** By default each pair is played twice (`--condition echo|aec3|control|raw|both|all`, default `both`, which runs `echo` and `control`; `all` runs `echo`, `aec3`, `control`, and `raw`; the order rotates across pairs so no condition always runs first). The **control** uses the same microphone without the echo: the same near speech, the same noise, the same common scale, and the same call source played through the same path, so echo cancellation still runs with nothing to cancel. The **aec3** condition uses the exact same microphone with the simulated echo and the same call source as `echo`, but disables DTLN-aec (`dtln: false`) so only WebRTC AEC3 runs. The **raw** condition uses the exact same microphone with the simulated echo and the same call source as `echo`, but the server runs with echo cancellation off (`echo: null`) while the read-time echo text rule stays on. Comparing the four conditions separates what the echo does from what AEC3 and gated DTLN-aec do:
 
-- **echo vs control** — the residual echo AEC leaves behind, any damage AEC does to the near speaker, and any near words the echo rule hides, with the difficulty of the near speech itself removed.
-- **echo vs raw** — AEC's net effect: how much better or worse Me is with AEC on (`echo`) than with AEC off (`raw`) on the same echo-mixed microphone.
-- **raw vs control** — the echo itself: the effect of the simulated echo and read-time echo rule on Me when AEC is off, relative to the no-echo control.
+- **echo vs control** — the residual echo left behind by the default canceller (AEC3 + gated DTLN-aec), any damage to the near speaker, and any near words the echo rule hides, with the difficulty of the near speech itself removed.
+- **echo vs aec3** — the incremental gain of far-end-gated DTLN-aec over WebRTC AEC3 alone on the same echo-mixed microphone.
+- **echo vs raw** — the canceller's net effect: how much better or worse Me is with echo cancellation on (`echo`) than with echo cancellation off (`raw`) on the same echo-mixed microphone.
+- **raw vs control** — the echo itself: the effect of the simulated echo and read-time echo rule on Me when echo cancellation is off, relative to the no-echo control.
 
 Each condition is its own result file and its own cohort, never pooled; the report places conditions from the same batch side by side.
 
@@ -121,7 +122,7 @@ Each condition is its own result file and its own cohort, never pooled; the repo
 - **Them WER** — WER of the Them words against the far reference, for echo-only blocks (the far speaker alone) and double-talk blocks.
 - **Genuine Me words hidden** — one alignment of the near reference against the raw Me words: correct words that sit in a line the echo rule hid, out of all correct raw Me words. Hidden lines are counted once each, in the first block that holds part of them.
 - **Lag during a call** — spoken to visible, as in the live benchmark, for each source (the paragraph's Me or Them class; a saved line by its source). Two changes. Preview growth counts per source, not per paragraph key, because the Me and Them paragraphs regroup when a line lands and re-key text that was already visible. And after Stop the run waits until the server reports every chunk of both sources final and the page shows every final line of the segments view (bounded at 60 s; a line still missing makes the pair an error), so every final line is timed, including the tail. The live benchmark does not wait, and can miss tail lines. During a call that would miss more Me lines, because Me lines are held until the overlapping call audio is final, so more of them first appear after Stop. The report counts the finals first shown after Stop for each source. The diagnostic (reached server to available on server) is kept per source too.
-- **Echo cancellation** — from the server's own counters: microphone frames processed by the AEC worker out of those uploaded, the share of their samples that had call audio to cancel against, the mean and largest wait for that audio, worker failures, and the notices the server logs when AEC passes raw audio for a recording.
+- **Echo cancellation** — from the server's own counters: microphone frames processed by the AEC worker out of those uploaded, DTLN-aec frames processed, share of time gated on, DTLN compute time, and DTLN unavailable counts (when enabled), the share of their samples that had call audio to cancel against, the mean and largest wait for that audio, worker failures, and the notices the server logs when AEC passes raw audio or DTLN falls back for a recording.
 
 A pair is an error pair (and contributes to no total) if the rehearsal did not end with the audio, any chunk failed or did not finish, the call source never started, either source has no saved line or no visible final, or a final line never appeared on the page after settling.
 
@@ -142,7 +143,7 @@ npm run bench:ihm -- --allow-dirty
 npm run bench:report
 ```
 
-`bench:call` takes `--pairs 1,3` to choose pairs, `--condition echo|control|raw|both|all`, and `--smoke` for a short check (one pair, one block of each talk state, not comparable to full runs). It writes `results/call-echo-<stamp>.json`, `results/call-control-<stamp>.json`, and `results/call-raw-<stamp>.json` (one per condition run) and keeps each pair's run folder, audio and detail beside them in `results/call-<stamp>/`. `bench:report` reads every `results/*.json`, or the files you pass. Call runs go to their own section below the other results. It emits one block per cohort, newest first (by newest run), with run and finished-run counts. Cohorts never pool normalizer versions (missing means `hearalong-1`) or differing scoring commits/dirty states. Cohorts match kind; model basename + SHA-256; chip, RAM and logical cores; app commit and dirty state; and exact condition: requested sessions × mics set for file accuracy, or session, mic, from and minutes for live, or condition (echo, control, or raw), pairs, blocks, smoke flag and room response for calls. Labels do not define cohorts. Different conditions are never pooled. Results missing the new provenance fields go in one inspection-only **Legacy** block, with no cross-run statistics.
+`bench:call` takes `--pairs 1,3` to choose pairs, `--condition echo|aec3|control|raw|both|all`, and `--smoke` for a short check (one pair, one block of each talk state, not comparable to full runs). It writes `results/call-echo-<stamp>.json`, `results/call-aec3-<stamp>.json`, `results/call-control-<stamp>.json`, and `results/call-raw-<stamp>.json` (one per condition run) and keeps each pair's run folder, audio and detail beside them in `results/call-<stamp>/`. `bench:report` reads every `results/*.json`, or the files you pass. Call runs go to their own section below the other results. It emits one block per cohort, newest first (by newest run), with run and finished-run counts. Cohorts never pool normalizer versions (missing means `hearalong-1`) or differing scoring commits/dirty states. Cohorts match kind; model basename + SHA-256; chip, RAM and logical cores; app commit and dirty state; and exact condition: requested sessions × mics set for file accuracy, or session, mic, from and minutes for live, or condition (echo, aec3, control, or raw), pairs, blocks, smoke flag and room response for calls. Labels do not define cohorts. Different conditions are never pooled. Results missing the new provenance fields go in one inspection-only **Legacy** block, with no cross-run statistics.
 
 Within each cohort it prints medians and min–max spreads from eligible finished repetitions only, including in the per-session table. Each metric reports its eligible run count; lag/resource summaries contribute only when their `n > 0` (accuracy requires reference N > 0). Missing is `n/a`, never zero. Errored runs remain visible with failed/unfinished chunk counts but contribute to no median. Three comparable finished runs are the intended spread; a single eligible run is explicitly counted as one, not repeatability evidence.
 
@@ -516,6 +517,562 @@ Accuracy is custom-normalized WER; not directly comparable to published Whisper/
 
 3 runs; 3 finished.
 
+Normalizer: hearalong-2. Scoring commit: 552bf3d82c4b061d5c0392a00d7d26a18b77fc97; scoring dirty: false.
+
+Condition: 6 blocks of 20 s per pair; room lp3k-direct-3refl-diffuse20to80ms-tau20-seed7; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C.
+
+| Run | Kind | Date | Label | Model basename | Model SHA-256 | Model bytes | Commit | Dirty | Node | macOS | Chip | RAM | Logical cores | Failed chunks | Unfinished chunks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | call | 2026-11-29T08:12:07.846Z | call run 3 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 2 | call | 2026-11-29T07:27:12.838Z | call run 2 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 3 | call | 2026-11-29T06:42:19.368Z | call run 1 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+
+#### Me (microphone)
+
+Finished pairs only, counts summed. The shown view is what the transcript displays after the read-time echo rule.
+
+| Run | Pairs | Near-only WER | Double-talk WER | Me words in echo-only blocks | Far words in Me, echo only | Far words in Me, double talk | Genuine Me words hidden |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 5 | 10.35% | 18.14% | 24 | 8 of 412 (1.94%) | 25 of 483 (5.18%) | 0 of 771 (0.00%) |
+| 2 | 5 | 9.18% | 14.82% | 23 | 8 of 412 (1.94%) | 24 of 483 (4.97%) | 0 of 790 (0.00%) |
+| 3 | 5 | 10.35% | 24.56% | 25 | 17 of 412 (4.13%) | 26 of 483 (5.38%) | 0 of 741 (0.00%) |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+Median Me near-only WER across 3 eligible runs: 10.35% (min 9.18%, max 10.35%).
+Median Me double-talk WER across 3 eligible runs: 18.14% (min 14.82%, max 24.56%).
+Median far-word rate in Me, echo only across 3 eligible runs: 1.94% (min 1.94%, max 4.13%).
+
+#### Read-time echo rule
+
+Raw is every saved Me line; shown is after the rule. Hidden genuine words are near-speaker reference words recognized correctly in a hidden Me line.
+
+| Run | Talk state | Me lines hidden | Me words hidden | Far words in Me, raw | Far words in Me, shown | Genuine Me words hidden | Me WER raw | Me WER shown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Echo only | 1 | 6 | 14 of 412 (3.40%) | 8 of 412 (1.94%) | 0 | n/a | n/a |
+| 1 | Near only | 0 | 0 | n/a | n/a | 0 of 394 (0.00%) | 10.35% | 10.35% |
+| 1 | Double talk | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 377 (0.00%) | 18.14% | 18.14% |
+| 2 | Echo only | 1 | 7 | 14 of 412 (3.40%) | 8 of 412 (1.94%) | 0 | n/a | n/a |
+| 2 | Near only | 0 | 0 | n/a | n/a | 0 of 398 (0.00%) | 9.18% | 9.18% |
+| 2 | Double talk | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 392 (0.00%) | 14.82% | 14.82% |
+| 3 | Echo only | 4 | 23 | 39 of 412 (9.47%) | 17 of 412 (4.13%) | 0 | n/a | n/a |
+| 3 | Near only | 0 | 0 | n/a | n/a | 0 of 394 (0.00%) | 10.35% | 10.35% |
+| 3 | Double talk | 3 | 13 | 38 of 483 (7.87%) | 26 of 483 (5.38%) | 0 of 347 (0.00%) | 25.22% | 24.56% |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Them (call source)
+
+| Run | Far alone WER (echo-only blocks) | Double-talk WER |
+| --- | --- | --- |
+| 1 | 11.65% | 9.11% |
+| 2 | 12.14% | 10.14% |
+| 3 | 11.65% | 9.32% |
+
+Median Them WER, far alone across 3 eligible runs: 11.65% (min 11.65%, max 12.14%).
+
+#### Lag during a call
+
+Spoken to visible, as in the live benchmark, per source, with preview growth counted per source. Samples pooled across finished pairs. The run waits after Stop until every chunk is final and the page shows every final line, so tail lines are included.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 3.35 s | 3.98 s | 4.27 s | 311 | 15.98 s | 28.35 s | 31.91 s | 131 |
+| 1 | Them | 2.54 s | 3.33 s | 4.59 s | 269 | 13.16 s | 21.64 s | 23.83 s | 119 |
+| 2 | Me | 3.37 s | 3.98 s | 4.30 s | 298 | 15.56 s | 28.02 s | 31.92 s | 137 |
+| 2 | Them | 2.58 s | 3.30 s | 3.55 s | 281 | 13.07 s | 21.48 s | 23.74 s | 116 |
+| 3 | Me | 3.40 s | 4.02 s | 5.34 s | 299 | 15.92 s | 27.75 s | 31.43 s | 133 |
+| 3 | Them | 2.67 s | 3.42 s | 4.59 s | 283 | 13.18 s | 21.63 s | 23.82 s | 120 |
+
+| Run | Me finals first shown after Stop | Them finals first shown after Stop |
+| --- | --- | --- |
+| 1 | 28 | 24 |
+| 2 | 28 | 24 |
+| 3 | 29 | 24 |
+
+Median Me preview p50 across 3 eligible runs: 3.37 s (min 3.35 s, max 3.40 s).
+Median Me final p50 across 3 eligible runs: 15.92 s (min 15.56 s, max 15.98 s).
+Median Them preview p50 across 3 eligible runs: 2.58 s (min 2.54 s, max 2.67 s).
+Median Them final p50 across 3 eligible runs: 13.16 s (min 13.07 s, max 13.18 s).
+
+#### Echo cancellation
+
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
+
+| Run | Pair | Mic frames | Through AEC | Through DTLN | DTLN active | DTLN compute | DTLN unavailable | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 131 | 129 | 128 | 57.92% | 13784 ms | 0 | 99.40% | 991 ms | 1022 ms | 0 | 0 |
+| 1 | IS1009a.D+TS3003a.A | 131 | 129 | 128 | 54.88% | 13237 ms | 0 | 99.43% | 992 ms | 1020 ms | 0 | 0 |
+| 1 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 52.16% | 12841 ms | 0 | 99.43% | 992 ms | 1047 ms | 0 | 0 |
+| 1 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 52.00% | 12864 ms | 0 | 99.44% | 991 ms | 1024 ms | 0 | 0 |
+| 1 | ES2004b.A+IS1009b.C | 131 | 129 | 128 | 58.70% | 14258 ms | 0 | 99.44% | 992 ms | 1044 ms | 0 | 0 |
+| 2 | ES2004a.B+IS1009a.A | 131 | 128 | 128 | 57.60% | 13686 ms | 0 | 99.92% | 999 ms | 1022 ms | 0 | 0 |
+| 2 | IS1009a.D+TS3003a.A | 131 | 129 | 128 | 54.92% | 13235 ms | 0 | 99.44% | 992 ms | 1059 ms | 0 | 0 |
+| 2 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 52.17% | 12934 ms | 0 | 99.43% | 992 ms | 1052 ms | 0 | 0 |
+| 2 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 52.02% | 12864 ms | 0 | 99.43% | 991 ms | 1034 ms | 0 | 0 |
+| 2 | ES2004b.A+IS1009b.C | 131 | 129 | 128 | 58.69% | 14135 ms | 0 | 99.43% | 992 ms | 1025 ms | 0 | 0 |
+| 3 | ES2004a.B+IS1009a.A | 130 | 128 | 127 | 57.69% | 13468 ms | 0 | 99.37% | 998 ms | 1516 ms | 0 | 0 |
+| 3 | IS1009a.D+TS3003a.A | 131 | 129 | 128 | 55.12% | 13408 ms | 0 | 99.45% | 992 ms | 1026 ms | 0 | 0 |
+| 3 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 52.00% | 12681 ms | 0 | 99.43% | 991 ms | 1019 ms | 0 | 0 |
+| 3 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 51.83% | 12838 ms | 0 | 99.43% | 991 ms | 1021 ms | 0 | 0 |
+| 3 | ES2004b.A+IS1009b.C | 131 | 129 | 128 | 58.70% | 14363 ms | 0 | 99.44% | 992 ms | 1022 ms | 0 | 0 |
+
+#### Per pair
+
+| Run | Pair | Echo | Me near-only WER | Me double-talk WER | Far words in Me, echo only | Them WER, far alone | Genuine Me words hidden | Me final p50 | Them final p50 | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 5.68% | 29.25% | 5 of 83 (6.02%) | 9.64% | 0 of 163 (0.00%) | 15.12 s | 14.42 s |  |
+| 1 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 20.55% | 0 of 59 (0.00%) | 6.78% | 0 of 130 (0.00%) | 16.06 s | 12.51 s |  |
+| 1 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 9.68% | 10.98% | 2 of 100 (2.00%) | 5.00% | 0 of 162 (0.00%) | 15.62 s | 13.08 s |  |
+| 1 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 10.29% | 18.37% | 0 of 83 (0.00%) | 9.64% | 0 of 142 (0.00%) | 17.35 s | 12.23 s |  |
+| 1 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 9.68% | 1 of 87 (1.15%) | 26.44% | 0 of 174 (0.00%) | 16.55 s | 13.35 s |  |
+| 2 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 3.41% | 19.81% | 4 of 83 (4.82%) | 9.64% | 0 of 174 (0.00%) | 15.09 s | 13.90 s |  |
+| 2 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 11.39% | 13.70% | 0 of 59 (0.00%) | 6.78% | 0 of 136 (0.00%) | 15.71 s | 12.47 s |  |
+| 2 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 9.68% | 12.20% | 2 of 100 (2.00%) | 5.00% | 0 of 161 (0.00%) | 15.35 s | 13.08 s |  |
+| 2 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 8.82% | 15.31% | 2 of 83 (2.41%) | 10.84% | 0 of 146 (0.00%) | 16.85 s | 12.23 s |  |
+| 2 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 12.37% | 11.83% | 0 of 87 (0.00%) | 27.59% | 0 of 173 (0.00%) | 15.49 s | 13.12 s |  |
+| 3 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 5.68% | 52.83% | 6 of 83 (7.23%) | 9.64% | 0 of 137 (0.00%) | 15.58 s | 14.40 s |  |
+| 3 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 20.55% | 0 of 59 (0.00%) | 5.08% | 0 of 130 (0.00%) | 16.07 s | 12.46 s |  |
+| 3 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 9.68% | 10.98% | 2 of 100 (2.00%) | 5.00% | 0 of 162 (0.00%) | 15.62 s | 13.07 s |  |
+| 3 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 10.29% | 19.39% | 0 of 83 (0.00%) | 10.84% | 0 of 141 (0.00%) | 17.34 s | 12.22 s |  |
+| 3 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 12.90% | 9 of 87 (10.34%) | 26.44% | 0 of 171 (0.00%) | 15.42 s | 13.34 s |  |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+##### Diagnostic: reached server to available on server
+
+LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, pooled across finished pairs. A final counts when the line reaches the snapshot, which can be before the page shows it.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 2.30 s | 2.42 s | 5.65 s | 596 | 14.83 s | 23.69 s | 26.32 s | 131 |
+| 1 | Them | 1.31 s | 1.50 s | 6.50 s | 618 | 12.09 s | 20.89 s | 22.86 s | 119 |
+| 2 | Me | 2.30 s | 2.42 s | 6.64 s | 597 | 14.34 s | 23.36 s | 26.32 s | 137 |
+| 2 | Them | 1.30 s | 1.52 s | 6.53 s | 617 | 11.98 s | 20.91 s | 22.89 s | 116 |
+| 3 | Me | 2.31 s | 2.43 s | 5.68 s | 594 | 14.85 s | 24.13 s | 26.08 s | 133 |
+| 3 | Them | 1.31 s | 1.54 s | 6.55 s | 615 | 12.05 s | 20.83 s | 22.76 s | 120 |
+
+### Call cohort 2 — with echo, AEC3 only
+
+3 runs; 3 finished.
+
+Normalizer: hearalong-2. Scoring commit: 552bf3d82c4b061d5c0392a00d7d26a18b77fc97; scoring dirty: false.
+
+Condition: 6 blocks of 20 s per pair; room lp3k-direct-3refl-diffuse20to80ms-tau20-seed7; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C.
+
+| Run | Kind | Date | Label | Model basename | Model SHA-256 | Model bytes | Commit | Dirty | Node | macOS | Chip | RAM | Logical cores | Failed chunks | Unfinished chunks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | call | 2026-11-29T08:12:07.846Z | call run 3 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 2 | call | 2026-11-29T07:27:12.838Z | call run 2 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 3 | call | 2026-11-29T06:42:19.368Z | call run 1 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+
+#### Me (microphone)
+
+Finished pairs only, counts summed. The shown view is what the transcript displays after the read-time echo rule.
+
+| Run | Pairs | Near-only WER | Double-talk WER | Me words in echo-only blocks | Far words in Me, echo only | Far words in Me, double talk | Genuine Me words hidden |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 5 | 8.71% | 18.36% | 6 | 0 of 412 (0.00%) | 25 of 483 (5.18%) | 0 of 775 (0.00%) |
+| 2 | 5 | 8.71% | 17.92% | 5 | 1 of 412 (0.24%) | 25 of 483 (5.18%) | 0 of 776 (0.00%) |
+| 3 | 5 | 9.18% | 19.03% | 9 | 3 of 412 (0.73%) | 24 of 483 (4.97%) | 0 of 771 (0.00%) |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+Median Me near-only WER across 3 eligible runs: 8.71% (min 8.71%, max 9.18%).
+Median Me double-talk WER across 3 eligible runs: 18.36% (min 17.92%, max 19.03%).
+Median far-word rate in Me, echo only across 3 eligible runs: 0.24% (min 0.00%, max 0.73%).
+
+#### Read-time echo rule
+
+Raw is every saved Me line; shown is after the rule. Hidden genuine words are near-speaker reference words recognized correctly in a hidden Me line.
+
+| Run | Talk state | Me lines hidden | Me words hidden | Far words in Me, raw | Far words in Me, shown | Genuine Me words hidden | Me WER raw | Me WER shown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Echo only | 2 | 7 | 6 of 412 (1.46%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 1 | Near only | 0 | 0 | n/a | n/a | 0 of 399 (0.00%) | 8.71% | 8.71% |
+| 1 | Double talk | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 376 (0.00%) | 18.36% | 18.36% |
+| 2 | Echo only | 2 | 7 | 8 of 412 (1.94%) | 1 of 412 (0.24%) | 0 | n/a | n/a |
+| 2 | Near only | 0 | 0 | n/a | n/a | 0 of 399 (0.00%) | 8.71% | 8.71% |
+| 2 | Double talk | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 377 (0.00%) | 17.92% | 17.92% |
+| 3 | Echo only | 1 | 3 | 6 of 412 (1.46%) | 3 of 412 (0.73%) | 0 | n/a | n/a |
+| 3 | Near only | 0 | 0 | n/a | n/a | 0 of 398 (0.00%) | 9.18% | 9.18% |
+| 3 | Double talk | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 373 (0.00%) | 19.03% | 19.03% |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Them (call source)
+
+| Run | Far alone WER (echo-only blocks) | Double-talk WER |
+| --- | --- | --- |
+| 1 | 11.89% | 8.07% |
+| 2 | 11.65% | 10.14% |
+| 3 | 11.17% | 8.70% |
+
+Median Them WER, far alone across 3 eligible runs: 11.65% (min 11.17%, max 11.89%).
+
+#### Lag during a call
+
+Spoken to visible, as in the live benchmark, per source, with preview growth counted per source. Samples pooled across finished pairs. The run waits after Stop until every chunk is final and the page shows every final line, so tail lines are included.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 3.38 s | 3.99 s | 4.35 s | 300 | 15.87 s | 28.04 s | 31.94 s | 128 |
+| 1 | Them | 2.67 s | 3.43 s | 4.61 s | 277 | 12.99 s | 21.66 s | 23.75 s | 120 |
+| 2 | Me | 3.37 s | 3.99 s | 4.35 s | 296 | 15.49 s | 27.74 s | 31.93 s | 134 |
+| 2 | Them | 2.67 s | 3.37 s | 4.59 s | 291 | 13.13 s | 21.72 s | 23.82 s | 118 |
+| 3 | Me | 3.37 s | 3.99 s | 4.26 s | 296 | 15.93 s | 27.77 s | 31.93 s | 128 |
+| 3 | Them | 2.72 s | 3.41 s | 4.59 s | 269 | 13.03 s | 21.61 s | 23.75 s | 121 |
+
+| Run | Me finals first shown after Stop | Them finals first shown after Stop |
+| --- | --- | --- |
+| 1 | 28 | 24 |
+| 2 | 31 | 24 |
+| 3 | 29 | 24 |
+
+Median Me preview p50 across 3 eligible runs: 3.37 s (min 3.37 s, max 3.38 s).
+Median Me final p50 across 3 eligible runs: 15.87 s (min 15.49 s, max 15.93 s).
+Median Them preview p50 across 3 eligible runs: 2.67 s (min 2.67 s, max 2.72 s).
+Median Them final p50 across 3 eligible runs: 13.03 s (min 12.99 s, max 13.13 s).
+
+#### Echo cancellation
+
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
+
+| Run | Pair | Mic frames | Through AEC | Through DTLN | DTLN active | DTLN compute | DTLN unavailable | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 131 | 128 | off | off | off | off | 99.96% | 995 ms | 1017 ms | 0 | 0 |
+| 1 | IS1009a.D+TS3003a.A | 131 | 129 | off | off | off | off | 99.45% | 987 ms | 1013 ms | 0 | 0 |
+| 1 | TS3003a.D+EN2002a.C | 131 | 128 | off | off | off | off | 99.95% | 995 ms | 1010 ms | 0 | 0 |
+| 1 | EN2002a.B+ES2004b.D | 131 | 128 | off | off | off | off | 99.94% | 994 ms | 1017 ms | 0 | 0 |
+| 1 | ES2004b.A+IS1009b.C | 131 | 128 | off | off | off | off | 99.93% | 994 ms | 1012 ms | 0 | 0 |
+| 2 | ES2004a.B+IS1009a.A | 131 | 128 | off | off | off | off | 99.93% | 994 ms | 1015 ms | 0 | 0 |
+| 2 | IS1009a.D+TS3003a.A | 131 | 129 | off | off | off | off | 99.45% | 987 ms | 1018 ms | 0 | 0 |
+| 2 | TS3003a.D+EN2002a.C | 131 | 129 | off | off | off | off | 99.41% | 987 ms | 1021 ms | 0 | 0 |
+| 2 | EN2002a.B+ES2004b.D | 131 | 129 | off | off | off | off | 99.44% | 987 ms | 1016 ms | 0 | 0 |
+| 2 | ES2004b.A+IS1009b.C | 131 | 129 | off | off | off | off | 99.43% | 987 ms | 1019 ms | 0 | 0 |
+| 3 | ES2004a.B+IS1009a.A | 131 | 129 | off | off | off | off | 99.45% | 987 ms | 1015 ms | 0 | 0 |
+| 3 | IS1009a.D+TS3003a.A | 131 | 129 | off | off | off | off | 99.94% | 987 ms | 1010 ms | 0 | 0 |
+| 3 | TS3003a.D+EN2002a.C | 131 | 129 | off | off | off | off | 99.43% | 987 ms | 1028 ms | 0 | 0 |
+| 3 | EN2002a.B+ES2004b.D | 131 | 129 | off | off | off | off | 99.44% | 987 ms | 1011 ms | 0 | 0 |
+| 3 | ES2004b.A+IS1009b.C | 131 | 129 | off | off | off | off | 99.42% | 987 ms | 1018 ms | 0 | 0 |
+
+#### Per pair
+
+| Run | Pair | Echo | Me near-only WER | Me double-talk WER | Far words in Me, echo only | Them WER, far alone | Genuine Me words hidden | Me final p50 | Them final p50 | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 3.41% | 21.70% | 0 of 83 (0.00%) | 9.64% | 0 of 172 (0.00%) | 16.86 s | 13.75 s |  |
+| 1 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 16.44% | 0 of 59 (0.00%) | 5.08% | 0 of 133 (0.00%) | 16.14 s | 12.47 s |  |
+| 1 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 5.38% | 13.41% | 0 of 100 (0.00%) | 7.00% | 0 of 164 (0.00%) | 13.74 s | 12.78 s |  |
+| 1 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 8.82% | 14.29% | 0 of 83 (0.00%) | 10.84% | 0 of 146 (0.00%) | 16.87 s | 12.29 s |  |
+| 1 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 24.73% | 0 of 87 (0.00%) | 25.29% | 0 of 160 (0.00%) | 15.39 s | 13.03 s |  |
+| 2 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 3.41% | 23.58% | 0 of 83 (0.00%) | 9.64% | 0 of 171 (0.00%) | 15.02 s | 13.90 s |  |
+| 2 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 27.40% | 0 of 59 (0.00%) | 5.08% | 0 of 125 (0.00%) | 16.07 s | 12.54 s |  |
+| 2 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 4.30% | 9.76% | 1 of 100 (1.00%) | 5.00% | 0 of 167 (0.00%) | 14.53 s | 13.04 s |  |
+| 2 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 10.29% | 12.24% | 0 of 83 (0.00%) | 9.64% | 0 of 147 (0.00%) | 16.57 s | 12.23 s |  |
+| 2 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 17.20% | 0 of 87 (0.00%) | 27.59% | 0 of 166 (0.00%) | 15.42 s | 13.25 s |  |
+| 3 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 3.41% | 24.53% | 0 of 83 (0.00%) | 8.43% | 0 of 170 (0.00%) | 17.08 s | 13.74 s |  |
+| 3 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 23.29% | 0 of 59 (0.00%) | 5.08% | 0 of 128 (0.00%) | 16.07 s | 12.48 s |  |
+| 3 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 5.38% | 12.20% | 0 of 100 (0.00%) | 5.00% | 0 of 164 (0.00%) | 16.11 s | 13.09 s |  |
+| 3 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 11.76% | 10.20% | 3 of 83 (3.61%) | 9.64% | 0 of 149 (0.00%) | 15.80 s | 12.22 s |  |
+| 3 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 24.73% | 0 of 87 (0.00%) | 26.44% | 0 of 160 (0.00%) | 15.48 s | 13.14 s |  |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+##### Diagnostic: reached server to available on server
+
+LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, pooled across finished pairs. A final counts when the line reaches the snapshot, which can be before the page shows it.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 2.30 s | 2.42 s | 6.41 s | 596 | 14.87 s | 23.79 s | 26.08 s | 128 |
+| 1 | Them | 1.31 s | 1.56 s | 6.51 s | 618 | 11.90 s | 20.83 s | 22.87 s | 120 |
+| 2 | Me | 2.30 s | 2.42 s | 5.65 s | 595 | 14.54 s | 24.20 s | 26.30 s | 134 |
+| 2 | Them | 1.30 s | 1.54 s | 6.55 s | 618 | 12.04 s | 20.87 s | 22.78 s | 118 |
+| 3 | Me | 2.30 s | 2.42 s | 5.69 s | 595 | 14.88 s | 24.15 s | 26.33 s | 128 |
+| 3 | Them | 1.31 s | 1.54 s | 6.53 s | 616 | 11.87 s | 20.95 s | 22.88 s | 121 |
+
+### Call cohort 3 — control, no echo
+
+3 runs; 3 finished.
+
+Normalizer: hearalong-2. Scoring commit: 552bf3d82c4b061d5c0392a00d7d26a18b77fc97; scoring dirty: false.
+
+Condition: 6 blocks of 20 s per pair; room lp3k-direct-3refl-diffuse20to80ms-tau20-seed7; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C.
+
+| Run | Kind | Date | Label | Model basename | Model SHA-256 | Model bytes | Commit | Dirty | Node | macOS | Chip | RAM | Logical cores | Failed chunks | Unfinished chunks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | call | 2026-11-29T08:12:07.846Z | call run 3 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 2 | call | 2026-11-29T07:27:12.838Z | call run 2 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 3 | call | 2026-11-29T06:42:19.368Z | call run 1 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+
+#### Me (microphone)
+
+Finished pairs only, counts summed. The shown view is what the transcript displays after the read-time echo rule.
+
+| Run | Pairs | Near-only WER | Double-talk WER | Me words in echo-only blocks | Far words in Me, echo only | Far words in Me, double talk | Genuine Me words hidden |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 5 | 9.41% | 7.52% | 5 | 1 of 412 (0.24%) | 23 of 483 (4.76%) | 0 of 818 (0.00%) |
+| 2 | 5 | 9.65% | 6.64% | 0 | 0 of 412 (0.00%) | 24 of 483 (4.97%) | 0 of 821 (0.00%) |
+| 3 | 5 | 11.06% | 7.74% | 0 | 0 of 412 (0.00%) | 23 of 483 (4.76%) | 0 of 810 (0.00%) |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+Median Me near-only WER across 3 eligible runs: 9.65% (min 9.41%, max 11.06%).
+Median Me double-talk WER across 3 eligible runs: 7.52% (min 6.64%, max 7.74%).
+Median far-word rate in Me, echo only across 3 eligible runs: 0.00% (min 0.00%, max 0.24%).
+
+#### Read-time echo rule
+
+Raw is every saved Me line; shown is after the rule. Hidden genuine words are near-speaker reference words recognized correctly in a hidden Me line.
+
+| Run | Talk state | Me lines hidden | Me words hidden | Far words in Me, raw | Far words in Me, shown | Genuine Me words hidden | Me WER raw | Me WER shown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Echo only | 0 | 0 | 1 of 412 (0.24%) | 1 of 412 (0.24%) | 0 | n/a | n/a |
+| 1 | Near only | 0 | 0 | n/a | n/a | 0 of 397 (0.00%) | 9.41% | 9.41% |
+| 1 | Double talk | 0 | 0 | 23 of 483 (4.76%) | 23 of 483 (4.76%) | 0 of 421 (0.00%) | 7.52% | 7.52% |
+| 2 | Echo only | 0 | 0 | 0 of 412 (0.00%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 2 | Near only | 0 | 0 | n/a | n/a | 0 of 396 (0.00%) | 9.65% | 9.65% |
+| 2 | Double talk | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 425 (0.00%) | 6.64% | 6.64% |
+| 3 | Echo only | 0 | 0 | 0 of 412 (0.00%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 3 | Near only | 0 | 0 | n/a | n/a | 0 of 389 (0.00%) | 11.06% | 11.06% |
+| 3 | Double talk | 0 | 0 | 23 of 483 (4.76%) | 23 of 483 (4.76%) | 0 of 421 (0.00%) | 7.74% | 7.74% |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Them (call source)
+
+| Run | Far alone WER (echo-only blocks) | Double-talk WER |
+| --- | --- | --- |
+| 1 | 12.86% | 9.11% |
+| 2 | 11.89% | 8.70% |
+| 3 | 11.89% | 9.94% |
+
+Median Them WER, far alone across 3 eligible runs: 11.89% (min 11.89%, max 12.86%).
+
+#### Lag during a call
+
+Spoken to visible, as in the live benchmark, per source, with preview growth counted per source. Samples pooled across finished pairs. The run waits after Stop until every chunk is final and the page shows every final line, so tail lines are included.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 3.35 s | 3.93 s | 6.74 s | 295 | 15.42 s | 28.11 s | 30.79 s | 131 |
+| 1 | Them | 2.67 s | 3.43 s | 3.83 s | 271 | 13.07 s | 21.46 s | 23.83 s | 120 |
+| 2 | Me | 3.35 s | 3.94 s | 4.24 s | 295 | 15.38 s | 27.50 s | 30.81 s | 132 |
+| 2 | Them | 2.74 s | 3.44 s | 3.86 s | 270 | 13.19 s | 21.69 s | 23.82 s | 121 |
+| 3 | Me | 3.35 s | 3.98 s | 5.05 s | 298 | 16.07 s | 28.12 s | 30.78 s | 128 |
+| 3 | Them | 2.69 s | 3.42 s | 4.59 s | 283 | 13.08 s | 21.68 s | 23.85 s | 116 |
+
+| Run | Me finals first shown after Stop | Them finals first shown after Stop |
+| --- | --- | --- |
+| 1 | 33 | 24 |
+| 2 | 34 | 24 |
+| 3 | 32 | 24 |
+
+Median Me preview p50 across 3 eligible runs: 3.35 s (min 3.35 s, max 3.35 s).
+Median Me final p50 across 3 eligible runs: 15.42 s (min 15.38 s, max 16.07 s).
+Median Them preview p50 across 3 eligible runs: 2.69 s (min 2.67 s, max 2.74 s).
+Median Them final p50 across 3 eligible runs: 13.08 s (min 13.07 s, max 13.19 s).
+
+#### Echo cancellation
+
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
+
+| Run | Pair | Mic frames | Through AEC | Through DTLN | DTLN active | DTLN compute | DTLN unavailable | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 131 | 129 | 128 | 57.86% | 13779 ms | 0 | 99.44% | 992 ms | 1026 ms | 0 | 0 |
+| 1 | IS1009a.D+TS3003a.A | 131 | 128 | 128 | 54.66% | 13238 ms | 0 | 99.96% | 1000 ms | 1017 ms | 0 | 0 |
+| 1 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 52.01% | 12763 ms | 0 | 99.43% | 992 ms | 1024 ms | 0 | 0 |
+| 1 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 52.00% | 12965 ms | 0 | 99.44% | 991 ms | 1019 ms | 0 | 0 |
+| 1 | ES2004b.A+IS1009b.C | 131 | 129 | 128 | 58.71% | 14230 ms | 0 | 99.44% | 992 ms | 1021 ms | 0 | 0 |
+| 2 | ES2004a.B+IS1009a.A | 131 | 129 | 128 | 57.88% | 13821 ms | 0 | 99.43% | 991 ms | 1027 ms | 0 | 0 |
+| 2 | IS1009a.D+TS3003a.A | 131 | 129 | 128 | 55.12% | 13407 ms | 0 | 99.41% | 992 ms | 1021 ms | 0 | 0 |
+| 2 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 51.90% | 12797 ms | 0 | 99.95% | 992 ms | 1022 ms | 0 | 0 |
+| 2 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 51.82% | 12844 ms | 0 | 99.45% | 991 ms | 1020 ms | 0 | 0 |
+| 2 | ES2004b.A+IS1009b.C | 131 | 129 | 128 | 58.69% | 14209 ms | 0 | 99.44% | 992 ms | 1162 ms | 0 | 0 |
+| 3 | ES2004a.B+IS1009a.A | 131 | 129 | 128 | 57.88% | 13915 ms | 0 | 99.45% | 992 ms | 1024 ms | 0 | 0 |
+| 3 | IS1009a.D+TS3003a.A | 131 | 129 | 128 | 54.81% | 13222 ms | 0 | 99.96% | 992 ms | 1037 ms | 0 | 0 |
+| 3 | TS3003a.D+EN2002a.C | 131 | 129 | 128 | 52.14% | 12836 ms | 0 | 99.43% | 991 ms | 1026 ms | 0 | 0 |
+| 3 | EN2002a.B+ES2004b.D | 131 | 129 | 128 | 52.04% | 12871 ms | 0 | 99.44% | 991 ms | 1019 ms | 0 | 0 |
+| 3 | ES2004b.A+IS1009b.C | 131 | 128 | 128 | 58.42% | 14252 ms | 0 | 99.94% | 1000 ms | 1020 ms | 0 | 0 |
+
+#### Per pair
+
+| Run | Pair | Echo | Me near-only WER | Me double-talk WER | Far words in Me, echo only | Them WER, far alone | Genuine Me words hidden | Me final p50 | Them final p50 | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | none | 6.82% | 7.55% | 0 of 83 (0.00%) | 9.64% | 0 of 181 (0.00%) | 16.66 s | 13.59 s |  |
+| 1 | IS1009a.D+TS3003a.A | none | 11.39% | 12.33% | 0 of 59 (0.00%) | 5.08% | 0 of 137 (0.00%) | 16.06 s | 12.55 s |  |
+| 1 | TS3003a.D+EN2002a.C | none | 6.45% | 6.10% | 1 of 100 (1.00%) | 5.00% | 0 of 169 (0.00%) | 14.62 s | 13.09 s |  |
+| 1 | EN2002a.B+ES2004b.D | none | 10.29% | 6.12% | 0 of 83 (0.00%) | 9.64% | 0 of 154 (0.00%) | 15.02 s | 12.22 s |  |
+| 1 | ES2004b.A+IS1009b.C | none | 12.37% | 6.45% | 0 of 87 (0.00%) | 33.33% | 0 of 177 (0.00%) | 15.01 s | 13.25 s |  |
+| 2 | ES2004a.B+IS1009a.A | none | 6.82% | 6.60% | 0 of 83 (0.00%) | 9.64% | 0 of 182 (0.00%) | 18.45 s | 14.46 s |  |
+| 2 | IS1009a.D+TS3003a.A | none | 12.66% | 12.33% | 0 of 59 (0.00%) | 5.08% | 0 of 136 (0.00%) | 16.09 s | 12.46 s |  |
+| 2 | TS3003a.D+EN2002a.C | none | 6.45% | 4.88% | 0 of 100 (0.00%) | 5.00% | 0 of 170 (0.00%) | 14.70 s | 13.08 s |  |
+| 2 | EN2002a.B+ES2004b.D | none | 10.29% | 5.10% | 0 of 83 (0.00%) | 12.05% | 0 of 155 (0.00%) | 15.04 s | 12.34 s |  |
+| 2 | ES2004b.A+IS1009b.C | none | 12.37% | 5.38% | 0 of 87 (0.00%) | 26.44% | 0 of 178 (0.00%) | 15.01 s | 13.35 s |  |
+| 3 | ES2004a.B+IS1009a.A | none | 5.68% | 6.60% | 0 of 83 (0.00%) | 8.43% | 0 of 184 (0.00%) | 16.86 s | 13.73 s |  |
+| 3 | IS1009a.D+TS3003a.A | none | 12.66% | 12.33% | 0 of 59 (0.00%) | 6.78% | 0 of 136 (0.00%) | 16.14 s | 12.50 s |  |
+| 3 | TS3003a.D+EN2002a.C | none | 13.98% | 8.54% | 0 of 100 (0.00%) | 5.00% | 0 of 159 (0.00%) | 17.26 s | 13.04 s |  |
+| 3 | EN2002a.B+ES2004b.D | none | 10.29% | 6.12% | 0 of 83 (0.00%) | 10.84% | 0 of 154 (0.00%) | 15.34 s | 12.23 s |  |
+| 3 | ES2004b.A+IS1009b.C | none | 12.37% | 6.45% | 0 of 87 (0.00%) | 27.59% | 0 of 177 (0.00%) | 15.03 s | 13.27 s |  |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+##### Diagnostic: reached server to available on server
+
+LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, pooled across finished pairs. A final counts when the line reaches the snapshot, which can be before the page shows it.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 2.32 s | 2.44 s | 6.59 s | 603 | 14.10 s | 23.09 s | 27.10 s | 131 |
+| 1 | Them | 1.30 s | 1.52 s | 5.79 s | 616 | 11.99 s | 20.90 s | 22.78 s | 120 |
+| 2 | Me | 2.31 s | 2.43 s | 6.59 s | 603 | 14.12 s | 23.09 s | 27.23 s | 132 |
+| 2 | Them | 1.30 s | 1.55 s | 6.55 s | 618 | 12.70 s | 21.02 s | 22.78 s | 121 |
+| 3 | Me | 2.31 s | 2.44 s | 6.59 s | 612 | 14.87 s | 23.77 s | 29.00 s | 128 |
+| 3 | Them | 1.31 s | 1.54 s | 6.58 s | 617 | 12.07 s | 20.91 s | 22.80 s | 116 |
+
+### Call cohort 4 — raw, with echo, AEC off
+
+3 runs; 3 finished.
+
+Normalizer: hearalong-2. Scoring commit: 552bf3d82c4b061d5c0392a00d7d26a18b77fc97; scoring dirty: false.
+
+Condition: 6 blocks of 20 s per pair; room lp3k-direct-3refl-diffuse20to80ms-tau20-seed7; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C.
+
+| Run | Kind | Date | Label | Model basename | Model SHA-256 | Model bytes | Commit | Dirty | Node | macOS | Chip | RAM | Logical cores | Failed chunks | Unfinished chunks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | call | 2026-11-29T08:12:07.846Z | call run 3 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 2 | call | 2026-11-29T07:27:12.838Z | call run 2 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+| 3 | call | 2026-11-29T06:42:19.368Z | call run 1 (4 conditions, DTLN) | parakeet-unified-en-0.6b-Q8_0.gguf | 4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795 | 731357568 | 552bf3d82c4b061d5c0392a00d7d26a18b77fc97 | false | v22.22.2 | 27.2.1 | Apple M2 | 16.0 GiB | 8 | 0 | 0 |
+
+#### Me (microphone)
+
+Finished pairs only, counts summed. The shown view is what the transcript displays after the read-time echo rule.
+
+| Run | Pairs | Near-only WER | Double-talk WER | Me words in echo-only blocks | Far words in Me, echo only | Far words in Me, double talk | Genuine Me words hidden |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 5 | 8.94% | 35.40% | 38 | 32 of 412 (7.77%) | 30 of 483 (6.21%) | 0 of 702 (0.00%) |
+| 2 | 5 | 9.65% | 38.94% | 36 | 31 of 412 (7.52%) | 28 of 483 (5.80%) | 1 of 684 (0.15%) |
+| 3 | 5 | 8.47% | 35.40% | 52 | 41 of 412 (9.95%) | 30 of 483 (6.21%) | 1 of 703 (0.14%) |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+Median Me near-only WER across 3 eligible runs: 8.94% (min 8.47%, max 9.65%).
+Median Me double-talk WER across 3 eligible runs: 35.40% (min 35.40%, max 38.94%).
+Median far-word rate in Me, echo only across 3 eligible runs: 7.77% (min 7.52%, max 9.95%).
+
+#### Read-time echo rule
+
+Raw is every saved Me line; shown is after the rule. Hidden genuine words are near-speaker reference words recognized correctly in a hidden Me line.
+
+| Run | Talk state | Me lines hidden | Me words hidden | Far words in Me, raw | Far words in Me, shown | Genuine Me words hidden | Me WER raw | Me WER shown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Echo only | 51 | 318 | 335 of 412 (81.31%) | 32 of 412 (7.77%) | 0 | n/a | n/a |
+| 1 | Near only | 0 | 0 | n/a | n/a | 0 of 400 (0.00%) | 8.94% | 8.94% |
+| 1 | Double talk | 10 | 59 | 79 of 483 (16.36%) | 30 of 483 (6.21%) | 0 of 302 (0.00%) | 37.39% | 35.40% |
+| 2 | Echo only | 52 | 321 | 337 of 412 (81.80%) | 31 of 412 (7.52%) | 0 | n/a | n/a |
+| 2 | Near only | 0 | 0 | n/a | n/a | 0 of 397 (0.00%) | 9.65% | 9.65% |
+| 2 | Double talk | 11 | 63 | 80 of 483 (16.56%) | 28 of 483 (5.80%) | 1 of 287 (0.35%) | 40.71% | 38.94% |
+| 3 | Echo only | 51 | 310 | 338 of 412 (82.04%) | 41 of 412 (9.95%) | 0 | n/a | n/a |
+| 3 | Near only | 0 | 0 | n/a | n/a | 0 of 401 (0.00%) | 8.47% | 8.47% |
+| 3 | Double talk | 11 | 62 | 81 of 483 (16.77%) | 30 of 483 (6.21%) | 1 of 302 (0.33%) | 36.95% | 35.40% |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Them (call source)
+
+| Run | Far alone WER (echo-only blocks) | Double-talk WER |
+| --- | --- | --- |
+| 1 | 12.14% | 10.35% |
+| 2 | 11.89% | 8.90% |
+| 3 | 13.35% | 9.32% |
+
+Median Them WER, far alone across 3 eligible runs: 12.14% (min 11.89%, max 13.35%).
+
+#### Lag during a call
+
+Spoken to visible, as in the live benchmark, per source, with preview growth counted per source. Samples pooled across finished pairs. The run waits after Stop until every chunk is final and the page shows every final line, so tail lines are included.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 2.33 s | 2.97 s | 14.16 s | 341 | 15.90 s | 26.37 s | 31.92 s | 128 |
+| 1 | Them | 2.79 s | 3.45 s | 4.59 s | 287 | 13.10 s | 21.47 s | 23.74 s | 117 |
+| 2 | Me | 2.33 s | 3.01 s | 19.17 s | 331 | 16.00 s | 26.24 s | 31.94 s | 125 |
+| 2 | Them | 2.79 s | 3.46 s | 4.59 s | 290 | 12.91 s | 21.46 s | 23.82 s | 118 |
+| 3 | Me | 2.32 s | 2.94 s | 10.99 s | 333 | 16.09 s | 26.10 s | 32.06 s | 130 |
+| 3 | Them | 2.74 s | 3.41 s | 3.81 s | 273 | 13.13 s | 21.42 s | 23.83 s | 122 |
+
+| Run | Me finals first shown after Stop | Them finals first shown after Stop |
+| --- | --- | --- |
+| 1 | 21 | 24 |
+| 2 | 21 | 24 |
+| 3 | 22 | 24 |
+
+Median Me preview p50 across 3 eligible runs: 2.33 s (min 2.32 s, max 2.33 s).
+Median Me final p50 across 3 eligible runs: 16.00 s (min 15.90 s, max 16.09 s).
+Median Them preview p50 across 3 eligible runs: 2.79 s (min 2.74 s, max 2.79 s).
+Median Them final p50 across 3 eligible runs: 13.10 s (min 12.91 s, max 13.13 s).
+
+#### Echo cancellation
+
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
+
+| Run | Pair | Mic frames | Through AEC | Through DTLN | DTLN active | DTLN compute | DTLN unavailable | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 1 | IS1009a.D+TS3003a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 1 | TS3003a.D+EN2002a.C | 131 | off | off | off | off | off | off | off | off | off | off |
+| 1 | EN2002a.B+ES2004b.D | 131 | off | off | off | off | off | off | off | off | off | off |
+| 1 | ES2004b.A+IS1009b.C | 131 | off | off | off | off | off | off | off | off | off | off |
+| 2 | ES2004a.B+IS1009a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 2 | IS1009a.D+TS3003a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 2 | TS3003a.D+EN2002a.C | 131 | off | off | off | off | off | off | off | off | off | off |
+| 2 | EN2002a.B+ES2004b.D | 131 | off | off | off | off | off | off | off | off | off | off |
+| 2 | ES2004b.A+IS1009b.C | 131 | off | off | off | off | off | off | off | off | off | off |
+| 3 | ES2004a.B+IS1009a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 3 | IS1009a.D+TS3003a.A | 131 | off | off | off | off | off | off | off | off | off | off |
+| 3 | TS3003a.D+EN2002a.C | 131 | off | off | off | off | off | off | off | off | off | off |
+| 3 | EN2002a.B+ES2004b.D | 131 | off | off | off | off | off | off | off | off | off | off |
+| 3 | ES2004b.A+IS1009b.C | 131 | off | off | off | off | off | off | off | off | off | off |
+
+#### Per pair
+
+| Run | Pair | Echo | Me near-only WER | Me double-talk WER | Far words in Me, echo only | Them WER, far alone | Genuine Me words hidden | Me final p50 | Them final p50 | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 3.41% | 67.92% | 0 of 83 (0.00%) | 9.64% | 0 of 123 (0.00%) | 16.53 s | 14.46 s |  |
+| 1 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 10.13% | 23.29% | 8 of 59 (13.56%) | 8.47% | 0 of 130 (0.00%) | 16.05 s | 12.46 s |  |
+| 1 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 6.45% | 21.95% | 0 of 100 (0.00%) | 5.00% | 0 of 156 (0.00%) | 13.75 s | 13.08 s |  |
+| 1 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 11.76% | 21.43% | 5 of 83 (6.02%) | 9.64% | 0 of 141 (0.00%) | 17.18 s | 12.23 s |  |
+| 1 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 34.41% | 19 of 87 (21.84%) | 27.59% | 0 of 152 (0.00%) | 15.81 s | 13.13 s |  |
+| 2 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 4.55% | 67.92% | 0 of 83 (0.00%) | 9.64% | 1 of 123 (0.81%) | 16.66 s | 13.56 s |  |
+| 2 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 12.66% | 38.36% | 8 of 59 (13.56%) | 5.08% | 0 of 117 (0.00%) | 16.12 s | 12.46 s |  |
+| 2 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 6.45% | 28.05% | 0 of 100 (0.00%) | 6.00% | 0 of 150 (0.00%) | 13.74 s | 13.08 s |  |
+| 2 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 11.76% | 21.43% | 5 of 83 (6.02%) | 9.64% | 0 of 141 (0.00%) | 17.19 s | 12.23 s |  |
+| 2 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 34.41% | 18 of 87 (20.69%) | 27.59% | 0 of 153 (0.00%) | 15.78 s | 13.07 s |  |
+| 3 | ES2004a.B+IS1009a.A | 30 ms, -6 dB | 2.27% | 65.09% | 3 of 83 (3.61%) | 8.43% | 1 of 129 (0.78%) | 17.20 s | 13.73 s |  |
+| 3 | IS1009a.D+TS3003a.A | 50 ms, -8 dB | 10.13% | 23.29% | 8 of 59 (13.56%) | 8.47% | 0 of 130 (0.00%) | 16.07 s | 12.48 s |  |
+| 3 | TS3003a.D+EN2002a.C | 70 ms, -9 dB | 5.38% | 28.05% | 0 of 100 (0.00%) | 5.00% | 0 of 150 (0.00%) | 13.72 s | 13.04 s |  |
+| 3 | EN2002a.B+ES2004b.D | 100 ms, -10 dB | 11.76% | 19.39% | 2 of 83 (2.41%) | 10.84% | 0 of 142 (0.00%) | 17.44 s | 12.29 s |  |
+| 3 | ES2004b.A+IS1009b.C | 120 ms, -12 dB | 13.40% | 34.41% | 28 of 87 (32.18%) | 33.33% | 0 of 152 (0.00%) | 15.70 s | 13.25 s |  |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+##### Diagnostic: reached server to available on server
+
+LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, pooled across finished pairs. A final counts when the line reaches the snapshot, which can be before the page shows it.
+
+| Run | Source | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Me | 1.31 s | 1.44 s | 5.70 s | 623 | 14.81 s | 23.24 s | 25.26 s | 128 |
+| 1 | Them | 1.32 s | 1.55 s | 6.51 s | 619 | 12.01 s | 20.81 s | 22.86 s | 117 |
+| 2 | Me | 1.32 s | 1.43 s | 5.69 s | 624 | 14.87 s | 23.19 s | 25.27 s | 125 |
+| 2 | Them | 1.32 s | 1.57 s | 6.52 s | 618 | 11.85 s | 20.74 s | 22.89 s | 118 |
+| 3 | Me | 1.30 s | 1.44 s | 6.66 s | 626 | 14.96 s | 23.11 s | 25.22 s | 130 |
+| 3 | Them | 1.31 s | 1.57 s | 6.53 s | 619 | 12.04 s | 20.72 s | 22.88 s | 122 |
+
+### Call cohort 5 — with echo
+
+3 runs; 3 finished.
+
 Normalizer: hearalong-2. Scoring commit: d63570d70f475b7ad3644d1d885b543c0a97810e; scoring dirty: false.
 
 Condition: 6 blocks of 20 s per pair; room lp3k-direct-3refl-diffuse20to80ms-tau20-seed7; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C.
@@ -596,7 +1153,7 @@ Median Them final p50 across 3 eligible runs: 13.14 s (min 13.03 s, max 13.29 s)
 
 #### Echo cancellation
 
-From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
 
 | Run | Pair | Mic frames | Through AEC | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -651,7 +1208,7 @@ LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, poole
 | 3 | Me | 2.30 s | 2.43 s | 5.65 s | 596 | 14.13 s | 23.72 s | 26.30 s | 130 |
 | 3 | Them | 1.31 s | 1.53 s | 5.57 s | 618 | 12.73 s | 20.88 s | 22.86 s | 116 |
 
-### Call cohort 2 — control, no echo
+### Call cohort 6 — control, no echo
 
 3 runs; 3 finished.
 
@@ -735,7 +1292,7 @@ Median Them final p50 across 3 eligible runs: 13.14 s (min 13.09 s, max 13.19 s)
 
 #### Echo cancellation
 
-From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
 
 | Run | Pair | Mic frames | Through AEC | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -790,7 +1347,7 @@ LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, poole
 | 3 | Me | 2.32 s | 2.45 s | 5.63 s | 611 | 14.80 s | 24.11 s | 27.20 s | 120 |
 | 3 | Them | 1.30 s | 1.58 s | 6.54 s | 619 | 12.41 s | 20.91 s | 22.79 s | 116 |
 
-### Call cohort 3 — raw, with echo, AEC off
+### Call cohort 7 — raw, with echo, AEC off
 
 3 runs; 3 finished.
 
@@ -874,7 +1431,7 @@ Median Them final p50 across 3 eligible runs: 13.03 s (min 12.98 s, max 13.07 s)
 
 #### Echo cancellation
 
-From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
 
 | Run | Pair | Mic frames | Through AEC | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -929,7 +1486,7 @@ LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, poole
 | 3 | Me | 1.30 s | 1.43 s | 6.67 s | 621 | 14.95 s | 23.69 s | 27.30 s | 131 |
 | 3 | Them | 1.33 s | 1.54 s | 6.50 s | 617 | 11.91 s | 20.89 s | 22.87 s | 118 |
 
-### Call cohort 4 — with echo
+### Call cohort 8 — with echo
 
 3 runs; 3 finished.
 
@@ -1013,7 +1570,7 @@ Median Them final p50 across 3 eligible runs: 13.18 s (min 13.15 s, max 13.18 s)
 
 #### Echo cancellation
 
-From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
 
 | Run | Pair | Mic frames | Through AEC | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1068,7 +1625,7 @@ LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, poole
 | 3 | Me | 2.31 s | 2.43 s | 6.64 s | 598 | 14.74 s | 23.67 s | 26.34 s | 132 |
 | 3 | Them | 1.31 s | 1.54 s | 5.59 s | 619 | 12.38 s | 20.89 s | 22.78 s | 120 |
 
-### Call cohort 5 — control, no echo
+### Call cohort 9 — control, no echo
 
 3 runs; 3 finished.
 
@@ -1152,7 +1709,7 @@ Median Them final p50 across 3 eligible runs: 13.03 s (min 12.99 s, max 13.17 s)
 
 #### Echo cancellation
 
-From the server: microphone frames processed by the AEC worker (`echoStats`), the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio.
+From the server: microphone frames processed by the AEC worker (`echoStats`), DTLN-aec frames/active share/compute/unavailable counts when enabled, the share of their samples that had call audio to cancel against, the wait for that audio, worker failures, and the once-per-recording notices that AEC passed raw audio or DTLN fell back.
 
 | Run | Pair | Mic frames | Through AEC | Reference covered | Mean wait | Max wait | Worker failures | Raw notices |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1207,9 +1764,164 @@ LagMeter on the segments snapshot, from each source's PCM upload HTTP 201, poole
 | 3 | Me | 2.32 s | 2.44 s | 6.46 s | 604 | 14.79 s | 23.90 s | 27.31 s | 126 |
 | 3 | Them | 1.31 s | 1.56 s | 6.56 s | 617 | 12.05 s | 20.89 s | 22.79 s | 121 |
 
-### Echo against control and raw 1 (call cohorts 1, 2 and 3)
+### Echo against aec3, control and raw 1 (call cohorts 1, 2, 3 and 4)
 
-Me WER with the simulated echo (echo, AEC on), without echo (control, AEC on), and raw (with echo, AEC off), from the same runs. 6 blocks per pair; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C. The difference column is echo minus control, in percentage points.
+Me WER with the simulated echo (echo, AEC3 + gated DTLN), with the simulated echo and AEC3 only (aec3, DTLN off), without echo (control, AEC on) and raw (with echo, AEC off), from the same runs. 6 blocks per pair; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C. The difference column is echo minus control, in percentage points.
+
+| Batch | Near only, echo | Near only, aec3 | Near only, control | Near only, raw | Near only, difference | Double talk, echo | Double talk, aec3 | Double talk, control | Double talk, raw | Double talk, difference |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | 10.35% | 8.71% | 9.41% | 8.94% | +0.94 pts | 18.14% | 18.36% | 7.52% | 35.40% | +10.62 pts |
+| 2026-11-29T07-27-12-838Z | 9.18% | 8.71% | 9.65% | 9.65% | -0.47 pts | 14.82% | 17.92% | 6.64% | 38.94% | +8.19 pts |
+| 2026-11-29T06-42-19-368Z | 10.35% | 9.18% | 11.06% | 8.47% | -0.71 pts | 24.56% | 19.03% | 7.74% | 35.40% | +16.81 pts |
+
+Median near-only difference across 3 eligible runs: -0.47 pts (min -0.71 pts, max +0.94 pts).
+Median double-talk difference across 3 eligible runs: +10.62 pts (min +8.19 pts, max +16.81 pts).
+Median double-talk echo-minus-aec3 difference across 3 eligible runs: -0.22 pts (min -3.10 pts, max +5.53 pts).
+Median double-talk raw-minus-control difference across 3 eligible runs: +27.88 pts (min +27.65 pts, max +32.30 pts).
+Median double-talk echo-minus-raw difference across 3 eligible runs: -17.26 pts (min -24.12 pts, max -10.84 pts).
+
+#### Per pair
+
+| Batch | Pair | Near only, echo | Near only, aec3 | Near only, control | Near only, raw | Near only, difference | Double talk, echo | Double talk, aec3 | Double talk, control | Double talk, raw | Double talk, difference |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | ES2004a.B+IS1009a.A | 5.68% | 3.41% | 6.82% | 3.41% | -1.14 pts | 29.25% | 21.70% | 7.55% | 67.92% | +21.70 pts |
+| 2026-11-29T08-12-07-846Z | IS1009a.D+TS3003a.A | 12.66% | 12.66% | 11.39% | 10.13% | +1.27 pts | 20.55% | 16.44% | 12.33% | 23.29% | +8.22 pts |
+| 2026-11-29T08-12-07-846Z | TS3003a.D+EN2002a.C | 9.68% | 5.38% | 6.45% | 6.45% | +3.23 pts | 10.98% | 13.41% | 6.10% | 21.95% | +4.88 pts |
+| 2026-11-29T08-12-07-846Z | EN2002a.B+ES2004b.D | 10.29% | 8.82% | 10.29% | 11.76% | +0.00 pts | 18.37% | 14.29% | 6.12% | 21.43% | +12.24 pts |
+| 2026-11-29T08-12-07-846Z | ES2004b.A+IS1009b.C | 13.40% | 13.40% | 12.37% | 13.40% | +1.03 pts | 9.68% | 24.73% | 6.45% | 34.41% | +3.23 pts |
+| 2026-11-29T07-27-12-838Z | ES2004a.B+IS1009a.A | 3.41% | 3.41% | 6.82% | 4.55% | -3.41 pts | 19.81% | 23.58% | 6.60% | 67.92% | +13.21 pts |
+| 2026-11-29T07-27-12-838Z | IS1009a.D+TS3003a.A | 11.39% | 12.66% | 12.66% | 12.66% | -1.27 pts | 13.70% | 27.40% | 12.33% | 38.36% | +1.37 pts |
+| 2026-11-29T07-27-12-838Z | TS3003a.D+EN2002a.C | 9.68% | 4.30% | 6.45% | 6.45% | +3.23 pts | 12.20% | 9.76% | 4.88% | 28.05% | +7.32 pts |
+| 2026-11-29T07-27-12-838Z | EN2002a.B+ES2004b.D | 8.82% | 10.29% | 10.29% | 11.76% | -1.47 pts | 15.31% | 12.24% | 5.10% | 21.43% | +10.20 pts |
+| 2026-11-29T07-27-12-838Z | ES2004b.A+IS1009b.C | 12.37% | 13.40% | 12.37% | 13.40% | +0.00 pts | 11.83% | 17.20% | 5.38% | 34.41% | +6.45 pts |
+| 2026-11-29T06-42-19-368Z | ES2004a.B+IS1009a.A | 5.68% | 3.41% | 5.68% | 2.27% | +0.00 pts | 52.83% | 24.53% | 6.60% | 65.09% | +46.23 pts |
+| 2026-11-29T06-42-19-368Z | IS1009a.D+TS3003a.A | 12.66% | 12.66% | 12.66% | 10.13% | +0.00 pts | 20.55% | 23.29% | 12.33% | 23.29% | +8.22 pts |
+| 2026-11-29T06-42-19-368Z | TS3003a.D+EN2002a.C | 9.68% | 5.38% | 13.98% | 5.38% | -4.30 pts | 10.98% | 12.20% | 8.54% | 28.05% | +2.44 pts |
+| 2026-11-29T06-42-19-368Z | EN2002a.B+ES2004b.D | 10.29% | 11.76% | 10.29% | 11.76% | +0.00 pts | 19.39% | 10.20% | 6.12% | 19.39% | +13.27 pts |
+| 2026-11-29T06-42-19-368Z | ES2004b.A+IS1009b.C | 13.40% | 13.40% | 12.37% | 13.40% | +1.03 pts | 12.90% | 24.73% | 6.45% | 34.41% | +6.45 pts |
+
+#### Far words in Me
+
+| Batch | Echo-only Me words, echo | Echo-only Me words, aec3 | Echo-only Me words, control | Echo-only Me words, raw | Echo-only far words, echo | Echo-only far words, aec3 | Echo-only far words, control | Echo-only far words, raw | Double-talk far words, echo | Double-talk far words, aec3 | Double-talk far words, control | Double-talk far words, raw |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | 24 | 6 | 5 | 38 | 8 of 412 (1.94%) | 0 of 412 (0.00%) | 1 of 412 (0.24%) | 32 of 412 (7.77%) | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 23 of 483 (4.76%) | 30 of 483 (6.21%) |
+| 2026-11-29T07-27-12-838Z | 23 | 5 | 0 | 36 | 8 of 412 (1.94%) | 1 of 412 (0.24%) | 0 of 412 (0.00%) | 31 of 412 (7.52%) | 24 of 483 (4.97%) | 25 of 483 (5.18%) | 24 of 483 (4.97%) | 28 of 483 (5.80%) |
+| 2026-11-29T06-42-19-368Z | 25 | 9 | 0 | 52 | 17 of 412 (4.13%) | 3 of 412 (0.73%) | 0 of 412 (0.00%) | 41 of 412 (9.95%) | 26 of 483 (5.38%) | 24 of 483 (4.97%) | 23 of 483 (4.76%) | 30 of 483 (6.21%) |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Read-time echo rule
+
+| Batch | Talk state | Condition | Me lines hidden | Me words hidden | Far words in Me, raw | Far words in Me, shown | Genuine Me words hidden | Me WER raw | Me WER shown |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | Echo only | echo | 1 | 6 | 14 of 412 (3.40%) | 8 of 412 (1.94%) | 0 | n/a | n/a |
+| 2026-11-29T08-12-07-846Z | Echo only | aec3 | 2 | 7 | 6 of 412 (1.46%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 2026-11-29T08-12-07-846Z | Echo only | control | 0 | 0 | 1 of 412 (0.24%) | 1 of 412 (0.24%) | 0 | n/a | n/a |
+| 2026-11-29T08-12-07-846Z | Echo only | raw | 51 | 318 | 335 of 412 (81.31%) | 32 of 412 (7.77%) | 0 | n/a | n/a |
+| 2026-11-29T08-12-07-846Z | Near only | echo | 0 | 0 | n/a | n/a | 0 of 394 (0.00%) | 10.35% | 10.35% |
+| 2026-11-29T08-12-07-846Z | Near only | aec3 | 0 | 0 | n/a | n/a | 0 of 399 (0.00%) | 8.71% | 8.71% |
+| 2026-11-29T08-12-07-846Z | Near only | control | 0 | 0 | n/a | n/a | 0 of 397 (0.00%) | 9.41% | 9.41% |
+| 2026-11-29T08-12-07-846Z | Near only | raw | 0 | 0 | n/a | n/a | 0 of 400 (0.00%) | 8.94% | 8.94% |
+| 2026-11-29T08-12-07-846Z | Double talk | echo | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 377 (0.00%) | 18.14% | 18.14% |
+| 2026-11-29T08-12-07-846Z | Double talk | aec3 | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 376 (0.00%) | 18.36% | 18.36% |
+| 2026-11-29T08-12-07-846Z | Double talk | control | 0 | 0 | 23 of 483 (4.76%) | 23 of 483 (4.76%) | 0 of 421 (0.00%) | 7.52% | 7.52% |
+| 2026-11-29T08-12-07-846Z | Double talk | raw | 10 | 59 | 79 of 483 (16.36%) | 30 of 483 (6.21%) | 0 of 302 (0.00%) | 37.39% | 35.40% |
+| 2026-11-29T07-27-12-838Z | Echo only | echo | 1 | 7 | 14 of 412 (3.40%) | 8 of 412 (1.94%) | 0 | n/a | n/a |
+| 2026-11-29T07-27-12-838Z | Echo only | aec3 | 2 | 7 | 8 of 412 (1.94%) | 1 of 412 (0.24%) | 0 | n/a | n/a |
+| 2026-11-29T07-27-12-838Z | Echo only | control | 0 | 0 | 0 of 412 (0.00%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 2026-11-29T07-27-12-838Z | Echo only | raw | 52 | 321 | 337 of 412 (81.80%) | 31 of 412 (7.52%) | 0 | n/a | n/a |
+| 2026-11-29T07-27-12-838Z | Near only | echo | 0 | 0 | n/a | n/a | 0 of 398 (0.00%) | 9.18% | 9.18% |
+| 2026-11-29T07-27-12-838Z | Near only | aec3 | 0 | 0 | n/a | n/a | 0 of 399 (0.00%) | 8.71% | 8.71% |
+| 2026-11-29T07-27-12-838Z | Near only | control | 0 | 0 | n/a | n/a | 0 of 396 (0.00%) | 9.65% | 9.65% |
+| 2026-11-29T07-27-12-838Z | Near only | raw | 0 | 0 | n/a | n/a | 0 of 397 (0.00%) | 9.65% | 9.65% |
+| 2026-11-29T07-27-12-838Z | Double talk | echo | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 392 (0.00%) | 14.82% | 14.82% |
+| 2026-11-29T07-27-12-838Z | Double talk | aec3 | 0 | 0 | 25 of 483 (5.18%) | 25 of 483 (5.18%) | 0 of 377 (0.00%) | 17.92% | 17.92% |
+| 2026-11-29T07-27-12-838Z | Double talk | control | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 425 (0.00%) | 6.64% | 6.64% |
+| 2026-11-29T07-27-12-838Z | Double talk | raw | 11 | 63 | 80 of 483 (16.56%) | 28 of 483 (5.80%) | 1 of 287 (0.35%) | 40.71% | 38.94% |
+| 2026-11-29T06-42-19-368Z | Echo only | echo | 4 | 23 | 39 of 412 (9.47%) | 17 of 412 (4.13%) | 0 | n/a | n/a |
+| 2026-11-29T06-42-19-368Z | Echo only | aec3 | 1 | 3 | 6 of 412 (1.46%) | 3 of 412 (0.73%) | 0 | n/a | n/a |
+| 2026-11-29T06-42-19-368Z | Echo only | control | 0 | 0 | 0 of 412 (0.00%) | 0 of 412 (0.00%) | 0 | n/a | n/a |
+| 2026-11-29T06-42-19-368Z | Echo only | raw | 51 | 310 | 338 of 412 (82.04%) | 41 of 412 (9.95%) | 0 | n/a | n/a |
+| 2026-11-29T06-42-19-368Z | Near only | echo | 0 | 0 | n/a | n/a | 0 of 394 (0.00%) | 10.35% | 10.35% |
+| 2026-11-29T06-42-19-368Z | Near only | aec3 | 0 | 0 | n/a | n/a | 0 of 398 (0.00%) | 9.18% | 9.18% |
+| 2026-11-29T06-42-19-368Z | Near only | control | 0 | 0 | n/a | n/a | 0 of 389 (0.00%) | 11.06% | 11.06% |
+| 2026-11-29T06-42-19-368Z | Near only | raw | 0 | 0 | n/a | n/a | 0 of 401 (0.00%) | 8.47% | 8.47% |
+| 2026-11-29T06-42-19-368Z | Double talk | echo | 3 | 13 | 38 of 483 (7.87%) | 26 of 483 (5.38%) | 0 of 347 (0.00%) | 25.22% | 24.56% |
+| 2026-11-29T06-42-19-368Z | Double talk | aec3 | 0 | 0 | 24 of 483 (4.97%) | 24 of 483 (4.97%) | 0 of 373 (0.00%) | 19.03% | 19.03% |
+| 2026-11-29T06-42-19-368Z | Double talk | control | 0 | 0 | 23 of 483 (4.76%) | 23 of 483 (4.76%) | 0 of 421 (0.00%) | 7.74% | 7.74% |
+| 2026-11-29T06-42-19-368Z | Double talk | raw | 11 | 62 | 81 of 483 (16.77%) | 30 of 483 (6.21%) | 1 of 302 (0.33%) | 36.95% | 35.40% |
+
+Both counts run slightly high: "far words in Me" in double talk can include a near word that matches a far word, and "genuine Me words" can include a leaked far word that matches a near reference word.
+
+#### Them (call source)
+
+| Batch | Far alone, echo | Far alone, aec3 | Far alone, control | Far alone, raw | Double talk, echo | Double talk, aec3 | Double talk, control | Double talk, raw |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | 11.65% | 11.89% | 12.86% | 12.14% | 9.11% | 8.07% | 9.11% | 10.35% |
+| 2026-11-29T07-27-12-838Z | 12.14% | 11.65% | 11.89% | 11.89% | 10.14% | 10.14% | 8.70% | 8.90% |
+| 2026-11-29T06-42-19-368Z | 11.65% | 11.17% | 11.89% | 13.35% | 9.32% | 8.70% | 9.94% | 9.32% |
+
+#### Lag during a call
+
+| Batch | Source | Condition | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n | After Stop |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | Me | echo | 3.35 s | 3.98 s | 4.27 s | 311 | 15.98 s | 28.35 s | 31.91 s | 131 | 28 |
+| 2026-11-29T08-12-07-846Z | Me | aec3 | 3.38 s | 3.99 s | 4.35 s | 300 | 15.87 s | 28.04 s | 31.94 s | 128 | 28 |
+| 2026-11-29T08-12-07-846Z | Me | control | 3.35 s | 3.93 s | 6.74 s | 295 | 15.42 s | 28.11 s | 30.79 s | 131 | 33 |
+| 2026-11-29T08-12-07-846Z | Me | raw | 2.33 s | 2.97 s | 14.16 s | 341 | 15.90 s | 26.37 s | 31.92 s | 128 | 21 |
+| 2026-11-29T08-12-07-846Z | Them | echo | 2.54 s | 3.33 s | 4.59 s | 269 | 13.16 s | 21.64 s | 23.83 s | 119 | 24 |
+| 2026-11-29T08-12-07-846Z | Them | aec3 | 2.67 s | 3.43 s | 4.61 s | 277 | 12.99 s | 21.66 s | 23.75 s | 120 | 24 |
+| 2026-11-29T08-12-07-846Z | Them | control | 2.67 s | 3.43 s | 3.83 s | 271 | 13.07 s | 21.46 s | 23.83 s | 120 | 24 |
+| 2026-11-29T08-12-07-846Z | Them | raw | 2.79 s | 3.45 s | 4.59 s | 287 | 13.10 s | 21.47 s | 23.74 s | 117 | 24 |
+| 2026-11-29T07-27-12-838Z | Me | echo | 3.37 s | 3.98 s | 4.30 s | 298 | 15.56 s | 28.02 s | 31.92 s | 137 | 28 |
+| 2026-11-29T07-27-12-838Z | Me | aec3 | 3.37 s | 3.99 s | 4.35 s | 296 | 15.49 s | 27.74 s | 31.93 s | 134 | 31 |
+| 2026-11-29T07-27-12-838Z | Me | control | 3.35 s | 3.94 s | 4.24 s | 295 | 15.38 s | 27.50 s | 30.81 s | 132 | 34 |
+| 2026-11-29T07-27-12-838Z | Me | raw | 2.33 s | 3.01 s | 19.17 s | 331 | 16.00 s | 26.24 s | 31.94 s | 125 | 21 |
+| 2026-11-29T07-27-12-838Z | Them | echo | 2.58 s | 3.30 s | 3.55 s | 281 | 13.07 s | 21.48 s | 23.74 s | 116 | 24 |
+| 2026-11-29T07-27-12-838Z | Them | aec3 | 2.67 s | 3.37 s | 4.59 s | 291 | 13.13 s | 21.72 s | 23.82 s | 118 | 24 |
+| 2026-11-29T07-27-12-838Z | Them | control | 2.74 s | 3.44 s | 3.86 s | 270 | 13.19 s | 21.69 s | 23.82 s | 121 | 24 |
+| 2026-11-29T07-27-12-838Z | Them | raw | 2.79 s | 3.46 s | 4.59 s | 290 | 12.91 s | 21.46 s | 23.82 s | 118 | 24 |
+| 2026-11-29T06-42-19-368Z | Me | echo | 3.40 s | 4.02 s | 5.34 s | 299 | 15.92 s | 27.75 s | 31.43 s | 133 | 29 |
+| 2026-11-29T06-42-19-368Z | Me | aec3 | 3.37 s | 3.99 s | 4.26 s | 296 | 15.93 s | 27.77 s | 31.93 s | 128 | 29 |
+| 2026-11-29T06-42-19-368Z | Me | control | 3.35 s | 3.98 s | 5.05 s | 298 | 16.07 s | 28.12 s | 30.78 s | 128 | 32 |
+| 2026-11-29T06-42-19-368Z | Me | raw | 2.32 s | 2.94 s | 10.99 s | 333 | 16.09 s | 26.10 s | 32.06 s | 130 | 22 |
+| 2026-11-29T06-42-19-368Z | Them | echo | 2.67 s | 3.42 s | 4.59 s | 283 | 13.18 s | 21.63 s | 23.82 s | 120 | 24 |
+| 2026-11-29T06-42-19-368Z | Them | aec3 | 2.72 s | 3.41 s | 4.59 s | 269 | 13.03 s | 21.61 s | 23.75 s | 121 | 24 |
+| 2026-11-29T06-42-19-368Z | Them | control | 2.69 s | 3.42 s | 4.59 s | 283 | 13.08 s | 21.68 s | 23.85 s | 116 | 24 |
+| 2026-11-29T06-42-19-368Z | Them | raw | 2.74 s | 3.41 s | 3.81 s | 273 | 13.13 s | 21.42 s | 23.83 s | 122 | 24 |
+
+##### Diagnostic: reached server to available on server
+
+| Batch | Source | Condition | Preview p50 | Preview p95 | Preview max | Preview n | Final p50 | Final p95 | Final max | Final n |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-29T08-12-07-846Z | Me | echo | 2.30 s | 2.42 s | 5.65 s | 596 | 14.83 s | 23.69 s | 26.32 s | 131 |
+| 2026-11-29T08-12-07-846Z | Me | aec3 | 2.30 s | 2.42 s | 6.41 s | 596 | 14.87 s | 23.79 s | 26.08 s | 128 |
+| 2026-11-29T08-12-07-846Z | Me | control | 2.32 s | 2.44 s | 6.59 s | 603 | 14.10 s | 23.09 s | 27.10 s | 131 |
+| 2026-11-29T08-12-07-846Z | Me | raw | 1.31 s | 1.44 s | 5.70 s | 623 | 14.81 s | 23.24 s | 25.26 s | 128 |
+| 2026-11-29T08-12-07-846Z | Them | echo | 1.31 s | 1.50 s | 6.50 s | 618 | 12.09 s | 20.89 s | 22.86 s | 119 |
+| 2026-11-29T08-12-07-846Z | Them | aec3 | 1.31 s | 1.56 s | 6.51 s | 618 | 11.90 s | 20.83 s | 22.87 s | 120 |
+| 2026-11-29T08-12-07-846Z | Them | control | 1.30 s | 1.52 s | 5.79 s | 616 | 11.99 s | 20.90 s | 22.78 s | 120 |
+| 2026-11-29T08-12-07-846Z | Them | raw | 1.32 s | 1.55 s | 6.51 s | 619 | 12.01 s | 20.81 s | 22.86 s | 117 |
+| 2026-11-29T07-27-12-838Z | Me | echo | 2.30 s | 2.42 s | 6.64 s | 597 | 14.34 s | 23.36 s | 26.32 s | 137 |
+| 2026-11-29T07-27-12-838Z | Me | aec3 | 2.30 s | 2.42 s | 5.65 s | 595 | 14.54 s | 24.20 s | 26.30 s | 134 |
+| 2026-11-29T07-27-12-838Z | Me | control | 2.31 s | 2.43 s | 6.59 s | 603 | 14.12 s | 23.09 s | 27.23 s | 132 |
+| 2026-11-29T07-27-12-838Z | Me | raw | 1.32 s | 1.43 s | 5.69 s | 624 | 14.87 s | 23.19 s | 25.27 s | 125 |
+| 2026-11-29T07-27-12-838Z | Them | echo | 1.30 s | 1.52 s | 6.53 s | 617 | 11.98 s | 20.91 s | 22.89 s | 116 |
+| 2026-11-29T07-27-12-838Z | Them | aec3 | 1.30 s | 1.54 s | 6.55 s | 618 | 12.04 s | 20.87 s | 22.78 s | 118 |
+| 2026-11-29T07-27-12-838Z | Them | control | 1.30 s | 1.55 s | 6.55 s | 618 | 12.70 s | 21.02 s | 22.78 s | 121 |
+| 2026-11-29T07-27-12-838Z | Them | raw | 1.32 s | 1.57 s | 6.52 s | 618 | 11.85 s | 20.74 s | 22.89 s | 118 |
+| 2026-11-29T06-42-19-368Z | Me | echo | 2.31 s | 2.43 s | 5.68 s | 594 | 14.85 s | 24.13 s | 26.08 s | 133 |
+| 2026-11-29T06-42-19-368Z | Me | aec3 | 2.30 s | 2.42 s | 5.69 s | 595 | 14.88 s | 24.15 s | 26.33 s | 128 |
+| 2026-11-29T06-42-19-368Z | Me | control | 2.31 s | 2.44 s | 6.59 s | 612 | 14.87 s | 23.77 s | 29.00 s | 128 |
+| 2026-11-29T06-42-19-368Z | Me | raw | 1.30 s | 1.44 s | 6.66 s | 626 | 14.96 s | 23.11 s | 25.22 s | 130 |
+| 2026-11-29T06-42-19-368Z | Them | echo | 1.31 s | 1.54 s | 6.55 s | 615 | 12.05 s | 20.83 s | 22.76 s | 120 |
+| 2026-11-29T06-42-19-368Z | Them | aec3 | 1.31 s | 1.54 s | 6.53 s | 616 | 11.87 s | 20.95 s | 22.88 s | 121 |
+| 2026-11-29T06-42-19-368Z | Them | control | 1.31 s | 1.54 s | 6.58 s | 617 | 12.07 s | 20.91 s | 22.80 s | 116 |
+| 2026-11-29T06-42-19-368Z | Them | raw | 1.31 s | 1.57 s | 6.53 s | 619 | 12.04 s | 20.72 s | 22.88 s | 122 |
+
+### Echo against control and raw 2 (call cohorts 5, 6 and 7)
+
+Me WER with the simulated echo (echo, AEC on), without echo (control, AEC on) and raw (with echo, AEC off), from the same runs. 6 blocks per pair; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C. The difference column is echo minus control, in percentage points.
 
 | Batch | Near only, echo | Near only, control | Near only, raw | Near only, difference | Double talk, echo | Double talk, control | Double talk, raw | Double talk, difference |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1340,7 +2052,7 @@ Both counts run slightly high: "far words in Me" in double talk can include a ne
 | 2026-11-28T06-15-51-816Z | Them | control | 1.30 s | 1.58 s | 6.54 s | 619 | 12.41 s | 20.91 s | 22.79 s | 116 |
 | 2026-11-28T06-15-51-816Z | Them | raw | 1.33 s | 1.54 s | 6.50 s | 617 | 11.91 s | 20.89 s | 22.87 s | 118 |
 
-### Echo against control 2 (call cohorts 4 and 5)
+### Echo against control 3 (call cohorts 8 and 9)
 
 Me WER with the simulated echo and in the control (the same microphone without echo, AEC still running), from the same runs. 6 blocks per pair; pairs 1:ES2004a.B+IS1009a.A, 2:IS1009a.D+TS3003a.A, 3:TS3003a.D+EN2002a.C, 4:EN2002a.B+ES2004b.D, 5:ES2004b.A+IS1009b.C. The difference is echo minus control, in percentage points.
 

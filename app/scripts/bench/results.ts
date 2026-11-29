@@ -109,8 +109,11 @@ export type IhmFile = Omit<WerFile, 'kind'> & { kind: 'ihm'; legacyTotals: WerRe
 
 /** Spoken to visible (headline) or reached server to available (diagnostic), per source. */
 export type CallLag = { me: { preview: CountSummary; final: CountSummary }; them: { preview: CountSummary; final: CountSummary } };
-/** What the server exposes about AEC: its frame counter and wait totals (`capture.echoStats()`), and its once-per-recording raw notices. */
-export type CallAec = { micFrames: number; aecFrames: number; failures: number; referenceCoverage: number | null; meanWaitMs: number | null; maxWaitMs: number | null; notices: string[] };
+/** What the server exposes about AEC/DTLN: its frame counter and wait totals (`capture.echoStats()`), and its once-per-recording raw notices. */
+export type CallAec = {
+  micFrames: number; aecFrames: number; failures: number; referenceCoverage: number | null; meanWaitMs: number | null; maxWaitMs: number | null; notices: string[];
+  dtlnFrames?: number; dtlnActiveShare?: number | null; dtlnComputeMs?: number | null; dtlnUnavailable?: number;
+};
 export type CallPairResult = {
   name: string; pair: string; delayMs: number; gainDb: number; audioSeconds: number; error: string | null;
   failedChunks: number; unfinishedChunks: number; score: CallScore; lag: CallLag; diagnostic: CallLag; aec: CallAec;
@@ -132,7 +135,7 @@ export type CallFile = MachineInfo & {
   condition: { mode: CallCondition; batch: string; pairs: string[]; blocks: number; smoke: boolean; room: string };
   pairs: CallPairResult[];
   /** Finished pairs only: summed counts, pooled lag samples. */
-  totals: { pairs: number; score: CallScore; lag: CallLag; diagnostic: CallLag; afterStop: { me: number; them: number }; aec: { micFrames: number; aecFrames: number; failures: number; notices: number } };
+  totals: { pairs: number; score: CallScore; lag: CallLag; diagnostic: CallLag; afterStop: { me: number; them: number }; aec: { micFrames: number; aecFrames: number; failures: number; notices: number; dtlnFrames?: number; dtlnComputeMs?: number; dtlnUnavailable?: number } };
 };
 export type BenchResult = WerFile | LiveFile | IhmFile | CallFile;
 
@@ -141,7 +144,7 @@ export function fileStamp(date = new Date()): string {
 }
 
 /** `wer-<stamp>.json`, with a numeric suffix if that name is already taken. */
-export function resultPath(directory: string, prefix: 'wer' | 'live' | 'ihm' | 'call-echo' | 'call-control' | 'call-raw', date = new Date()): string {
+export function resultPath(directory: string, prefix: 'wer' | 'live' | 'ihm' | 'call-echo' | 'call-aec3' | 'call-control' | 'call-raw', date = new Date()): string {
   const base = `${prefix}-${fileStamp(date)}`;
   let path = join(directory, `${base}.json`);
   for (let n = 2; existsSync(path); n++) path = join(directory, `${base}-${n}.json`);
@@ -237,13 +240,16 @@ function parseCall(row: Record<string, unknown>): CallFile {
   return {
     ...machine(row), kind: 'call', createdAt: needString(row.createdAt, 'createdAt'), runLabel: label(row.runLabel), model: needString(row.model, 'model'), error: errorOf(row.error),
     failedChunks: needCount(row.failedChunks, 'failedChunks'), unfinishedChunks: needCount(row.unfinishedChunks, 'unfinishedChunks'),
-    condition: { mode: condition.mode === 'echo' || condition.mode === 'control' || condition.mode === 'raw' ? condition.mode : bad('condition.mode must be "echo", "control", or "raw"'),
+    condition: { mode: condition.mode === 'echo' || condition.mode === 'aec3' || condition.mode === 'control' || condition.mode === 'raw' ? condition.mode : bad('condition.mode must be "echo", "aec3", "control", or "raw"'),
       batch: needString(condition.batch, 'condition.batch'), pairs: condition.pairs.map(item => needString(item, 'condition.pairs')), blocks: needCount(condition.blocks, 'condition.blocks'),
       smoke: needBoolean(condition.smoke, 'condition.smoke'), room: needString(condition.room, 'condition.room') },
     pairs: row.pairs.map((item, index) => parseCallPair(item, `pairs[${index}]`)),
     totals: { pairs: needCount(totals.pairs, 'totals.pairs'), score: parseCallScore(totals.score, 'totals.score'), lag: parseCallLag(totals.lag, 'totals.lag'), diagnostic: parseCallLag(totals.diagnostic, 'totals.diagnostic'), afterStop: parseAfterStop(totals.afterStop, 'totals.afterStop'),
       aec: { micFrames: needCount(aec.micFrames, 'totals.aec.micFrames'), aecFrames: needCount(aec.aecFrames, 'totals.aec.aecFrames'),
-        failures: needCount(aec.failures, 'totals.aec.failures'), notices: needCount(aec.notices, 'totals.aec.notices') } },
+        failures: needCount(aec.failures, 'totals.aec.failures'), notices: needCount(aec.notices, 'totals.aec.notices'),
+        ...(aec.dtlnFrames !== undefined ? { dtlnFrames: needCount(aec.dtlnFrames, 'totals.aec.dtlnFrames') } : {}),
+        ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: needNumber(aec.dtlnComputeMs, 'totals.aec.dtlnComputeMs') } : {}),
+        ...(aec.dtlnUnavailable !== undefined ? { dtlnUnavailable: needCount(aec.dtlnUnavailable, 'totals.aec.dtlnUnavailable') } : {}) } },
   };
 }
 
@@ -261,7 +267,11 @@ function parseCallPair(value: unknown, at: string): CallPairResult {
     score: parseCallScore(row.score, `${at}.score`), lag: parseCallLag(row.lag, `${at}.lag`), diagnostic: parseCallLag(row.diagnostic, `${at}.diagnostic`),
     aec: { micFrames: needCount(aec.micFrames, `${at}.aec.micFrames`), aecFrames: needCount(aec.aecFrames, `${at}.aec.aecFrames`), failures: needCount(aec.failures, `${at}.aec.failures`),
       referenceCoverage: nullable(aec.referenceCoverage, `${at}.aec.referenceCoverage`), meanWaitMs: nullable(aec.meanWaitMs, `${at}.aec.meanWaitMs`),
-      maxWaitMs: nullable(aec.maxWaitMs, `${at}.aec.maxWaitMs`), notices: aec.notices.map(item => needString(item, `${at}.aec.notices`)) },
+      maxWaitMs: nullable(aec.maxWaitMs, `${at}.aec.maxWaitMs`), notices: aec.notices.map(item => needString(item, `${at}.aec.notices`)),
+      ...(aec.dtlnFrames !== undefined ? { dtlnFrames: needCount(aec.dtlnFrames, `${at}.aec.dtlnFrames`) } : {}),
+      ...(aec.dtlnActiveShare !== undefined ? { dtlnActiveShare: nullable(aec.dtlnActiveShare, `${at}.aec.dtlnActiveShare`) } : {}),
+      ...(aec.dtlnComputeMs !== undefined ? { dtlnComputeMs: nullable(aec.dtlnComputeMs, `${at}.aec.dtlnComputeMs`) } : {}),
+      ...(aec.dtlnUnavailable !== undefined ? { dtlnUnavailable: needCount(aec.dtlnUnavailable, `${at}.aec.dtlnUnavailable`) } : {}) },
     timebase: { micZeroMs: needNumber(timebase.micZeroMs, `${at}.timebase.micZeroMs`), callZeroMs: needNumber(timebase.callZeroMs, `${at}.timebase.callZeroMs`),
       clockOffsetMs: nullable(timebase.clockOffsetMs, `${at}.timebase.clockOffsetMs`), callStartMs: nullable(timebase.callStartMs, `${at}.timebase.callStartMs`) },
   };
