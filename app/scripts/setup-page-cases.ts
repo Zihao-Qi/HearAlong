@@ -1,6 +1,6 @@
 // Current setup contracts carried forward into ui-pass. All paths/models/permissions are fictional.
 import assert from 'node:assert/strict';
-import type { Browser } from 'playwright-core';
+import type { Browser, Route } from 'playwright-core';
 import { join } from 'node:path';
 import { runSetupFix1Checks } from './setup-fix1-check.ts';
 import { runSetupFix2Checks } from './setup-fix2-check.ts';
@@ -194,9 +194,13 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
         const aiRow = { id: 'ai', mode: 'cloud', state: 'ready', web, chatgpt: { state: 'in', email: 'reader@example.com' }, main: { id: 'openai/gpt-6.1-sol' }, quick: { id: 'openai/gpt-6-luna' }, cloudConsent: { providers: ['openai'], time: 1 } };
         const current = await page.evaluate(() => JSON.parse(JSON.stringify((window as any).setupContract.status)));
         const snapshot = { ...current, rows: current.rows.map((r: { id: string }) => r.id === 'ai' ? aiRow : r) };
-        await page.route('**/api/setup', route => route.fulfill({ json: snapshot }));
-        await page.route('**/api/setup/ai/models?refresh=1*', route => route.fulfill({ json: { state: 'ok', models: [{ id: 'openai/gpt-6.1-sol' }, { id: 'openai/gpt-6-luna' }], count: 2, providers: ['openai'] } }));
-        await page.route('**/api/setup/ai/keys?fresh=1', route => route.fulfill({ json: { keys: [{ provider: 'openai', state: 'pi' }, { provider: 'anthropic', state: 'pi' }, { provider: 'google', state: 'none' }] } }));
+        // Own handlers, removed one by one after: the earlier handlers for these addresses stay for the steps below.
+        const setupRoute = (route: Route) => route.fulfill({ json: snapshot });
+        const modelsRoute = (route: Route) => route.fulfill({ json: { state: 'ok', models: [{ id: 'openai/gpt-6.1-sol' }, { id: 'openai/gpt-6-luna' }], count: 2, providers: ['openai'] } });
+        const keysRoute = (route: Route) => route.fulfill({ json: { keys: [{ provider: 'openai', state: 'pi' }, { provider: 'anthropic', state: 'pi' }, { provider: 'google', state: 'none' }] } });
+        await page.route('**/api/setup', setupRoute);
+        await page.route('**/api/setup/ai/models?refresh=1*', modelsRoute);
+        await page.route('**/api/setup/ai/keys?fresh=1', keysRoute);
         await page.evaluate(row => { const ui = (window as any).setupContract; ui.status.rows[1] = row; ui.render(); }, aiRow);
         await page.locator('[data-setup-row="ai"]').getByRole('button', { name: 'Change', exact: true }).click();
         const dialog = page.locator('dialog.setup-ui');
@@ -205,7 +209,7 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
         assert.equal(await dialog.getByText('OpenAI · signed in through Pi').count(), 0, 'the ChatGPT line already says how OpenAI is reached');
         assert.equal((await dialog.locator('.su-consent p').first().textContent())!.includes('web lookups'), web);
         await page.keyboard.press('Escape');
-        await page.unroute('**/api/setup'); await page.unroute('**/api/setup/ai/models?refresh=1*'); await page.unroute('**/api/setup/ai/keys?fresh=1');
+        await page.unroute('**/api/setup', setupRoute); await page.unroute('**/api/setup/ai/models?refresh=1*', modelsRoute); await page.unroute('**/api/setup/ai/keys?fresh=1', keysRoute);
       }
       // Permission UI without ever requesting a real input device.
       for (const [mic, text] of [['granted', 'Allowed'], ['denied', 'Blocked. In Chrome, click the site controls beside the address, then allow Microphone.']]) {

@@ -357,11 +357,14 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     const datalist = node('datalist'); datalist.id = 'su-pi-models';
     const fillList = () => datalist.replaceChildren(...data.models.map(m => { const option = node('option'); option.value = m.id; return option; }));
     fillList();
+    // Web lookups are known to be off only once cloud AI runs from HearAlong's own sign-in (its Pi folder has no web tools);
+    // otherwise the server may not have looked yet, and the line stays rather than under-disclose.
+    const webOff = ai.mode === 'cloud' && ai.chatgpt?.state === 'in' && ai.web === false;
     const consentBox = node('div', undefined, 'su-consent'), consentTitle = node('strong'), consentLabel = node('label'), consentText = node('span');
     const consent = node('input'); consent.type = 'checkbox'; consent.id = 'su-cloud-consent';
     consentLabel.append(consent, consentText);
     const usageNote = node('p', 'Counts toward your ChatGPT usage.', 'su-muted');
-    consentBox.append(consentTitle, node('p', `Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory.${ai.web ? ' Search terms, for web lookups.' : ''} Audio never leaves this Mac.`), usageNote, consentLabel);
+    consentBox.append(consentTitle, node('p', `Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory.${webOff ? '' : ' Search terms, for web lookups.'} Audio never leaves this Mac.`), usageNote, consentLabel);
     let consentKey;
     const save = button('Save', async () => {
       save.disabled = true; error.hidden = true;
