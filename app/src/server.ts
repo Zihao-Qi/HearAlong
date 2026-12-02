@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, open, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
@@ -15,6 +15,7 @@ import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-lo
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
 import { SpeechSetup, type SetupOptions } from './setup/service.ts';
 import { AiSetup } from './setup/ai.ts';
+import { ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
 import type { ModeSettings } from './setup/ai-settings.ts';
 import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, piSignInCommand, setPiAdmission, stopPiRuns, type KeyProvider } from './pi-command.ts';
 import { ApiKeys, Keychain } from './setup/api-keys.ts';
@@ -104,7 +105,9 @@ export async function startServer(options: {
   directory?: string; port?: number; recognizer?: Recognizer | null;
   /** Bounded discovery and injectable OS/network boundaries for setup tests. */
   setup?: SetupOptions;
-  ai?: Omit<AiSetup['options'], 'cwd' | 'cloud' | 'keysReady'>;
+  ai?: Omit<AiSetup['options'], 'cwd' | 'cloud' | 'keysReady' | 'chatgpt'>;
+  /** Sign in with ChatGPT's network and browser boundaries (tests give stand-ins); null leaves it out. */
+  chatgpt?: Omit<ChatGptOptions, 'directory' | 'onChange'> | null;
   /** The Keychain and the provider check behind saved API keys (tests give stand-ins; MEETING_SECURITY also replaces the tool). */
   keys?: { keychain?: Keychain; fetch?: typeof fetch };
   /** Live draft transcription; by default on with the local model, off when a test recognizer is injected. */
@@ -255,6 +258,7 @@ export async function startServer(options: {
       for (const key of ['localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel'] as const) if (typeof saved[key] === 'string') settings[key] = saved[key];
       if (Array.isArray(saved.cloudConsent?.providers) && saved.cloudConsent.providers.every((p: unknown) => typeof p === 'string') && Number.isFinite(saved.cloudConsent.time)) settings.cloudConsent = saved.cloudConsent;
       if (typeof saved.cloudNotice === 'boolean') settings.cloudNotice = saved.cloudNotice;
+      if (typeof saved.chatgptNotice === 'boolean') settings.chatgptNotice = saved.chatgptNotice;
       for (const key of ['apiKeys', 'apiKeysUnconfirmed'] as const) if (Array.isArray(saved[key])) settings[key] = [...new Set((saved[key] as unknown[]).filter(isKeyProvider))];
     } catch { /* defaults */ }
     let settingsWrite: Promise<unknown> = Promise.resolve();
@@ -336,14 +340,20 @@ export async function startServer(options: {
     const scratchRoot = join(directory, 'scratch');
     await mkdir(scratchRoot, { recursive: true, mode: 0o700 });
     let keysLoaded = Promise.resolve();
+    let chatgptChanged = () => {};
+    const chatgpt = cloud && options.chatgpt !== null ? new ChatGptSignIn({
+      // The sign-in page opens in the user's browser; the Setup row also links to it.
+      openUrl: url => { if (process.platform === 'darwin') execFile('/usr/bin/open', [url], () => {}); },
+      ...options.chatgpt, directory, onChange: () => chatgptChanged() }) : undefined;
     const ai = new AiSetup(() => settings, async change => {
       const previous = settings.aiMode;
       const providers = JSON.stringify([...(settings.cloudConsent?.providers ?? [])].sort());
       await saveSettings(Object.fromEntries(Object.entries(change).filter(([key]) =>
-        ['aiMode', 'mainModel', 'quickModel', 'localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel', 'cloudConsent', 'cloudNotice'].includes(key))));
+        ['aiMode', 'mainModel', 'quickModel', 'localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel', 'cloudConsent', 'cloudNotice', 'chatgptNotice'].includes(key))));
       if (previous && (previous !== settings.aiMode || (previous === 'cloud' && providers !== JSON.stringify([...(settings.cloudConsent?.providers ?? [])].sort())))) stopPiRuns();
-    }, { ...options.ai, cwd: scratchRoot, cloud, keysReady: () => keysLoaded });
+    }, { ...options.ai, cwd: scratchRoot, cloud, keysReady: () => keysLoaded, chatgpt });
     aiSetup = ai;
+    chatgptChanged = () => ai.chatgptChanged();
     releasePiAdmission = setPiAdmission(model => { ai.allow(model); return ai.mode(); });
     // Saved API keys reach every Pi child through its environment (pi-command.ts); with cloud models off nothing is read.
     const keys = new ApiKeys({ saved: () => settings, persist: change => saveSettings(change), reader: ai.reader,
@@ -371,6 +381,7 @@ export async function startServer(options: {
     let afterNotes = (_meetingId: string) => {};
     // One quota cooldown for every sol job (M7b §4): a rate-limit error in any of them pauses the others for as long.
     const cooldowns = new Cooldowns(clock);
+    ai.quotaPaused = () => cooldowns.pausedUntil('model') !== null;
     const notesJobs = startup.notes = new NotesJobs({ store, directory, runner: notesRunner, clock, glossaryFor, onSaved: id => afterNotes(id), cooldowns });
     // Memory proposals use sol with no tools (as notes); "Tell the project…" uses the quick model for a sentence.
     const proposals = startup.proposals = new Proposals(store, memory, { runner: notesRunner, briefRunner: notesRunner, directory, clock,
@@ -861,6 +872,14 @@ export async function startServer(options: {
           send(res, 200, { ...await ai.models(url.searchParams.get('refresh') === '1', mode ?? undefined), settings: { localMainModel: settings.localMainModel, localQuickModel: settings.localQuickModel, cloudMainModel: settings.cloudMainModel ?? settings.mainModel, cloudQuickModel: settings.cloudQuickModel ?? settings.quickModel }, recommended: RECOMMENDED_LOCAL_MODEL }); return;
         }
         if (req.method === 'POST' && url.pathname === '/api/setup/ai/notice') { await saveSettings({ cloudNotice: false }); send(res, 200, setupStatus()); return; }
+        if (url.pathname === '/api/setup/ai/chatgpt') {
+          if (req.method === 'POST') await ai.signIn();
+          else if (req.method === 'DELETE') await ai.signOut();
+          else throw new HttpError(405, 'Use POST or DELETE.');
+          send(res, 200, setupStatus()); return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/setup/ai/chatgpt/cancel') { ai.cancelSignIn(); send(res, 200, setupStatus()); return; }
+        if (req.method === 'POST' && url.pathname === '/api/setup/ai/chatgpt/notice') { await ai.dismissChatGptNotice(); send(res, 200, setupStatus()); return; }
         if (req.method === 'PUT' && url.pathname === '/api/setup/ai') { const value = await json(req); if (cloud && value?.mode === 'cloud') await loadCloudKeys(); await ai.use(value); send(res, 200, setupStatus()); return; }
         if (url.pathname === '/api/setup/ai/keys' || url.pathname.startsWith('/api/setup/ai/keys/')) {
           if (!cloud) throw new HttpError(409, 'AI is off for this start.');

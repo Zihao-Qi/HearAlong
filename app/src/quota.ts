@@ -3,7 +3,8 @@
 // quota: it pauses the jobs that wait on the web, and says so, but it does not stop the model's other users.
 import type { ToolResult } from './pi-task.ts';
 
-export const RATE_LIMIT = /rate.?limit|\b429\b|usage limit|quota exceeded|too many requests/i;
+// usage.?limit also matches Sign in with ChatGPT's subscription_sharing_usage_limit_exceeded.
+export const RATE_LIMIT = /rate.?limit|\b429\b|usage.?limit|quota exceeded|too many requests/i;
 /** Provider errors, not web-tool results; Pi may keep retrying after either event. */
 export function modelRateLimit(event: any): string | null {
   const message = event?.type === 'message_end' && event.message?.role === 'assistant' ? event.message.errorMessage

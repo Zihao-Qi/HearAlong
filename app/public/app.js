@@ -408,6 +408,7 @@ async function refreshStatus() {
     $('board-model').closest('label').hidden = ai?.mode !== undefined && ai.mode !== 'cloud';
     if (ai?.mode === 'off') $('auto-answers').closest('label').hidden = true;
     $('ai-cloud-notice').hidden = !ai?.cloudNotice || ai.mode !== 'cloud';
+    renderChatGptNotices(ai);
     if (ai?.cloudNotice) $('ai-cloud-notice-text').textContent = `AI still runs in the cloud with ${ai.cloudConsent?.providers.join(', ') ?? 'your provider'}, as before. You can now keep it on this Mac instead.`;
     renderStatusDot();
   } catch (error) {
@@ -2099,6 +2100,23 @@ for (const [id, change] of [['ai-notice-change', true], ['ai-notice-keep', false
   const snapshot = await setupRequest('/api/setup/ai/notice', 'POST'); $('ai-cloud-notice').hidden = true;
   $('open-system').focus(); // The disappearing notice cannot be a dialog's return-focus target.
   if (change && await aiDialog(snapshot.rows.find(r => r.id === 'ai'), options => setupUi.refresh({ ...options, background: true }))) await Promise.all([refreshStatus(), loadSettings()]);
+});
+/** Sign in with ChatGPT's two notices: the one-time switch from Pi's own sign-in, and the plan's usage limit. */
+let chatgptWait;
+function renderChatGptNotices(ai) {
+  const waiting = ai?.chatgpt?.state === 'waiting';
+  $('chatgpt-notice').hidden = !ai?.chatgptNotice;
+  $('chatgpt-notice-go').disabled = waiting;
+  $('chatgpt-notice-go').textContent = waiting ? 'Finish in your browser' : 'Continue with ChatGPT';
+  $('usage-notice').hidden = !ai?.usageLimit;
+  // While the browser finishes the sign-in, look once a second (status is otherwise read only now and then).
+  if (waiting && !chatgptWait) chatgptWait = setInterval(() => { void refreshStatus(); }, 1000);
+  if (!waiting && chatgptWait) { clearInterval(chatgptWait); chatgptWait = undefined; }
+}
+$('chatgpt-notice-go').onclick = guarded(async () => { await setupRequest('/api/setup/ai/chatgpt', 'POST'); await refreshStatus(); });
+$('chatgpt-notice-later').onclick = guarded(async () => {
+  await setupRequest('/api/setup/ai/chatgpt/notice', 'POST'); $('chatgpt-notice').hidden = true;
+  $('open-system').focus(); // The disappearing notice cannot be a focus target.
 });
 window.addEventListener('pagehide', () => setupUi.stop({ dispose: true }));
 // The same sequence guard owns initial, action and foreground reads. No idle setup polling.

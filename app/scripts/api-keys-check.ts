@@ -49,28 +49,31 @@ try {
     const open = async () => {
       await page.goto(`${app.url}/setup`);
       const row = page.locator('[data-setup-row="ai"]');
-      await row.getByRole('button', { name: /^(Change|Choose models)$/ }).first().waitFor();
-      await row.getByRole('button', { name: /^(Change|Choose models)$/ }).first().click();
+      await row.getByRole('button', { name: /^(Change|Choose models|Other options)$/ }).first().waitFor();
+      await row.getByRole('button', { name: /^(Change|Choose models|Other options)$/ }).first().click();
       await dialog.locator('.su-keys').waitFor();
     };
     if (width === 1280) {
-      // Signed out: the row says a key is the other way in, and the dialog can add one.
+      // Signed out: the row offers ChatGPT first and the other options; the dialog can add a key.
       await page.goto(`${app.url}/setup`);
       const row = page.locator('[data-setup-row="ai"]');
-      await row.getByText('Sign in with Pi in Terminal, then type /login — or add an API key with Choose models').waitFor();
-      await row.getByRole('button', { name: 'Choose models' }).click(); await dialog.locator('.su-keys').waitFor();
+      await row.getByText('Use your ChatGPT plan', { exact: true }).waitFor();
+      await row.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
+      await row.getByRole('button', { name: 'Other options' }).click(); await dialog.locator('.su-keys').waitFor();
       // Nothing is signed in: the line is the other way in, fits beside three buttons, and the error points to it.
       await keyLine.waitFor();
       assert.equal(await keyLine.locator('.su-key-text').textContent(), 'Or use your own API key:');
       assert.deepEqual(await keyLine.locator('button').allTextContents(), ['Gemini', 'OpenAI', 'Anthropic']);
       assert.ok(await oneLine(keyLine.locator('.su-key-text')), 'the line wraps beside three buttons');
-      await dialog.getByText('Pi isn’t signed in. Run pi, then /login — or add a key above.', { exact: true }).waitFor();
+      // The ChatGPT line is the way in: no Pi sign-in error beside it.
+      await dialog.locator('.su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
+      assert.equal(await dialog.locator('.su-error[role="alert"]').filter({ hasText: /Pi isn’t signed in/ }).count(), 0);
       for (const b of await keyLine.locator('button').all()) assert.ok(await height(b) >= 44, 'provider buttons are 44 px');
       await shot(page, `${width}-signed-out`);
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
       await pi.configure({ table: SIGNED_OUT, keyRows: GOOGLE, stored: ['anthropic'] });
-      await row.getByRole('button', { name: 'Choose models' }).click(); await dialog.locator('.su-keys').waitFor();
-      pass('signed-out row and line offer the key, without contradicting the error');
+      await row.getByRole('button', { name: 'Other options' }).click(); await dialog.locator('.su-keys').waitFor();
+      pass('signed-out row offers ChatGPT and the other options; the dialog offers the key');
     } else {
       await pi.configure({ table: SUBSCRIPTION, keyRows: GOOGLE, stored: ['anthropic'] });
       await open();

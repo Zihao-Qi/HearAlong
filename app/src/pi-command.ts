@@ -85,7 +85,10 @@ export const envProvides = (env: NodeJS.ProcessEnv, provider: KeyProvider) => KE
 let savedKeys: Partial<Record<KeyProvider, string>> = {};
 let keysVersion = 0;
 export function setPiKeys(keys: Partial<Record<KeyProvider, string>>) { savedKeys = { ...keys }; keysVersion++; }
-/** Changes whenever the saved keys do: a warm Pi started before then lacks them. */
+// HearAlong's own Pi folder (Sign in with ChatGPT, setup/chatgpt.ts). Unset, cloud Pi uses the user's own Pi folder as before.
+let agentDir: string | undefined;
+export function setPiAgentDir(dir: string | undefined) { if (dir !== agentDir) { agentDir = dir; keysVersion++; } }
+/** Changes whenever the saved keys or Pi's folder do: a warm Pi started before then has the old ones. */
 export const piKeysVersion = () => keysVersion;
 /**
  * The one environment for every Pi child (tasks, warm lanes, listings, auth checks): the saved keys as Pi's variables, unless the
@@ -102,6 +105,7 @@ export function piEnv(base: NodeJS.ProcessEnv = process.env, omit?: KeyProvider,
   for (const [provider, key] of Object.entries(savedKeys) as [KeyProvider, string][]) {
     if (key && provider !== omit && !envProvides(base, provider)) env[KEY_PROVIDERS[provider].env] = key;
   }
+  if (agentDir) env.PI_CODING_AGENT_DIR = agentDir;
   env.PI_TELEMETRY = '0'; env.PI_SKIP_VERSION_CHECK = '1';
   return env;
 }

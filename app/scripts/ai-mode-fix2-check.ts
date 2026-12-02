@@ -71,7 +71,8 @@ export async function checkFix2(browser: Browser, out: string) {
     });
     await run('2-no-cloud-hint', {}, async (page, _pi, app) => {
       await open(page, app.url); await cloud(page);
-      assert.match(await page.locator('dialog.setup-ui').innerText(), /sign in.*Pi|Pi.*sign in|\/login/i);
+      // No cloud models: Sign in with ChatGPT is the way in (it replaced the Terminal /login hint).
+      await page.locator('dialog.setup-ui .su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
     }, { table: table(rows.slice(0, 1)) });
     await run('3-dialog-close-promise', {}, async (page, _pi, app) => {
       await page.goto(app.url + '/setup');
