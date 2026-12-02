@@ -217,7 +217,7 @@ const countText = data => `From Pi · ${data.count} ${data.count === 1 ? 'model'
  * Own API keys, under the model count: one button per provider Pi has no credential for, the inline form, and one line per
  * saved key (or per provider Pi already signs in to). `applied` takes the server's new model list and any reset roles.
  */
-function keySection(d, initial, applied) {
+function keySection(d, initial, applied, { chatgpt = false } = {}) {
   const section = node('div', undefined, 'su-keys'), list = node('div', undefined, 'su-keys-list');
   // One steady live region, empty until a notice: its text is set and cleared, so it is announced once and nothing re-renders.
   const status = node('span', '', 'su-key-note su-key-other su-key-status'); status.setAttribute('role', 'status');
@@ -270,6 +270,8 @@ function keySection(d, initial, applied) {
     });
     return box;
   };
+  // HearAlong's own ChatGPT sign-in is the one Pi uses for OpenAI: not "Pi's own sign-in".
+  const viaChatGpt = k => chatgpt && k.provider === 'openai';
   const render = () => {
     const parts = [], typed = list.querySelector('#su-key-input')?.value ?? '';
     for (const k of keys) {
@@ -278,11 +280,12 @@ function keySection(d, initial, applied) {
         const line = node('div', undefined, 'su-key-line'), text = k.state === 'saved'
           ? `${p.name} · ${k.models} ${k.models === 1 ? 'model' : 'models'} · key ending ${k.last4}`
           : k.state === 'unconfirmed' ? `${p.name} · this key may have changed; remove it and add it again`
-          : `${p.name} · ${k.by === 'env' ? 'the environment’s key is used' : 'Pi’s own sign-in is used'}, not this key`;
+          : `${p.name} · ${k.by === 'env' ? 'the environment’s key is used' : viaChatGpt(k) ? 'the ChatGPT sign-in is used' : 'Pi’s own sign-in is used'}, not this key`;
         const mark = icon(k.state === 'saved' ? 'ok' : k.state === 'unconfirmed' ? 'warn' : 'todo'); mark.classList.add('su-key-icon');
         const b = button('Remove', () => remove(k.provider), true); b.setAttribute('aria-label', `Remove the ${p.name} key`);
         line.append(mark, node('span', text, 'su-key-text'), b); parts.push(line);
-      } else if (k.state === 'pi' || k.state === 'env') parts.push(node('span', `${p.name} · ${k.state === 'pi' ? 'signed in through Pi' : 'key set in HearAlong’s environment'}`, 'su-key-note su-key-other'));
+      } else if (k.state === 'pi' && viaChatGpt(k)) continue; // the ChatGPT line above already says so
+      else if (k.state === 'pi' || k.state === 'env') parts.push(node('span', `${p.name} · ${k.state === 'pi' ? 'signed in through Pi' : 'key set in HearAlong’s environment'}`, 'su-key-note su-key-other'));
     }
     const open = keys.filter(k => k.state === 'none');
     if (open.length && !editing) {
@@ -354,11 +357,14 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     const datalist = node('datalist'); datalist.id = 'su-pi-models';
     const fillList = () => datalist.replaceChildren(...data.models.map(m => { const option = node('option'); option.value = m.id; return option; }));
     fillList();
+    // Web lookups are known to be off only once cloud AI runs from HearAlong's own sign-in (its Pi folder has no web tools);
+    // otherwise the server may not have looked yet, and the line stays rather than under-disclose.
+    const webOff = ai.mode === 'cloud' && ai.chatgpt?.state === 'in' && ai.web === false;
     const consentBox = node('div', undefined, 'su-consent'), consentTitle = node('strong'), consentLabel = node('label'), consentText = node('span');
     const consent = node('input'); consent.type = 'checkbox'; consent.id = 'su-cloud-consent';
     consentLabel.append(consent, consentText);
     const usageNote = node('p', 'Counts toward your ChatGPT usage.', 'su-muted');
-    consentBox.append(consentTitle, node('p', 'Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory. Search terms, for web lookups. Audio never leaves this Mac.'), usageNote, consentLabel);
+    consentBox.append(consentTitle, node('p', `Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory.${webOff ? '' : ' Search terms, for web lookups.'} Audio never leaves this Mac.`), usageNote, consentLabel);
     let consentKey;
     const save = button('Save', async () => {
       save.disabled = true; error.hidden = true;
@@ -428,7 +434,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     applied.focusModels = () => fields.main.input.focus();
     applied.signedOut = () => data.count === 0;
     applied.showError = showError;
-    const keys = keyData ? keySection(d, keyData.keys, applied) : node('div');
+    const keys = keyData ? keySection(d, keyData.keys, applied, { chatgpt: ai.chatgpt?.state === 'in' }) : node('div');
     const gpt = ai.chatgpt ? chatgptLine(ai.chatgpt, d, reload, showError) : null;
     count.hidden = !!gpt && !data.count; // "0 models" says nothing beside the way in
     body.replaceChildren(...(gpt ? [gpt] : []), count, datalist, keys,
