@@ -71,4 +71,8 @@ dialog.setup-ui::backdrop{background:rgba(24,33,47,.45)}
 .setup-ui select:focus-visible{outline:2px solid #2F56C6;outline-offset:2px}
 .ai-cloud-notice{flex:none;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:var(--topbar-pad-y, 10px) var(--topbar-pad-x, 20px) var(--topbar-pad-y, 10px) calc(var(--topbar-pad-x, 20px) + var(--meeting-button-pad-x, 0px) + var(--meeting-button-border, 0px));border-bottom:1px solid #DDE2EA;background:#EEF2FD;color:#1F3E99;font-size:14px}
 .ai-cloud-notice>span{flex:1 1 280px}.ai-cloud-notice button{min-height:44px}
-.ai-cloud-notice #ai-notice-keep{border:0;background:transparent;color:inherit;box-shadow:none;font-weight:600;text-decoration:none}
+.ai-cloud-notice #ai-notice-keep,.ai-cloud-notice #chatgpt-notice-later{border:0;background:transparent;color:inherit;box-shadow:none;font-weight:600;text-decoration:none}
+
+.setup-ui .su-small.su-primary-small{background:#2F56C6;border-color:#2F56C6;color:#FFF;font-weight:500}
+.setup-ui a.su-link{display:inline-flex;align-items:center}
+.ai-cloud-notice .usage-notice-link{min-height:44px;display:inline-flex;align-items:center;color:inherit;font-weight:600}

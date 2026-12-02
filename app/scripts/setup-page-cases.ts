@@ -149,6 +149,22 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
       await page.getByRole('button', { name: 'Copy pi', exact: true }).click();
       assert.deepEqual(await page.evaluate(() => (window as any).copiedCommands), ['brew install ffmpeg', 'pi']);
       assert.equal(await page.locator('[data-setup-row="ai"]').getByRole('button', { name: 'Copied', exact: true }).count(), 1);
+      // Sign in with ChatGPT: signed out (Other options, Continue), waiting for the browser (a link to the page, Cancel), signed in.
+      for (const [chatgpt, state, text, buttons] of [
+        [{ state: 'out' }, 'signed-out', 'Use your ChatGPT plan', ['Other options', 'Continue with ChatGPT']],
+        [{ state: 'out', error: "Sign-in was cancelled." }, 'signed-out', 'Sign-in was cancelled.', ['Other options', 'Continue with ChatGPT']],
+        [{ state: 'waiting', url: 'https://auth.example.test/authorize' }, 'signed-out', 'Finish in your browser', ['Cancel']],
+        [{ state: 'in', email: 'person@example.com' }, 'ready', 'ChatGPT · gpt-6.1-sol, gpt-6-luna', ['Change']],
+      ] as const) {
+        await page.evaluate(([chatgpt, state]) => {
+          const ui = (window as any).setupContract;
+          ui.status.rows[1] = { id: 'ai', mode: 'cloud', state, chatgpt, main: { id: 'openai/gpt-6.1-sol' }, quick: { id: 'openai/gpt-6-luna' } }; ui.render();
+        }, [chatgpt, state] as const);
+        const row = page.locator('[data-setup-row="ai"]');
+        assert.equal(await row.locator('.su-detail').first().textContent(), text);
+        assert.deepEqual(await row.locator('.su-actions button').allTextContents(), buttons);
+        if (chatgpt.state === 'waiting') assert.equal(await row.locator('.su-detail a').getAttribute('href'), chatgpt.url);
+      }
       await page.evaluate(() => { const ui = (window as any).setupContract; ui.status.rows[1] = { id: 'ai', mode: 'off', forcedOff: true }; ui.render(); });
       assert.equal(await page.locator('[data-setup-row="ai"] button').count(), 0);
       assert.equal(await page.locator('[data-setup-row="ai"] .su-detail').textContent(), 'Off for this start (MEETING_CLOUD=0).');

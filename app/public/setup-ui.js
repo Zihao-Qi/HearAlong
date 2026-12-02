@@ -308,16 +308,48 @@ function keySection(d, initial, applied) {
   return section;
 }
 
-async function cloudAiControls(ai, changed, { d, body, error, showError }) {
+export const USAGE_URL = 'https://chatgpt.com/settings/usage';
+/** Sign in with ChatGPT in the AI dialog: signed in (Manage usage, Sign out), waiting for the browser (Cancel), or Continue. */
+function chatgptLine(gpt, d, reload, showError) {
+  const line = node('div', undefined, 'su-key-line su-chatgpt'), small = (text, action) => { const b = node('button', text, 'su-small'); b.type = 'button'; b.onclick = action; return b; };
+  // A refusal stays on screen with the button usable again; a done action redraws the line, keeping keyboard focus in it.
+  const act = (method, path = '') => async event => {
+    const button = event.currentTarget; button.disabled = true;
+    try { await setupRequest(`/api/setup/ai/chatgpt${path}`, method); } catch (e) { showError(e); button.disabled = false; return; }
+    await reload(true);
+  };
+  const mark = icon(gpt.state === 'in' ? 'ok' : gpt.state === 'waiting' ? 'busy' : gpt.error ? 'warn' : 'todo'); mark.classList.add('su-key-icon');
+  if (gpt.state === 'in') {
+    const usage = link('Manage usage', USAGE_URL); usage.className = 'su-link';
+    line.append(mark, node('span', gpt.email ? `ChatGPT · ${gpt.email}` : 'ChatGPT', 'su-key-text'), usage, small('Sign out', act('DELETE')));
+  } else if (gpt.state === 'waiting') {
+    const text = node('span', undefined, 'su-key-text'); text.append(gpt.url ? link('Finish in your browser', gpt.url) : 'Finish in your browser');
+    line.append(mark, text, small('Cancel', act('POST', '/cancel')));
+    // The browser finishes the sign-in: look once a second until it is done, then show the new models.
+    const timer = setInterval(async () => {
+      if (!d.open || !line.isConnected) { clearInterval(timer); return; }
+      try {
+        const snapshot = await setupRequest('/api/setup');
+        if (snapshot.rows.find(r => r.id === 'ai')?.chatgpt?.state !== 'waiting' && line.isConnected) { clearInterval(timer); await reload(line.contains(document.activeElement)); }
+      } catch { /* the next look tries again */ }
+    }, 1000);
+  } else {
+    const go = node('button', 'Continue with ChatGPT', 'su-small su-primary-small'); go.type = 'button'; go.onclick = act('POST');
+    line.append(mark, node('span', gpt.error ? prose(gpt.error) : 'ChatGPT', 'su-key-text'), go);
+  }
+  return line;
+}
+async function cloudAiControls(ai, changed, { d, body, error, showError, reload }) {
   body.classList.add('su-ai-body');
   body.append(node('span', 'Reading Pi’s models…', 'su-count'), error);
   try {
     // Keys are optional: with AI off (or an older server) the dialog shows only the models.
     const [first, keyData] = await Promise.all([setupRequest('/api/setup/ai/models?refresh=1&mode=cloud'), setupRequest('/api/setup/ai/keys?fresh=1').catch(() => null)]);
     let data = first;
-    const snapshot = await changed();
+    // A newer read may win the refresh (it then answers nothing): read the status directly rather than draw from an old one.
+    const snapshot = await changed() ?? await setupRequest('/api/setup').catch(() => null);
     ai = snapshot?.rows.find(row => row.id === 'ai') ?? ai;
-    if (!d.open) return;
+    if (!d.open || !body.isConnected) return;
     let known = new Set(data.models.map(m => m.id));
     const datalist = node('datalist'); datalist.id = 'su-pi-models';
     const fillList = () => datalist.replaceChildren(...data.models.map(m => { const option = node('option'); option.value = m.id; return option; }));
@@ -325,7 +357,8 @@ async function cloudAiControls(ai, changed, { d, body, error, showError }) {
     const consentBox = node('div', undefined, 'su-consent'), consentTitle = node('strong'), consentLabel = node('label'), consentText = node('span');
     const consent = node('input'); consent.type = 'checkbox'; consent.id = 'su-cloud-consent';
     consentLabel.append(consent, consentText);
-    consentBox.append(consentTitle, node('p', 'Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory. Search terms, for web lookups. Audio never leaves this Mac.'), consentLabel);
+    const usageNote = node('p', 'Counts toward your ChatGPT usage.', 'su-muted');
+    consentBox.append(consentTitle, node('p', 'Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory. Search terms, for web lookups. Audio never leaves this Mac.'), usageNote, consentLabel);
     let consentKey;
     const save = button('Save', async () => {
       save.disabled = true; error.hidden = true;
@@ -353,6 +386,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError }) {
         consentKey = key;
       }
       consentTitle.textContent = `What goes to ${key || 'the provider'}`; consentText.textContent = `Send this to ${key || 'the provider'}`;
+      usageNote.hidden = !(ai.chatgpt?.state === 'in' && providers.includes('openai'));
       // The API makes an environment override authoritative for the pair, not just its individual input.
       save.disabled = !valid || !consent.checked || ['main', 'quick'].some(role => ai[role]?.source === 'env');
     };
@@ -378,7 +412,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError }) {
     const count = node('span', countText(data), 'su-count');
     // A saved or removed key changes Pi's list at once; a removed provider's chosen models went back to the defaults.
     const applied = async (result, provider) => {
-      data = result.models; known = new Set(data.models.map(m => m.id)); fillList(); count.textContent = countText(data);
+      data = result.models; known = new Set(data.models.map(m => m.id)); fillList(); count.textContent = countText(data); count.hidden = !!ai.chatgpt && !data.count;
       if (data.state === 'ok') error.hidden = true;
       const status = await changed();
       ai = status?.rows.find(row => row.id === 'ai') ?? ai;
@@ -395,12 +429,15 @@ async function cloudAiControls(ai, changed, { d, body, error, showError }) {
     applied.signedOut = () => data.count === 0;
     applied.showError = showError;
     const keys = keyData ? keySection(d, keyData.keys, applied) : node('div');
-    body.replaceChildren(count, datalist, keys,
+    const gpt = ai.chatgpt ? chatgptLine(ai.chatgpt, d, reload, showError) : null;
+    count.hidden = !!gpt && !data.count; // "0 models" says nothing beside the way in
+    body.replaceChildren(...(gpt ? [gpt] : []), count, datalist, keys,
       field('main', 'Main model', 'notes, plans, Explain'), field('quick', 'Quick model', 'the Board, corrections, meeting names'),
       node('span', 'Tuned on gpt-6.1-sol and gpt-6-luna.', 'su-tuned'), consentBox, error, footer);
     validate();
     const detail = ai.detail ?? (data.state === 'off' ? 'AI is off for this start.' : 'Couldn’t read Pi’s models.');
-    if (!data.count && ['ok', 'signed-out'].includes(data.state)) showError(new Error('Pi isn’t signed in. Run pi, then /login — or add a key above.'));
+    // With Sign in with ChatGPT, its line above is the way in; no error is needed for a list that is only empty.
+    if (!data.count && ['ok', 'signed-out'].includes(data.state)) { if (!ai.chatgpt) showError(new Error('Pi isn’t signed in. Run pi, then /login — or add a key above.')); }
     else if (data.state !== 'ok') showError(new Error(data.state === 'signed-out' && keyData ? detail.replace(/\.$/, ' — or add a key above.') : detail));
   } catch (e) { showError(e); }
 }
@@ -421,7 +458,11 @@ export async function aiDialog(ai, changed) {
     const target = content;
     const error = node('p', undefined, 'su-error'); error.setAttribute('role', 'alert'); error.hidden = true;
     const showError = e => { error.hidden = false; error.textContent = prose(e.message); };
-    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError }); return; }
+    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError, reload: async focus => {
+      if (mode !== 'cloud' || !d.open) return;
+      await show('cloud');
+      if (focus) content.querySelector('.su-chatgpt button, .su-chatgpt a')?.focus();
+    } }); return; }
     const save = button('Save', async () => {
       save.disabled = true;
       try {
@@ -521,7 +562,7 @@ export class SetupUI {
     if (dispose) { this.watchBusy = false; ++this.requestSequence; }
     else if (this.watchBusy && this.busy()) this.timer = setTimeout(() => this.refresh({ background: true }), 1000);
   }
-  busy() { return this.status?.rows.some(r => ['scanning', 'downloading', 'checking', 'reading'].includes(r.state) || r.pending) || Boolean(this.checkingRow); }
+  busy() { return this.status?.rows.some(r => ['scanning', 'downloading', 'checking', 'reading'].includes(r.state) || r.pending || r.chatgpt?.state === 'waiting') || Boolean(this.checkingRow); }
   async refresh({ background = false } = {}) {
     clearTimeout(this.timer);
     const generation = this.generation, sequence = ++this.requestSequence;
@@ -571,6 +612,15 @@ export class SetupUI {
     };
   }
   changeSpeech = () => speechDialog(options => this.refresh(options), this.status.rows.find(row => row.id === 'speech'), name => this.recordChoice(name));
+  /** Sign in with ChatGPT from the Setup row: start, cancel. The row then follows the server's state (busy() keeps it polling). */
+  chatgpt(method, path = '') {
+    return async () => {
+      if (this.pendingActions.has('ai')) return;
+      this.pendingActions.add('ai'); this.render();
+      try { await setupRequest(`/api/setup/ai/chatgpt${path}`, method); } catch (e) { this.onError(e); }
+      finally { this.pendingActions.delete('ai'); await this.refresh({ background: true }); if (this.active) this.render(); }
+    };
+  }
   changeAi = async () => {
     if (await aiDialog(this.status.rows.find(r => r.id === 'ai'), options => this.refresh(options))) await this.onSaved();
   };
@@ -621,12 +671,17 @@ export class SetupUI {
   ai(r) {
     const recheck = () => [button(this.checkingRow === 'ai' ? 'Checking…' : 'Check again', this.action('recheck', undefined, 'ai'))], change = () => [button('Change', this.changeAi, true)];
     const pair = [r.main?.id, r.quick?.id].filter(Boolean).map(id => this.details ? id : short(id)).join(', ');
+    const gpt = r.chatgpt, viaChatGpt = gpt?.state === 'in' && r.main?.id?.startsWith('openai/');
     if (r.mode === 'local' || r.mode === 'off') {
       const warning = r.mode === 'local' && ['missing', 'no-access', 'unreadable', 'not-installed'].includes(r.state);
       return row('AI', r.forcedOff ? 'Off for this start (MEETING_CLOUD=0).' : r.mode === 'off' ? 'Off · transcription only' : warning && r.detail ? prose(r.detail) : `On this Mac${pair ? ` · ${pair}` : ''}`, warning ? 'warn' : r.state === 'ready' ? 'ok' : 'todo', r.forcedOff ? [] : change());
     }
+    if (gpt?.state === 'waiting') {
+      const finish = node('span'); finish.append(gpt.url ? link('Finish in your browser', gpt.url) : 'Finish in your browser');
+      return row('AI', finish, 'busy', [button('Cancel', this.chatgpt('POST', '/cancel'))]);
+    }
     switch (r.state) {
-      case 'ready': return row('AI', pair, 'ok', change());
+      case 'ready': return row('AI', viaChatGpt ? `ChatGPT · ${pair}` : pair, 'ok', change());
       case 'reading': return row('AI', 'Reading Pi’s models…', 'busy');
       case 'checking': return row('AI', 'Checking access…', 'busy');
       case 'choose': return row('AI', 'Pi is signed in. Choose two models.', 'todo', [button('Choose models', this.changeAi)]);
@@ -635,7 +690,9 @@ export class SetupUI {
       case 'off': return row('AI', 'Off for this start (MEETING_CLOUD=0).', 'todo');
       case 'not-installed': return row('AI', 'Pi is not installed. Run npm ci.', 'todo', recheck());
       case 'unreadable': return row('AI', 'Couldn’t read Pi’s models.', 'warn', recheck());
-      default: return row('AI', 'Sign in with Pi in Terminal, then type /login — or add an API key with Choose models', 'todo', [...recheck(), button('Choose models', this.changeAi, true)], [copyCommand(r.signInCommand)]);
+      default:
+        if (gpt) return row('AI', gpt.error ? prose(gpt.error) : 'Use your ChatGPT plan', gpt.error ? 'warn' : 'todo', [button('Other options', this.changeAi, true), button('Continue with ChatGPT', this.chatgpt('POST'), false, true)]);
+        return row('AI', 'Sign in with Pi in Terminal, then type /login — or add an API key with Choose models', 'todo', [...recheck(), button('Choose models', this.changeAi, true)], [copyCommand(r.signInCommand)]);
     }
   }
   async allowMic() {
