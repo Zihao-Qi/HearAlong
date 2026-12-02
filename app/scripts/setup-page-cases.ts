@@ -188,6 +188,25 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       assert.equal(await page.getByRole('dialog').evaluate(e => e.scrollWidth > e.clientWidth), false);
       await page.keyboard.press('Escape');
+      // Signed in with ChatGPT here: OpenAI is that sign-in (no "signed in through Pi" beside the ChatGPT line), and web lookups
+      // are listed among what is sent only when they are available.
+      for (const web of [false, true]) {
+        const aiRow = { id: 'ai', mode: 'cloud', state: 'ready', web, chatgpt: { state: 'in', email: 'reader@example.com' }, main: { id: 'openai/gpt-6.1-sol' }, quick: { id: 'openai/gpt-6-luna' }, cloudConsent: { providers: ['openai'], time: 1 } };
+        const current = await page.evaluate(() => JSON.parse(JSON.stringify((window as any).setupContract.status)));
+        const snapshot = { ...current, rows: current.rows.map((r: { id: string }) => r.id === 'ai' ? aiRow : r) };
+        await page.route('**/api/setup', route => route.fulfill({ json: snapshot }));
+        await page.route('**/api/setup/ai/models?refresh=1*', route => route.fulfill({ json: { state: 'ok', models: [{ id: 'openai/gpt-6.1-sol' }, { id: 'openai/gpt-6-luna' }], count: 2, providers: ['openai'] } }));
+        await page.route('**/api/setup/ai/keys?fresh=1', route => route.fulfill({ json: { keys: [{ provider: 'openai', state: 'pi' }, { provider: 'anthropic', state: 'pi' }, { provider: 'google', state: 'none' }] } }));
+        await page.evaluate(row => { const ui = (window as any).setupContract; ui.status.rows[1] = row; ui.render(); }, aiRow);
+        await page.locator('[data-setup-row="ai"]').getByRole('button', { name: 'Change', exact: true }).click();
+        const dialog = page.locator('dialog.setup-ui');
+        await dialog.locator('.su-chatgpt').getByText('ChatGPT · reader@example.com', { exact: true }).waitFor();
+        await dialog.getByText('Anthropic · signed in through Pi', { exact: true }).waitFor();
+        assert.equal(await dialog.getByText('OpenAI · signed in through Pi').count(), 0, 'the ChatGPT line already says how OpenAI is reached');
+        assert.equal((await dialog.locator('.su-consent p').first().textContent())!.includes('web lookups'), web);
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/setup'); await page.unroute('**/api/setup/ai/models?refresh=1*'); await page.unroute('**/api/setup/ai/keys?fresh=1');
+      }
       // Permission UI without ever requesting a real input device.
       for (const [mic, text] of [['granted', 'Allowed'], ['denied', 'Blocked. In Chrome, click the site controls beside the address, then allow Microphone.']]) {
         await page.evaluate(mic => { const ui = (window as any).setupContract; ui.mic = mic; ui.render(); }, mic);
