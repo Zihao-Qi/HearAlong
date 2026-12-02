@@ -88,6 +88,10 @@ export function setPiKeys(keys: Partial<Record<KeyProvider, string>>) { savedKey
 // HearAlong's own Pi folder (Sign in with ChatGPT, setup/chatgpt.ts). Unset, cloud Pi uses the user's own Pi folder as before.
 let agentDir: string | undefined;
 export function setPiAgentDir(dir: string | undefined) { if (dir !== agentDir) { agentDir = dir; keysVersion++; } }
+/** Unsets the folder only if it is still this one (another owner's folder stays). */
+export function releasePiAgentDir(dir: string) { if (agentDir === dir) setPiAgentDir(undefined); }
+/** The credentials in Pi's folder changed (a sign-in or sign-out): cached model lists and warm Pi lanes are out of date. */
+export function piCredentialsChanged() { keysVersion++; }
 /** Changes whenever the saved keys or Pi's folder do: a warm Pi started before then has the old ones. */
 export const piKeysVersion = () => keysVersion;
 /**

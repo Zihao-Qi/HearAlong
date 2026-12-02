@@ -1,7 +1,7 @@
 import { checkCompleted, runPiTask, type PiTaskOptions, type PiTaskResult } from '../pi-task.ts';
 import { PiModels, oneLine, type ModelList, type PiModelsOptions } from './pi-models.ts';
 
-import { isLocalModel, setPiAgentDir, type AiMode } from '../pi-command.ts';
+import { isLocalModel, piCredentialsChanged, releasePiAgentDir, setPiAgentDir, type AiMode } from '../pi-command.ts';
 import { consentCovers, migrateAi, moveToChatGpt, OLD_CHATGPT_PROVIDER, type ModeSettings } from './ai-settings.ts';
 import { CHATGPT_PROVIDER, type ChatGptSignIn } from './chatgpt.ts';
 
@@ -51,6 +51,7 @@ export class AiSetup {
   /** Whether model jobs are paused after a rate or usage limit (the server's shared cooldown). */
   quotaPaused: () => boolean = () => false;
   private switched = false;
+  private signedIn = false;
   constructor(settings: () => AiSettings, save: (change: AiSettings) => Promise<void>, options: AiSetup['options']) {
     this.settings = settings; this.save = save; this.options = options; this.reader = new PiModels({ ...options, mode: 'cloud' }); this.localReader = new PiModels({ ...options, mode: 'local' });
   }
@@ -103,8 +104,7 @@ export class AiSetup {
     if (this.mode() === 'local' && !isLocalModel(model)) throw new Error(`Only local models may run on this Mac: ${oneLine(model)}.`);
     if (this.settings().aiMode === 'cloud') {
       const ids = [this.current('main'), this.current('quick'), model].filter((id): id is string => !!id);
-      const consent = this.settings().cloudConsent;
-      if (!consentCovers(consent, ids) && !(consent?.legacy && ids.every(id => consent.providers.includes(id.split('/')[0])))) throw new Error('Cloud AI needs consent in AI settings before transcript text can be sent.');
+      if (!this.consented(ids)) throw new Error('Cloud AI needs consent in AI settings before transcript text can be sent.');
     }
     return model;
   }
@@ -137,7 +137,7 @@ export class AiSetup {
     } else if (choices.main.missing || choices.quick.missing) { state = 'missing'; detail = this.unavailable(); }
     else if (!main || !quick) { state = 'choose'; detail = CHOOSE_AI; }
     else if (!list.models.some(m => m.id === main.id) || !list.models.some(m => m.id === quick.id)) { state = 'no-access'; detail = "Pi doesn't list a chosen model."; }
-    else if (this.settings().aiMode === 'cloud' && !this.settings().cloudConsent) { state = 'no-access'; detail = 'Cloud AI needs consent in AI settings.'; }
+    else if (this.settings().aiMode === 'cloud' && !this.consented([main.id, quick.id])) { state = 'no-access'; detail = 'Cloud AI needs consent in AI settings.'; }
     else if (!this.access || this.access.key !== this.key()) state = 'checking';
     else { state = this.access.state; detail = this.access.detail; }
     const chatgpt = this.options.chatgpt && this.options.cloud ? this.options.chatgpt.status() : undefined;
@@ -149,6 +149,11 @@ export class AiSetup {
     return { id: 'ai', needed: false, state, mode: this.mode(), forcedOff: !this.options.cloud || this.env.MEETING_CLOUD === '0', cloudConsent: this.settings().cloudConsent, cloudNotice: !!this.settings().cloudNotice, main, quick, count: list?.count ?? 0, providers: list?.providers ?? [], web: this.web, ...(detail ? { detail } : {}),
       ...(chatgpt ? { chatgpt, chatgptNotice, usageLimit } : {}) };
   }
+  /** Whether cloud consent covers these models (a legacy consent covers its providers). The same test as every cloud run. */
+  private consented(ids: string[]) {
+    const consent = this.settings().cloudConsent;
+    return consentCovers(consent, ids) || !!(consent?.legacy && ids.every(id => consent.providers.includes(id.split('/')[0])));
+  }
   private background(task: Promise<void>) {
     this.tasks.add(task);
     void task.then(() => this.tasks.delete(task), () => this.tasks.delete(task));
@@ -159,6 +164,7 @@ export class AiSetup {
   private applyAgentDir() {
     const chatgpt = this.options.chatgpt;
     this.switched = !!chatgpt && this.options.cloud && chatgpt.switched();
+    this.signedIn = this.switched && chatgpt!.signedIn();
     setPiAgentDir(this.switched ? chatgpt!.agentDir : undefined);
   }
   start() {
@@ -299,9 +305,11 @@ export class AiSetup {
     await this.options.chatgpt.start();
   }
   cancelSignIn() { this.options.chatgpt?.cancel(); }
+  /** Returns once the change is in effect (models and access read again), so the answer shows the signed-out state. */
   async signOut() {
     if (!this.options.chatgpt) return;
     await this.options.chatgpt.signOut(); // calls chatgptChanged
+    await this.mutations.catch(() => {});
   }
   async dismissChatGptNotice() {
     const mutation = this.mutations.catch(() => {}).then(() => this.closed ? undefined : this.save({ ...this.settings(), chatgptNotice: false }));
@@ -309,20 +317,26 @@ export class AiSetup {
     await mutation;
   }
   /**
-   * Sign in with ChatGPT changed (signed in, signed out, a wait ended). The first sign-in switches Pi to HearAlong's own folder and
-   * moves the old route's models and consent to the new provider; then models and access are read again.
+   * Sign in with ChatGPT changed (signed in, signed out, a wait ended). The first sign-in moves the old route's models and consent
+   * to the new provider and only then switches Pi to HearAlong's own folder, so no Pi ever runs from the new folder with the old
+   * route's models; then models and access are read again.
    */
   chatgptChanged() {
-    if (this.closed || !this.options.chatgpt) return;
-    const before = this.switched;
-    this.applyAgentDir();
-    if (this.switched === before && !this.options.chatgpt.signedIn() && this.options.chatgpt.status().state === 'waiting') return;
+    const chatgpt = this.options.chatgpt;
+    if (this.closed || !chatgpt || !this.options.cloud || chatgpt.status().state === 'waiting') return;
+    // A wait that ended without a sign-in (cancelled, timed out, failed) changes nothing: no rereading.
+    if (chatgpt.switched() === this.switched && chatgpt.signedIn() === this.signedIn) return;
     const mutation = this.mutations.catch(() => {}).then(async () => {
+      await this.initializing; // a first start's model discovery and migration finish first
       if (this.closed) return;
-      if (this.switched && !before) {
+      if (!this.switched && chatgpt.switched()) {
         const change = moveToChatGpt(this.settings(), CHATGPT_PROVIDER);
         if (Object.keys(change).length) await this.save({ ...this.settings(), ...change });
       }
+      const wasSignedIn = this.signedIn, wasSwitched = this.switched;
+      this.applyAgentDir();
+      if (wasSwitched === this.switched && wasSignedIn === this.signedIn) return;
+      if (wasSwitched === this.switched) piCredentialsChanged(); // same folder, other credentials
       ++this.generation;
       await this.recheck(false);
     });
@@ -343,10 +357,11 @@ export class AiSetup {
     this.mutations = mutation;
     return mutation;
   }
+  /** After every Pi run has ended (the server's last shutdown step): Pi goes back to its usual folder for whoever runs next. */
+  releaseAgentDir() { if (this.options.chatgpt) releasePiAgentDir(this.options.chatgpt.agentDir); }
   async close() {
     this.closed = true; ++this.version; this.saveCheck?.controller.abort();
     this.options.chatgpt?.close();
-    if (this.switched) setPiAgentDir(undefined);
     await this.localReader.close();
     await this.reader.close(); // Includes foreground models/recheck/validation probes, not just tasks in this set.
     await this.mutations.catch(() => {});

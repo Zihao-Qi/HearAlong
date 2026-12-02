@@ -13,6 +13,7 @@ import type { MeetingStore, Segment } from './store.ts';
 import type { Glossary } from './correction.ts';
 import type { ActionJobs } from './actions.ts';
 import { boardOutcomes, recordQuoteChecks } from './quote-metrics.ts';
+import { RATE_LIMIT } from './quota.ts';
 
 export type CardType = 'question' | 'claim' | 'decision' | 'action' | 'other';
 export const CARD_TYPES: CardType[] = ['question', 'claim', 'decision', 'action', 'other'];
@@ -41,7 +42,6 @@ export type Board = {
 export type GateAsk = (message: string) => Promise<PiAnswer>;
 
 export const BOARD = { everyMs: 60_000, minWords: 40, maxWaitMs: 120_000, windowMs: 240_000, contextMs: 90_000, maxItems: 6, maxMessage: 60_000, autoCap: 5, pauseMs: 5 * 60_000, endWaitMs: 60_000 };
-const RATE_LIMIT = /rate.?limit|\b429\b|usage limit|quota exceeded|too many requests/i;
 
 /** Segments not yet scanned at their current revision, oldest first (final text only). */
 export function uncovered(segments: Segment[], covered: Record<string, number>): Segment[] {

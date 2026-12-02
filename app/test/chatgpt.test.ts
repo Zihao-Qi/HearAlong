@@ -1,16 +1,19 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import lockfile from 'proper-lockfile';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatGptSignIn, type ChatGptOptions } from '../src/setup/chatgpt.ts';
 import { moveToChatGpt } from '../src/setup/ai-settings.ts';
-import { piLaunch, setPiAgentDir } from '../src/pi-command.ts';
+import { piKeysVersion, piLaunch, setPiAgentDir } from '../src/pi-command.ts';
 import { AiSetup, modelChoices, type AiSettings } from '../src/setup/ai.ts';
 import { fakePi, until } from './helpers/setup-pi.ts';
 import type { ModelList } from '../src/setup/pi-models.ts';
 
+/** The sign-in's stage, read for real-event waits in tests only. */
+const stage = (chatgpt: ChatGptSignIn) => (chatgpt as unknown as { pending?: { exchanging: boolean; committing: boolean } }).pending;
 const fakeIdToken = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
 type Call = { url: string; body: URLSearchParams };
 
@@ -117,16 +120,59 @@ test('sign-out removes the credential at once, keeps HearAlong on its own folder
   assert.equal(revoke.body.get('client_id'), 'oaiapp_fictional');
 });
 
-test('cancel and a second start end the waiting listener; the host id stays the same across sign-ins', async t => {
+test('a second start while waiting shows the same page again; cancel ends the listener; the host id stays across sign-ins', async t => {
   const f = await signIn(t);
   const first = f.url.searchParams.get('redirect_uri')!, host = f.url.searchParams.get('ext_agent_host_id');
-  await f.chatgpt.start();
-  const second = new URL(f.opened.at(-1)!);
-  assert.equal(second.searchParams.get('ext_agent_host_id'), host);
-  await assert.rejects(fetch(`${first}?state=x`), 'the replaced listener is closed');
+  await Promise.all([f.chatgpt.start(), f.chatgpt.start()]);
+  assert.deepEqual(f.opened, [f.url.toString(), f.url.toString(), f.url.toString()], 'one listener, one state, the same page');
   f.chatgpt.cancel();
   assert.deepEqual(f.chatgpt.status(), { state: 'out' });
-  await assert.rejects(fetch(`${second.searchParams.get('redirect_uri')}?state=x`));
+  await assert.rejects(fetch(`${first}?state=x`), 'the listener is closed');
+  await f.chatgpt.start();
+  const next = new URL(f.opened.at(-1)!);
+  assert.notEqual(next.searchParams.get('state'), f.url.searchParams.get('state'));
+  assert.equal(next.searchParams.get('ext_agent_host_id'), host);
+});
+
+test('a repeated callback while the code is traded neither spends it twice nor ends the sign-in', async t => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const tokens = { access_token: 'a', refresh_token: 'r', expires_in: 3600, scope: 'chatgpt.tokens.use.direct' };
+  const f = await signIn(t, () => ({ body: tokens }), { fetch: (async (input: string | URL | Request) => { await gate; assert.match(String(input), /\/token$/); return new Response(JSON.stringify(tokens)); }) as typeof fetch });
+  const params = { code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_x' };
+  const first = f.browser(params);
+  await until(() => stage(f.chatgpt)?.exchanging === true, 5000, 'the first callback trading its code');
+  const again = await f.browser(params);
+  assert.equal(again.status, 200);
+  assert.match(await again.text(), /Signing in/);
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal(f.chatgpt.status().state, 'in');
+});
+
+test('Cancel while the credential is saved (Pi holds the lock) does not undo it; the write waits and keeps other entries', async t => {
+  const f = await signIn(t);
+  await mkdir(f.chatgpt.agentDir, { recursive: true });
+  await writeFile(f.chatgpt.authPath, JSON.stringify({ anthropic: { type: 'api_key', key: 'fictional' } }));
+  const releaseLock = await lockfile.lock(f.chatgpt.authPath, { realpath: false });
+  const page = f.browser({ code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_x' });
+  await until(() => stage(f.chatgpt)?.committing === true, 5000, 'the traded code being saved');
+  f.chatgpt.cancel();
+  assert.equal(f.chatgpt.status().state, 'waiting', 'the traded code is saved, not dropped');
+  await releaseLock();
+  assert.equal((await page).status, 200);
+  assert.equal(f.chatgpt.status().state, 'in');
+  const auth = JSON.parse(await readFile(f.chatgpt.authPath, 'utf8'));
+  assert.deepEqual(Object.keys(auth).sort(), ['anthropic', 'openai']);
+});
+
+test('a failed first write switches nothing', async t => {
+  const f = await signIn(t);
+  await mkdir(f.chatgpt.authPath, { recursive: true }); // auth.json cannot be written
+  const page = await f.browser({ code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_x' });
+  assert.equal(page.status, 400);
+  assert.equal(f.chatgpt.switched(), false, 'the old route stays');
+  assert.equal(f.chatgpt.status().state, 'out');
 });
 
 test('a busy callback port falls back to another loopback port', async t => {
@@ -172,9 +218,11 @@ test('the AI row tells the page when to show the one-time switch notice and the 
   let settings: AiSettings = { mainModel: 'openai-codex/gpt-6.1-sol', quickModel: 'openai-codex/gpt-6-luna', aiMode: 'cloud', setupSeen: true,
     cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna', cloudConsent: { providers: ['openai-codex'], time: 1 } };
   let switched = false, signedIn = false;
-  const chatgpt = { agentDir: '/fictional/data/pi-agent', switched: () => switched, signedIn: () => signedIn, close() {},
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', switched: () => switched, signedIn: () => signedIn, close() {}, async signOut() {},
     status: () => ({ state: signedIn ? 'in' : 'out' }) } as unknown as ChatGptSignIn;
-  const ai = new AiSetup(() => settings, async change => { settings = change; }, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
+  const folderAtSave: (string | undefined)[] = [];
+  const ai = new AiSetup(() => settings, async change => { folderAtSave.push(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR); settings = change; },
+    { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
   t.after(() => ai.close());
   let status = ai.status();
   assert.equal(status.chatgptNotice, true, 'AI runs through Pi’s own ChatGPT sign-in and HearAlong has none yet');
@@ -188,12 +236,32 @@ test('the AI row tells the page when to show the one-time switch notice and the 
   await until(() => settings.cloudMainModel === 'openai/gpt-6.1-sol', 10_000, 'the move to the new provider');
   assert.equal(settings.cloudQuickModel, 'openai/gpt-6-luna');
   assert.deepEqual(settings.cloudConsent?.providers, ['openai']);
+  assert.deepEqual(folderAtSave, [pi.env.PI_CODING_AGENT_DIR], 'the models moved before Pi left the old folder');
   assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent');
   status = ai.status();
   assert.equal(status.chatgptNotice, false);
   assert.equal(status.usageLimit, false);
   ai.quotaPaused = () => true;
   assert.equal(ai.status().usageLimit, true, 'paused after a limit while the plan runs the models');
+
+  // A sign-out keeps the folder; cached model lists and warm Pi lanes are told the credentials changed.
+  let version = piKeysVersion();
+  signedIn = false;
+  ai.chatgptChanged();
+  await until(() => piKeysVersion() !== version, 10_000, 'the credentials change');
+  assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent');
+  // A wait that ended without signing in changes nothing.
+  version = piKeysVersion();
+  ai.chatgptChanged();
+  await ai.signOut();
+  assert.equal(piKeysVersion(), version);
+
+  // Consent for another provider does not cover the plan's models: the row says so instead of ready.
+  settings = { ...settings, cloudConsent: { providers: ['anthropic'], time: 1 } };
+  assert.notEqual(ai.status().state, 'ready');
+
   await ai.close();
-  assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, pi.env.PI_CODING_AGENT_DIR, 'a closed setup leaves no folder behind');
+  assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent', 'Pi runs still ending at shutdown keep the folder');
+  ai.releaseAgentDir();
+  assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, pi.env.PI_CODING_AGENT_DIR, 'the shutdown’s last step leaves no folder behind');
 });

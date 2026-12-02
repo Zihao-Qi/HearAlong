@@ -316,7 +316,7 @@ async function refreshSegments() {
     }
   } catch (error) {
     segmentsPoll.reset();
-    if (quitView.seen) { $('quit-text').textContent = 'HearAlong has quit. You can close this window.'; return; }
+    if (quitView.seen) { stopChatGptWait(); $('quit-text').textContent = 'HearAlong has quit. You can close this window.'; return; }
     $('connection').textContent = 'Server unavailable';
     if (/local session/.test(error.message)) $('connection').textContent = 'Server restarted — reload this page';
     renderLive(lastSnapshot);
@@ -412,7 +412,7 @@ async function refreshStatus() {
     if (ai?.cloudNotice) $('ai-cloud-notice-text').textContent = `AI still runs in the cloud with ${ai.cloudConsent?.providers.join(', ') ?? 'your provider'}, as before. You can now keep it on this Mac instead.`;
     renderStatusDot();
   } catch (error) {
-    if (quitView.seen) { $('quit-text').textContent = 'HearAlong has quit. You can close this window.'; return; }
+    if (quitView.seen) { stopChatGptWait(); $('quit-text').textContent = 'HearAlong has quit. You can close this window.'; return; }
     $('connection').classList.remove('warn');
     $('connection').textContent = /local session/.test(error.message) ? 'Server restarted — reload this page' : 'Server unavailable';
   } finally { controls(); }
@@ -2105,20 +2105,28 @@ for (const [id, change] of [['ai-notice-change', true], ['ai-notice-keep', false
 let chatgptWait;
 function renderChatGptNotices(ai) {
   const waiting = ai?.chatgpt?.state === 'waiting';
-  $('chatgpt-notice').hidden = !ai?.chatgptNotice;
+  // A notice that goes away while it holds keyboard focus hands it on, as Later does.
+  for (const id of ['chatgpt-notice', 'usage-notice']) {
+    const show = id === 'chatgpt-notice' ? !!ai?.chatgptNotice : !!ai?.usageLimit;
+    if (!show && !$(id).hidden && $(id).contains(document.activeElement)) $('open-system').focus();
+    $(id).hidden = !show;
+  }
   $('chatgpt-notice-go').disabled = waiting;
   $('chatgpt-notice-go').textContent = waiting ? 'Finish in your browser' : 'Continue with ChatGPT';
-  $('usage-notice').hidden = !ai?.usageLimit;
-  // While the browser finishes the sign-in, look once a second (status is otherwise read only now and then).
-  if (waiting && !chatgptWait) chatgptWait = setInterval(() => { void refreshStatus(); }, 1000);
-  if (!waiting && chatgptWait) { clearInterval(chatgptWait); chatgptWait = undefined; }
+  $('chatgpt-notice-text').textContent = ai?.chatgpt?.error ?? 'Sign in to ChatGPT in HearAlong.';
+  // While the browser finishes a sign-in begun from this notice, look once a second (status is otherwise read only now and then).
+  if (waiting && ai.chatgptNotice && !chatgptWait) chatgptWait = setInterval(() => { void refreshStatus(); }, 1000);
+  if (!waiting) stopChatGptWait();
 }
 $('chatgpt-notice-go').onclick = guarded(async () => { await setupRequest('/api/setup/ai/chatgpt', 'POST'); await refreshStatus(); });
+function stopChatGptWait() { if (chatgptWait) { clearInterval(chatgptWait); chatgptWait = undefined; } }
 $('chatgpt-notice-later').onclick = guarded(async () => {
+  if ($('chatgpt-notice-go').disabled) await setupRequest('/api/setup/ai/chatgpt/cancel', 'POST'); // Later also ends a sign-in still waiting
+  stopChatGptWait();
   await setupRequest('/api/setup/ai/chatgpt/notice', 'POST'); $('chatgpt-notice').hidden = true;
   $('open-system').focus(); // The disappearing notice cannot be a focus target.
 });
-window.addEventListener('pagehide', () => setupUi.stop({ dispose: true }));
+window.addEventListener('pagehide', () => { setupUi.stop({ dispose: true }); stopChatGptWait(); });
 // The same sequence guard owns initial, action and foreground reads. No idle setup polling.
 let foregroundSetup;
 function refreshSetupSnapshot({ recheck = false } = {}) {

@@ -312,10 +312,11 @@ export const USAGE_URL = 'https://chatgpt.com/settings/usage';
 /** Sign in with ChatGPT in the AI dialog: signed in (Manage usage, Sign out), waiting for the browser (Cancel), or Continue. */
 function chatgptLine(gpt, d, reload, showError) {
   const line = node('div', undefined, 'su-key-line su-chatgpt'), small = (text, action) => { const b = node('button', text, 'su-small'); b.type = 'button'; b.onclick = action; return b; };
+  // A refusal stays on screen with the button usable again; a done action redraws the line, keeping keyboard focus in it.
   const act = (method, path = '') => async event => {
-    event.currentTarget.disabled = true;
-    try { await setupRequest(`/api/setup/ai/chatgpt${path}`, method); } catch (e) { showError(e); }
-    await reload();
+    const button = event.currentTarget; button.disabled = true;
+    try { await setupRequest(`/api/setup/ai/chatgpt${path}`, method); } catch (e) { showError(e); button.disabled = false; return; }
+    await reload(true);
   };
   const mark = icon(gpt.state === 'in' ? 'ok' : gpt.state === 'waiting' ? 'busy' : gpt.error ? 'warn' : 'todo'); mark.classList.add('su-key-icon');
   if (gpt.state === 'in') {
@@ -329,7 +330,7 @@ function chatgptLine(gpt, d, reload, showError) {
       if (!d.open || !line.isConnected) { clearInterval(timer); return; }
       try {
         const snapshot = await setupRequest('/api/setup');
-        if (snapshot.rows.find(r => r.id === 'ai')?.chatgpt?.state !== 'waiting' && line.isConnected) { clearInterval(timer); await reload(); }
+        if (snapshot.rows.find(r => r.id === 'ai')?.chatgpt?.state !== 'waiting' && line.isConnected) { clearInterval(timer); await reload(line.contains(document.activeElement)); }
       } catch { /* the next look tries again */ }
     }, 1000);
   } else {
@@ -345,9 +346,10 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     // Keys are optional: with AI off (or an older server) the dialog shows only the models.
     const [first, keyData] = await Promise.all([setupRequest('/api/setup/ai/models?refresh=1&mode=cloud'), setupRequest('/api/setup/ai/keys?fresh=1').catch(() => null)]);
     let data = first;
-    const snapshot = await changed();
+    // A newer read may win the refresh (it then answers nothing): read the status directly rather than draw from an old one.
+    const snapshot = await changed() ?? await setupRequest('/api/setup').catch(() => null);
     ai = snapshot?.rows.find(row => row.id === 'ai') ?? ai;
-    if (!d.open) return;
+    if (!d.open || !body.isConnected) return;
     let known = new Set(data.models.map(m => m.id));
     const datalist = node('datalist'); datalist.id = 'su-pi-models';
     const fillList = () => datalist.replaceChildren(...data.models.map(m => { const option = node('option'); option.value = m.id; return option; }));
@@ -456,7 +458,11 @@ export async function aiDialog(ai, changed) {
     const target = content;
     const error = node('p', undefined, 'su-error'); error.setAttribute('role', 'alert'); error.hidden = true;
     const showError = e => { error.hidden = false; error.textContent = prose(e.message); };
-    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError, reload: () => mode === 'cloud' && d.open ? show('cloud') : undefined }); return; }
+    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError, reload: async focus => {
+      if (mode !== 'cloud' || !d.open) return;
+      await show('cloud');
+      if (focus) content.querySelector('.su-chatgpt button, .su-chatgpt a')?.focus();
+    } }); return; }
     const save = button('Save', async () => {
       save.disabled = true;
       try {

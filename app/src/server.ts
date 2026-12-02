@@ -15,7 +15,8 @@ import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-lo
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
 import { SpeechSetup, type SetupOptions } from './setup/service.ts';
 import { AiSetup } from './setup/ai.ts';
-import { ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
+import { CHATGPT_PROVIDER, ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
+import { OLD_CHATGPT_PROVIDER } from './setup/ai-settings.ts';
 import type { ModeSettings } from './setup/ai-settings.ts';
 import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, piSignInCommand, setPiAdmission, stopPiRuns, type KeyProvider } from './pi-command.ts';
 import { ApiKeys, Keychain } from './setup/api-keys.ts';
@@ -345,12 +346,14 @@ export async function startServer(options: {
       // The sign-in page opens in the user's browser; the Setup row also links to it.
       openUrl: url => { if (process.platform === 'darwin') execFile('/usr/bin/open', [url], () => {}); },
       ...options.chatgpt, directory, onChange: () => chatgptChanged() }) : undefined;
+    // Consent moving from Pi's own ChatGPT sign-in to Sign in with ChatGPT is the same company: not a reason to stop running jobs.
+    const consented = () => JSON.stringify([...new Set((settings.cloudConsent?.providers ?? []).map(p => p === OLD_CHATGPT_PROVIDER ? CHATGPT_PROVIDER : p))].sort());
     const ai = new AiSetup(() => settings, async change => {
       const previous = settings.aiMode;
-      const providers = JSON.stringify([...(settings.cloudConsent?.providers ?? [])].sort());
+      const providers = consented();
       await saveSettings(Object.fromEntries(Object.entries(change).filter(([key]) =>
         ['aiMode', 'mainModel', 'quickModel', 'localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel', 'cloudConsent', 'cloudNotice', 'chatgptNotice'].includes(key))));
-      if (previous && (previous !== settings.aiMode || (previous === 'cloud' && providers !== JSON.stringify([...(settings.cloudConsent?.providers ?? [])].sort())))) stopPiRuns();
+      if (previous && (previous !== settings.aiMode || (previous === 'cloud' && providers !== consented()))) stopPiRuns();
     }, { ...options.ai, cwd: scratchRoot, cloud, keysReady: () => keysLoaded, chatgpt });
     aiSetup = ai;
     chatgptChanged = () => ai.chatgptChanged();
@@ -1676,6 +1679,7 @@ export async function startServer(options: {
       audioRetention.observe(true); // persist completed meetings' stop time, without scheduling any deletion
       appStore.close();
       releasePiAdmission?.();
+      ai.releaseAgentDir(); // last: a Pi run still ending during shutdown kept HearAlong's folder
       await release();
     }
     audioRetention.runInBackground();
