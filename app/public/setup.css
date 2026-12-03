@@ -78,13 +78,14 @@ dialog.setup-ui::backdrop{background:rgba(24,33,47,.45)}
 .ai-cloud-notice .usage-notice-link{min-height:44px;display:inline-flex;align-items:center;color:inherit;font-weight:600}
 .su-picker{position:relative}
 .setup-ui .su-pick{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;box-sizing:border-box;padding:0 12px;border:1px solid #C9D0DB;border-radius:8px;background:#FFF;color:#18212F;font-size:14px;text-align:left;cursor:pointer}
-.setup-ui .su-pick[aria-expanded=true]{border-color:#2F56C6}.setup-ui .su-pick[aria-invalid=true]{border-color:#B45309}
+.setup-ui .su-pick[aria-expanded=true]{border-color:#2F56C6}.setup-ui .su-pick.invalid{border-color:#B45309}
 .setup-ui .su-pick[aria-disabled=true]{background:#F4F6F9;cursor:default}.setup-ui .su-pick[aria-disabled=true] .su-glyph{display:none}
-.su-pick-text,.su-pick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.su-pick-text{flex:1;min-width:0;display:flex;white-space:nowrap}.su-pick-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.su-pick-provider{flex:none}
 .su-glyph{flex:none;display:inline-flex}
 .su-pick-panel{position:absolute;z-index:2;left:0;right:0;top:calc(100% + 4px);background:#FFF;border:1px solid #DDE2EA;border-radius:10px;box-shadow:0 10px 30px #18212F26;overflow:hidden}
 .su-pick-filter{padding:8px;border-bottom:1px solid #DDE2EA}
 .su-pick-list{max-height:288px;overflow-y:auto;padding:4px 0 6px}
 .su-pick-group{padding:10px 14px 4px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#5A6577}
-.su-pick-option{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;font-size:14px;cursor:pointer}
+.su-pick-option{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font-size:14px;cursor:pointer}
 .su-pick-option:hover{background:#F4F6F9}.su-pick-option.active{background:#EEF2FD}.su-pick-option[aria-selected=true]{font-weight:600}
+.su-pick-option .su-glyph{margin-left:auto}

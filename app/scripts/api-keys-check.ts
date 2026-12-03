@@ -157,7 +157,7 @@ try {
     assert.equal((await settings()).mainModel, 'google/gemini-fictional-pro');
     await open();
     // One steady, initially empty status node: its text is set and cleared, never re-created.
-    const status = await dialog.locator('[role="status"]').elementHandle();
+    const status = await dialog.locator('.su-key-status[role="status"]').elementHandle();
     assert.ok(status, 'no status node'); assert.equal(await status.textContent(), '');
     await dialog.getByRole('button', { name: 'Remove the Gemini key' }).click();
     const noticeText = width === 1280 ? 'Main and Quick models are back to the defaults.' : 'Main model is back to the default.';
@@ -175,7 +175,7 @@ try {
     await until(async () => await status.textContent() === '', 7000);
     await page.keyboard.type('ional');
     assert.equal(await input.inputValue(), 'sk-fictional'); assert.equal(await input.evaluate(element => element === document.activeElement), true);
-    assert.equal(await status.evaluate(element => element.isConnected && element === element.closest('dialog')!.querySelector('[role="status"]')), true);
+    assert.equal(await status.evaluate(element => element.isConnected && element === element.closest('dialog')!.querySelector('.su-key-status[role="status"]')), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-key-add')), 'openai');
     pass(`${width}: removing resets the provider's chosen models and says so for 5 s, without moving focus`);

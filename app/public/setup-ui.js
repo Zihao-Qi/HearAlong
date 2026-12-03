@@ -83,20 +83,23 @@ function modelPicker(id, onPick) {
   const wrap = node('div', undefined, 'su-picker');
   const trigger = node('button', undefined, 'su-pick'); trigger.type = 'button'; trigger.id = id;
   trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false');
-  const text = node('span', '', 'su-pick-text'); trigger.append(text, glyph('M4 6l4 4 4-4', '#5A6577'));
+  const text = node('span', '', 'su-pick-text'); text.id = `${id}-text`; trigger.append(text, glyph('M4 6l4 4 4-4', '#5A6577'));
+  trigger.setAttribute('aria-labelledby', `${id}-label ${text.id}`); // "Main model gpt-6.1-sol", not the label alone
   const panel = node('div', undefined, 'su-pick-panel'); panel.hidden = true;
-  const list = node('div', undefined, 'su-pick-list'); list.id = `${id}-list`; list.setAttribute('role', 'listbox');
+  const list = node('div', undefined, 'su-pick-list'); list.id = `${id}-list`; list.setAttribute('role', 'listbox'); list.tabIndex = -1; // not a Tab stop
+  list.setAttribute('aria-labelledby', `${id}-label`);
+  const none = node('p', '', 'su-none'); none.setAttribute('role', 'status');
   const filter = node('input'); filter.type = 'search'; filter.placeholder = 'Filter'; filter.autocomplete = 'off'; filter.spellcheck = false;
   filter.setAttribute('aria-label', 'Filter models'); filter.setAttribute('role', 'combobox'); filter.setAttribute('aria-controls', list.id);
   filter.setAttribute('aria-expanded', 'true'); filter.setAttribute('aria-autocomplete', 'list');
   const top = node('div', undefined, 'su-pick-filter'); top.append(filter);
-  panel.append(top, list); wrap.append(trigger, panel);
+  panel.append(top, list, none); wrap.append(trigger, panel);
   let value = '', models = [], options = [], active = -1, locked = false;
   const several = () => new Set(models.map(m => m.provider)).size > 1;
   const show = () => {
     const model = models.find(m => m.id === value);
-    text.textContent = model ? model.model : value || 'Choose a model';
-    if (model && several()) text.append(node('span', ` · ${providerName(model.provider)}`, 'su-muted'));
+    text.replaceChildren(node('span', model ? model.model : value || 'Choose a model', 'su-pick-name'));
+    if (model && several()) text.append(node('span', ` · ${providerName(model.provider)}`, 'su-muted su-pick-provider'));
     trigger.dataset.value = value;
   };
   const setActive = index => {
@@ -105,7 +108,7 @@ function modelPicker(id, onPick) {
     else filter.removeAttribute('aria-activedescendant');
   };
   const render = () => {
-    const q = filter.value.trim().toLowerCase(), hits = models.filter(m => !q || m.id.toLowerCase().includes(q));
+    const q = filter.value.trim().toLowerCase(), hits = models.filter(m => !q || m.id.toLowerCase().includes(q) || providerName(m.provider).toLowerCase().includes(q));
     const tuned = q ? [] : hits.filter(m => TUNED.includes(m.model)).sort((a, b) => TUNED.indexOf(a.model) - TUNED.indexOf(b.model)), groups = tuned.length ? [['Recommended', tuned]] : [];
     for (const provider of new Set(hits.map(m => m.provider))) {
       const rest = hits.filter(m => m.provider === provider && !tuned.includes(m));
@@ -125,7 +128,7 @@ function modelPicker(id, onPick) {
       }
       list.append(group);
     });
-    if (!options.length) list.append(node('p', `No model matches “${filter.value.trim()}”`, 'su-none'));
+    none.textContent = options.length ? '' : q ? `No model matches “${filter.value.trim()}”` : 'No models'; none.hidden = !!options.length;
     setActive(!options.length ? -1 : q ? 0 : options.findIndex(o => o.dataset.value === value));
   };
   const open = () => {
@@ -135,20 +138,21 @@ function modelPicker(id, onPick) {
   };
   const close = (focus = false) => {
     if (panel.hidden) return;
-    panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); options = []; list.replaceChildren(); filter.removeAttribute('aria-activedescendant');
+    panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); options = []; list.replaceChildren(); none.textContent = ''; filter.removeAttribute('aria-activedescendant');
     if (focus) trigger.focus();
   };
   const choose = next => { value = next; show(); close(true); onPick(); };
   trigger.onclick = () => (panel.hidden ? open() : close());
-  trigger.onkeydown = event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(); } };
+  trigger.onkeydown = event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (panel.hidden) open(); else filter.focus(); } };
   filter.oninput = render;
   filter.onkeydown = event => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (options.length) setActive(Math.min(options.length - 1, Math.max(0, active + (event.key === 'ArrowDown' ? 1 : -1))));
     } else if (event.key === 'Enter') { event.preventDefault(); if (active >= 0) choose(options[active].dataset.value); }
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
   };
+  // Escape anywhere in the open picker (the filter, or the button after Shift+Tab) closes only the picker, not the dialog.
+  wrap.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); close(true); } });
   // Clicks inside the list keep focus in the filter; focus leaving the picker (Tab, a click elsewhere) closes it.
   panel.onpointerdown = event => { if (event.target !== filter) event.preventDefault(); };
   wrap.addEventListener('focusout', event => { if (!wrap.contains(event.relatedTarget)) close(); });
@@ -468,7 +472,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
       for (const f of Object.values(fields)) {
         const value = f.picker.value, bad = data.state === 'ok' && !known.has(value), trigger = f.picker.trigger;
         f.hint.textContent = value ? 'Pi doesn’t list this model' : 'Choose a model.';
-        trigger.setAttribute('aria-invalid', String(bad)); f.hint.hidden = !bad;
+        trigger.classList.toggle('invalid', bad); f.hint.hidden = !bad;
         const descriptions = [bad ? f.hint.id : '', f.environment?.id].filter(Boolean);
         if (descriptions.length) trigger.setAttribute('aria-describedby', descriptions.join(' '));
         else trigger.removeAttribute('aria-describedby');
@@ -487,7 +491,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     };
     consent.onchange = validate;
     const field = (role, title) => {
-      const wrap = node('div', undefined, 'su-field'), label = node('label'); label.htmlFor = `su-ai-${role}`;
+      const wrap = node('div', undefined, 'su-field'), label = node('label'); label.htmlFor = `su-ai-${role}`; label.id = `su-ai-${role}-label`;
       label.append(node('strong', title));
       const picker = modelPicker(label.htmlFor, validate); picker.setModels(data.models);
       picker.value = ai[role]?.source === 'env' ? ai[role].id : data.settings?.[role === 'main' ? 'cloudMainModel' : 'cloudQuickModel'] ?? (ai.mode === 'local' || ai.mode === 'off' ? data.defaults?.[role] ?? '' : ai[role]?.id ?? data.defaults?.[role] ?? '');

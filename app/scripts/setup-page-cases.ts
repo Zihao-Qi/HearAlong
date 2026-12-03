@@ -187,9 +187,19 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
       assert.ok((await list.boundingBox())!.height <= 300, 'the list scrolls in a short box');
       await page.keyboard.type('31');
       assert.deepEqual(await list.getByRole('option').allTextContents(), ['example-031', 'example-131', 'example-231', 'example-310', 'example-311', 'example-312', 'example-313', 'example-314', 'example-315', 'example-316', 'example-317', 'example-318', 'example-319']);
-      await page.keyboard.type('9x'); await list.getByText('No model matches “319x”', { exact: true }).waitFor();
+      await page.keyboard.type('9x'); await page.getByRole('status').filter({ hasText: 'No model matches “319x”' }).waitFor();
       await page.keyboard.press('Escape');
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-main'); assert.equal(await page.locator('dialog.setup-ui').isVisible(), true);
+      // Its name carries the choice; Tab leaves the picker (the scrolling list is no Tab stop) and closes it;
+      // Escape on the button with the panel open (after Shift+Tab) closes only the panel.
+      assert.equal(await page.getByRole('button', { name: 'Main model example-001', exact: true }).count(), 1);
+      await page.locator('#su-ai-main').click(); await page.keyboard.press('Tab');
+      assert.equal(await page.locator('#su-ai-main').getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.evaluate(() => document.getElementById('su-ai-main')!.closest('.su-picker')!.contains(document.activeElement)), false);
+      await page.locator('#su-ai-main').click(); await page.keyboard.press('Shift+Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-main');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#su-ai-main').getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('dialog.setup-ui').isVisible(), true);
       await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
       assert.equal(await modelValue(page, 'main'), 'example/example-002');
       await page.locator('#su-cloud-consent').check();
