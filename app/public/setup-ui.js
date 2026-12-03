@@ -67,6 +67,99 @@ function icon(kind) {
   span.innerHTML = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${shapes[kind]}</svg>`;
   return span;
 }
+function glyph(path, color) {
+  const span = node('span', undefined, 'su-glyph');
+  span.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+  return span;
+}
+const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Gemini', 'openai-codex': 'ChatGPT via Pi' };
+export const providerName = id => PROVIDER_NAMES[id] ?? id;
+const TUNED = ['gpt-6.1-sol', 'gpt-6-luna'];
+/**
+ * A button showing the chosen model. It opens every model Pi lists (recommended ones first, then one group per provider)
+ * with a filter on top: the whole list shows until something is typed. Arrow keys move, Enter picks, Escape closes.
+ */
+function modelPicker(id, onPick) {
+  const wrap = node('div', undefined, 'su-picker');
+  const trigger = node('button', undefined, 'su-pick'); trigger.type = 'button'; trigger.id = id;
+  trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false');
+  const text = node('span', '', 'su-pick-text'); trigger.append(text, glyph('M4 6l4 4 4-4', '#5A6577'));
+  const panel = node('div', undefined, 'su-pick-panel'); panel.hidden = true;
+  const list = node('div', undefined, 'su-pick-list'); list.id = `${id}-list`; list.setAttribute('role', 'listbox');
+  const filter = node('input'); filter.type = 'search'; filter.placeholder = 'Filter'; filter.autocomplete = 'off'; filter.spellcheck = false;
+  filter.setAttribute('aria-label', 'Filter models'); filter.setAttribute('role', 'combobox'); filter.setAttribute('aria-controls', list.id);
+  filter.setAttribute('aria-expanded', 'true'); filter.setAttribute('aria-autocomplete', 'list');
+  const top = node('div', undefined, 'su-pick-filter'); top.append(filter);
+  panel.append(top, list); wrap.append(trigger, panel);
+  let value = '', models = [], options = [], active = -1, locked = false;
+  const several = () => new Set(models.map(m => m.provider)).size > 1;
+  const show = () => {
+    const model = models.find(m => m.id === value);
+    text.textContent = model ? model.model : value || 'Choose a model';
+    if (model && several()) text.append(node('span', ` · ${providerName(model.provider)}`, 'su-muted'));
+    trigger.dataset.value = value;
+  };
+  const setActive = index => {
+    options.forEach((o, i) => o.classList.toggle('active', i === index)); active = index;
+    if (index >= 0) { filter.setAttribute('aria-activedescendant', options[index].id); options[index].scrollIntoView({ block: 'nearest' }); }
+    else filter.removeAttribute('aria-activedescendant');
+  };
+  const render = () => {
+    const q = filter.value.trim().toLowerCase(), hits = models.filter(m => !q || m.id.toLowerCase().includes(q));
+    const tuned = q ? [] : hits.filter(m => TUNED.includes(m.model)).sort((a, b) => TUNED.indexOf(a.model) - TUNED.indexOf(b.model)), groups = tuned.length ? [['Recommended', tuned]] : [];
+    for (const provider of new Set(hits.map(m => m.provider))) {
+      const rest = hits.filter(m => m.provider === provider && !tuned.includes(m));
+      if (rest.length) groups.push([providerName(provider), rest]);
+    }
+    options = []; list.replaceChildren();
+    groups.forEach(([title, items], g) => {
+      const group = node('div'), head = node('div', title, 'su-pick-group'); head.id = `${id}-group-${g}`;
+      group.setAttribute('role', 'group'); group.setAttribute('aria-labelledby', head.id); group.append(head);
+      for (const m of items) {
+        const option = node('div', undefined, 'su-pick-option'); option.id = `${id}-option-${options.length}`;
+        option.setAttribute('role', 'option'); option.setAttribute('aria-selected', String(m.id === value)); option.dataset.value = m.id;
+        const name = node('span', m.model, 'su-pick-name');
+        if (g === 0 && tuned.length && several()) name.append(node('span', ` · ${providerName(m.provider)}`, 'su-muted'));
+        option.append(name); if (m.id === value) option.append(glyph('M3.5 8.5l3 3 6-7', '#2F56C6'));
+        option.onclick = () => choose(m.id); group.append(option); options.push(option);
+      }
+      list.append(group);
+    });
+    if (!options.length) list.append(node('p', `No model matches “${filter.value.trim()}”`, 'su-none'));
+    setActive(!options.length ? -1 : q ? 0 : options.findIndex(o => o.dataset.value === value));
+  };
+  const open = () => {
+    if (locked || !panel.hidden) return;
+    panel.hidden = false; trigger.setAttribute('aria-expanded', 'true'); filter.value = ''; render(); filter.focus();
+    panel.scrollIntoView({ block: 'nearest' });
+  };
+  const close = (focus = false) => {
+    if (panel.hidden) return;
+    panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); options = []; list.replaceChildren(); filter.removeAttribute('aria-activedescendant');
+    if (focus) trigger.focus();
+  };
+  const choose = next => { value = next; show(); close(true); onPick(); };
+  trigger.onclick = () => (panel.hidden ? open() : close());
+  trigger.onkeydown = event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(); } };
+  filter.oninput = render;
+  filter.onkeydown = event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (options.length) setActive(Math.min(options.length - 1, Math.max(0, active + (event.key === 'ArrowDown' ? 1 : -1))));
+    } else if (event.key === 'Enter') { event.preventDefault(); if (active >= 0) choose(options[active].dataset.value); }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
+  };
+  // Clicks inside the list keep focus in the filter; focus leaving the picker (Tab, a click elsewhere) closes it.
+  panel.onpointerdown = event => { if (event.target !== filter) event.preventDefault(); };
+  wrap.addEventListener('focusout', event => { if (!wrap.contains(event.relatedTarget)) close(); });
+  return {
+    element: wrap, trigger,
+    get value() { return value; },
+    set value(next) { value = next; show(); },
+    setModels(next) { models = next.map(m => ({ ...m, provider: m.provider ?? m.id.split('/')[0], model: m.model ?? m.id.slice(m.id.indexOf('/') + 1) })); show(); if (!panel.hidden) render(); },
+    lock(on) { locked = on; trigger.setAttribute('aria-disabled', String(on)); if (on) close(); },
+  };
+}
 const copiedUntil = new Map();
 export function copyCommand(command) {
   const wrap = node('div', undefined, 'su-code');
@@ -212,7 +305,6 @@ const KEY_PROVIDERS = {
   openai: { name: 'OpenAI', company: 'OpenAI', url: 'https://platform.openai.com/api-keys', placeholder: 'sk-…', extra: '' },
   anthropic: { name: 'Anthropic', company: 'Anthropic', url: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-…', extra: '' },
 };
-const countText = data => `From Pi · ${data.count} ${data.count === 1 ? 'model' : 'models'} from ${data.providers.length} ${data.providers.length === 1 ? 'provider' : 'providers'}`;
 /**
  * Own API keys, under the model count: one button per provider Pi has no credential for, the inline form, and one line per
  * saved key (or per provider Pi already signs in to). `applied` takes the server's new model list and any reset roles.
@@ -296,7 +388,7 @@ function keySection(d, initial, applied, { chatgpt = false } = {}) {
         b.dataset.keyAdd = k.provider; b.setAttribute('aria-label', `Add ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} API key`); buttons.append(b);
       }
       // With no models at all, a key is the other way in, not "more".
-      line.append(node('span', applied.signedOut() ? 'Or use your own API key:' : 'More models with your own API key:', 'su-key-text'), buttons); parts.push(line);
+      line.append(node('span', applied.signedOut() ? 'Or use an API key:' : 'More with an API key:', 'su-key-text'), buttons); parts.push(line);
     }
     if (editing) parts.push(form(editing, typed));
     list.replaceChildren(...parts);
@@ -354,22 +446,19 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     ai = snapshot?.rows.find(row => row.id === 'ai') ?? ai;
     if (!d.open || !body.isConnected) return;
     let known = new Set(data.models.map(m => m.id));
-    const datalist = node('datalist'); datalist.id = 'su-pi-models';
-    const fillList = () => datalist.replaceChildren(...data.models.map(m => { const option = node('option'); option.value = m.id; return option; }));
-    fillList();
     // Web lookups are known to be off only once cloud AI runs from HearAlong's own sign-in (its Pi folder has no web tools);
     // otherwise the server may not have looked yet, and the line stays rather than under-disclose.
     const webOff = ai.mode === 'cloud' && ai.chatgpt?.state === 'in' && ai.web === false;
-    const consentBox = node('div', undefined, 'su-consent'), consentTitle = node('strong'), consentLabel = node('label'), consentText = node('span');
+    const consentBox = node('div', undefined, 'su-consent'), consentLabel = node('label'), consentText = node('span');
     const consent = node('input'); consent.type = 'checkbox'; consent.id = 'su-cloud-consent';
     consentLabel.append(consent, consentText);
     const usageNote = node('p', 'Counts toward your ChatGPT usage.', 'su-muted');
-    consentBox.append(consentTitle, node('p', `Transcript text, for corrections, the live Board, notes and meeting names. Lines you select and excerpts of your materials, for Explain, plans and automatic answers to clear questions on the Board. Project memory.${webOff ? '' : ' Search terms, for web lookups.'} Audio never leaves this Mac.`), usageNote, consentLabel);
+    consentBox.append(node('p', `Transcript text, lines you select, excerpts of your materials${webOff ? ' and project memory' : ', project memory and web search terms'}. Audio stays on this Mac.`), usageNote, consentLabel);
     let consentKey;
     const save = button('Save', async () => {
       save.disabled = true; error.hidden = true;
       try {
-        await setupRequest('/api/setup/ai', 'PUT', { mode: 'cloud', main: fields.main.input.value.trim(), quick: fields.quick.input.value.trim(), consent: consent.checked });
+        await setupRequest('/api/setup/ai', 'PUT', { mode: 'cloud', main: fields.main.picker.value, quick: fields.quick.picker.value, consent: consent.checked });
         await changed({ background: true }); d.close('saved');
       } catch (e) { showError(e); validate(); }
     }, false, true);
@@ -377,37 +466,37 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     const validate = () => {
       let valid = true;
       for (const f of Object.values(fields)) {
-        const value = f.input.value.trim(), bad = data.state === 'ok' && !known.has(value);
-        f.hint.textContent = value ? 'Pi doesn’t list this model' : 'Choose a model listed by Pi.';
-        f.input.setAttribute('aria-invalid', String(bad)); f.hint.hidden = !bad;
+        const value = f.picker.value, bad = data.state === 'ok' && !known.has(value), trigger = f.picker.trigger;
+        f.hint.textContent = value ? 'Pi doesn’t list this model' : 'Choose a model.';
+        trigger.setAttribute('aria-invalid', String(bad)); f.hint.hidden = !bad;
         const descriptions = [bad ? f.hint.id : '', f.environment?.id].filter(Boolean);
-        if (descriptions.length) f.input.setAttribute('aria-describedby', descriptions.join(' '));
-        else f.input.removeAttribute('aria-describedby');
+        if (descriptions.length) trigger.setAttribute('aria-describedby', descriptions.join(' '));
+        else trigger.removeAttribute('aria-describedby');
         valid &&= known.has(value);
       }
-      const providers = [...new Set(Object.values(fields).map(f => f.input.value.trim().split('/')[0]).filter(Boolean))].sort();
+      const providers = [...new Set(Object.values(fields).map(f => f.picker.value.split('/')[0]).filter(Boolean))].sort();
       const key = providers.join(', '), stored = ai.cloudConsent;
       if (consentKey !== key) {
         consent.checked = !!stored && (stored.legacy ? providers.every(p => stored.providers.includes(p)) : JSON.stringify([...stored.providers].sort()) === JSON.stringify(providers));
         consentKey = key;
       }
-      consentTitle.textContent = `What goes to ${key || 'the provider'}`; consentText.textContent = `Send this to ${key || 'the provider'}`;
+      consentText.textContent = `Send to ${providers.map(providerName).join(' and ') || 'the provider'}`;
       usageNote.hidden = !(ai.chatgpt?.state === 'in' && providers.includes('openai'));
       // The API makes an environment override authoritative for the pair, not just its individual input.
       save.disabled = !valid || !consent.checked || ['main', 'quick'].some(role => ai[role]?.source === 'env');
     };
     consent.onchange = validate;
-    const field = (role, title, use) => {
+    const field = (role, title) => {
       const wrap = node('div', undefined, 'su-field'), label = node('label'); label.htmlFor = `su-ai-${role}`;
-      label.append(node('strong', title), node('span', ` · ${use}`, 'su-muted'));
-      const input = node('input'); input.id = label.htmlFor; input.type = 'text'; input.setAttribute('list', datalist.id);
-      input.autocomplete = 'off'; input.spellcheck = false; input.placeholder = 'Type to search'; input.value = ai[role]?.source === 'env' ? ai[role].id : data.settings?.[role === 'main' ? 'cloudMainModel' : 'cloudQuickModel'] ?? (ai.mode === 'local' || ai.mode === 'off' ? data.defaults?.[role] ?? '' : ai[role]?.id ?? data.defaults?.[role] ?? '');
-      input.readOnly = ai[role]?.source === 'env';
-      const hint = node('span', 'Pi doesn’t list this model', 'su-error'); hint.id = `${input.id}-error`;
-      fields[role] = { input, hint }; input.oninput = validate;
-      wrap.append(label, input, hint);
-      if (input.readOnly) {
-        const environment = node('span', 'Set by the environment.', 'su-muted'); environment.id = `${input.id}-environment`;
+      label.append(node('strong', title));
+      const picker = modelPicker(label.htmlFor, validate); picker.setModels(data.models);
+      picker.value = ai[role]?.source === 'env' ? ai[role].id : data.settings?.[role === 'main' ? 'cloudMainModel' : 'cloudQuickModel'] ?? (ai.mode === 'local' || ai.mode === 'off' ? data.defaults?.[role] ?? '' : ai[role]?.id ?? data.defaults?.[role] ?? '');
+      const hint = node('span', 'Pi doesn’t list this model', 'su-error'); hint.id = `${label.htmlFor}-error`;
+      fields[role] = { picker, hint, env: ai[role]?.source === 'env' };
+      wrap.append(label, picker.element, hint);
+      if (fields[role].env) {
+        picker.lock(true);
+        const environment = node('span', 'Set by the environment.', 'su-muted'); environment.id = `${label.htmlFor}-environment`;
         fields[role].environment = environment; wrap.append(environment);
         save.setAttribute('aria-describedby', [save.getAttribute('aria-describedby'), environment.id].filter(Boolean).join(' '));
         save.title = environment.textContent;
@@ -415,31 +504,28 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
       return wrap;
     };
     const footer = node('div', undefined, 'su-save'); footer.append(save);
-    const count = node('span', countText(data), 'su-count');
     // A saved or removed key changes Pi's list at once; a removed provider's chosen models went back to the defaults.
     const applied = async (result, provider) => {
-      data = result.models; known = new Set(data.models.map(m => m.id)); fillList(); count.textContent = countText(data); count.hidden = !!ai.chatgpt && !data.count;
+      data = result.models; known = new Set(data.models.map(m => m.id));
+      for (const f of Object.values(fields)) f.picker.setModels(data.models);
       if (data.state === 'ok') error.hidden = true;
       const status = await changed();
       ai = status?.rows.find(row => row.id === 'ai') ?? ai;
       const reset = new Set(result.reset ?? []);
       if (result.reset) for (const role of ['main', 'quick']) {
-        if (fields[role].input.readOnly || !fields[role].input.value.trim().startsWith(`${provider}/`)) continue;
+        if (fields[role].env || !fields[role].picker.value.startsWith(`${provider}/`)) continue;
         const candidate = ai.mode === 'local' || ai.mode === 'off' ? data.defaults?.[role] : ai[role]?.id;
-        fields[role].input.value = candidate && known.has(candidate) ? candidate : data.defaults?.[role] ?? ''; reset.add(role);
+        fields[role].picker.value = candidate && known.has(candidate) ? candidate : data.defaults?.[role] ?? ''; reset.add(role);
       }
       validate();
       if (reset.size) keys.notify(`${reset.size === 2 ? 'Main and Quick models are' : reset.has('main') ? 'Main model is' : 'Quick model is'} back to the default${reset.size === 2 ? 's' : ''}.`);
     };
-    applied.focusModels = () => fields.main.input.focus();
+    applied.focusModels = () => fields.main.picker.trigger.focus();
     applied.signedOut = () => data.count === 0;
     applied.showError = showError;
     const keys = keyData ? keySection(d, keyData.keys, applied, { chatgpt: ai.chatgpt?.state === 'in' }) : node('div');
     const gpt = ai.chatgpt ? chatgptLine(ai.chatgpt, d, reload, showError) : null;
-    count.hidden = !!gpt && !data.count; // "0 models" says nothing beside the way in
-    body.replaceChildren(...(gpt ? [gpt] : []), count, datalist, keys,
-      field('main', 'Main model', 'notes, plans, Explain'), field('quick', 'Quick model', 'the Board, corrections, meeting names'),
-      node('span', 'Tuned on gpt-6.1-sol and gpt-6-luna.', 'su-tuned'), consentBox, error, footer);
+    body.replaceChildren(...(gpt ? [gpt] : []), keys, field('main', 'Main model'), field('quick', 'Quick model'), consentBox, error, footer);
     validate();
     const detail = ai.detail ?? (data.state === 'off' ? 'AI is off for this start.' : 'Couldn’t read Pi’s models.');
     // With Sign in with ChatGPT, its line above is the way in; no error is needed for a list that is only empty.
@@ -459,7 +545,7 @@ export async function aiDialog(ai, changed) {
   const show = async (next, focus = false, retry = false) => {
     mode = next;
     for (const radio of group.children) { const selected = radio.dataset.mode === mode; radio.setAttribute('aria-checked', String(selected)); radio.tabIndex = selected ? 0 : -1; if (focus && selected) radio.focus(); }
-    blurb.textContent = { local: 'Models run on this Mac. Nothing leaves it.', cloud: 'Models run at the provider you choose. Transcript text is sent there.', off: 'Transcription only.' }[mode];
+    blurb.textContent = { local: 'Nothing leaves this Mac.', cloud: 'Runs at your provider.', off: 'Transcription only.' }[mode];
     content?.remove(); content = node('div', undefined, 'su-ai-body'); body.append(content);
     const target = content;
     const error = node('p', undefined, 'su-error'); error.setAttribute('role', 'alert'); error.hidden = true;
@@ -478,7 +564,7 @@ export async function aiDialog(ai, changed) {
     }, false, true);
     const footer = node('div', undefined, 'su-save'); footer.append(save);
     if (mode === 'off' || ai.forcedOff) {
-      target.append(node('p', ai.forcedOff ? 'Off for this start (MEETING_CLOUD=0).' : 'No AI. Recording, transcription, listening and exports work as usual; notes, the Board, Explain and plans are unavailable.', 'su-ai-grey'), error, footer);
+      target.append(node('p', ai.forcedOff ? 'Off for this start (MEETING_CLOUD=0).' : 'Notes, the Board, Explain and plans are off.', 'su-ai-grey'), error, footer);
       save.disabled = !!ai.forcedOff; return;
     }
     target.append(node('p', 'Looking on this Mac…', 'su-muted'));
@@ -497,14 +583,14 @@ export async function aiDialog(ai, changed) {
         target.append(node('p', `✓ ${servers} · ${items.length} ${items.length === 1 ? 'model' : 'models'} on this Mac`, 'su-ai-grey'));
         for (const role of ['main', 'quick']) {
           const wrap = node('div', undefined, 'su-field'), label = node('label');
-          label.append(node('strong', role === 'main' ? 'Main model' : 'Quick model'), node('span', role === 'main' ? ' · notes, plans, Explain' : ' · the Board, corrections, meeting names', 'su-muted'));
+          label.append(node('strong', role === 'main' ? 'Main model' : 'Quick model'));
           const select = node('select'); select.id = `su-ai-${role}`; label.htmlFor = select.id;
           for (const item of items) { const option = node('option', item.id); option.value = item.id; select.append(option); }
           select.value = data.settings?.[role === 'main' ? 'localMainModel' : 'localQuickModel'] ?? items[0].id;
           if (!select.value) select.value = items[0].id;
           wrap.append(label, select); target.append(wrap);
         }
-        target.append(node('p', 'Nothing leaves this Mac. While you record, the live Board and corrections wait until you stop, so the Mac stays free for transcription.', 'su-muted'));
+        target.append(node('p', 'While you record, the Board and corrections wait until you stop.', 'su-muted'));
       }
       target.append(error, footer);
       if (retry) (target.querySelector('select') ?? target.querySelector('.su-consent > button'))?.focus();

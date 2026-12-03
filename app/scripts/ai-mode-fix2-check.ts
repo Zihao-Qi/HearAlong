@@ -8,6 +8,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { startServer } from '../src/server.ts';
 import { Keychain } from '../src/setup/api-keys.ts';
 import { fakePi, table, until } from '../test/helpers/setup-pi.ts';
+import { chooseModel, listedModels, modelValue } from './model-picker.ts';
 
 const rows = ['ollama example-local 32K 4K no no', 'openai-codex gpt-6.1-sol 32K 4K no no', 'openai-codex gpt-6-luna 32K 4K no no'];
 export async function checkFix2(browser: Browser, out: string) {
@@ -50,23 +51,23 @@ export async function checkFix2(browser: Browser, out: string) {
       await open(page, app.url); await cloud(page);
       await page.getByRole('button', { name: 'Add a Gemini API key', exact: true }).click(); await page.locator('#su-key-input').fill('fictional-key'); await page.getByRole('button', { name: 'Save key', exact: true }).click();
       await page.getByRole('button', { name: 'Remove the Gemini key', exact: true }).waitFor();
-      assert.equal(await page.locator('#su-pi-models option[value="google/fictional"]').count(), 1);
-      await page.locator('#su-ai-main').fill('google/fictional'); await page.locator('#su-ai-quick').fill('google/fictional'); await page.locator('#su-cloud-consent').check();
+      assert.equal((await listedModels(page, 'main')).includes('google/fictional'), true);
+      await chooseModel(page, 'main', 'google/fictional'); await chooseModel(page, 'quick', 'google/fictional'); await page.locator('#su-cloud-consent').check();
       assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isEnabled(), true);
     }, { keyRows: { google: ['google fictional 32K 4K no no'] } });
     await run('1-key-remove-no-local-id', {}, async (page, _pi, app) => {
       await open(page, app.url); await cloud(page);
       await page.getByRole('button', { name: 'Add a Gemini API key', exact: true }).click(); await page.locator('#su-key-input').fill('fictional-key'); await page.getByRole('button', { name: 'Save key', exact: true }).click();
       await page.getByRole('button', { name: 'Remove the Gemini key', exact: true }).waitFor();
-      await page.locator('#su-ai-main').fill('google/fictional'); await page.getByRole('button', { name: 'Remove the Gemini key', exact: true }).click();
+      await chooseModel(page, 'main', 'google/fictional'); await page.getByRole('button', { name: 'Remove the Gemini key', exact: true }).click();
       await page.getByRole('button', { name: 'Add a Gemini API key', exact: true }).waitFor();
-      assert.equal((await page.locator('#su-ai-main').inputValue()).startsWith('ollama/'), false);
-      assert.equal(await page.locator('#su-pi-models option[value="google/fictional"]').count(), 0);
+      assert.equal((await modelValue(page, 'main')).startsWith('ollama/'), false);
+      assert.equal((await listedModels(page, 'main')).includes('google/fictional'), false);
     }, { keyRows: { google: ['google fictional 32K 4K no no'] } });
     await run('2-cloud-defaults', {}, async (page, _pi, app) => {
       await open(page, app.url); await cloud(page);
-      assert.equal(await page.locator('#su-ai-main').inputValue(), 'openai-codex/gpt-6.1-sol');
-      assert.equal(await page.locator('#su-ai-quick').inputValue(), 'openai-codex/gpt-6-luna');
+      assert.equal(await modelValue(page, 'main'), 'openai-codex/gpt-6.1-sol');
+      assert.equal(await modelValue(page, 'quick'), 'openai-codex/gpt-6-luna');
       await page.locator('#su-cloud-consent').check(); assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isEnabled(), true);
     });
     await run('2-no-cloud-hint', {}, async (page, _pi, app) => {
@@ -144,7 +145,7 @@ export async function checkFix2(browser: Browser, out: string) {
       assert.equal(await page.locator('.su-ai-modes').evaluate(e => getComputedStyle(e).display), 'grid');
       assert.equal(await page.locator('label[for="su-ai-main"] strong').innerText(), 'Main model');
       assert.equal(await page.locator('label[for="su-ai-quick"] strong').innerText(), 'Quick model');
-      assert.equal(await page.locator('label[for="su-ai-quick"] .su-muted').innerText(), ' · the Board, corrections, meeting names');
+      assert.equal(await page.locator('label[for="su-ai-quick"] .su-muted').count(), 0);
       await page.getByRole('button', { name: 'Save', exact: true }).evaluate((e: HTMLButtonElement) => { e.disabled = true; });
       await page.getByRole('button', { name: 'Close', exact: true }).focus(); await page.keyboard.press('Shift+Tab'); assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-quick');
       await pi.configure({ table: table(rows.slice(1)) }); await page.getByRole('radio', { name: 'Off', exact: true }).click(); await page.getByRole('radio', { name: 'On this Mac', exact: true }).click();

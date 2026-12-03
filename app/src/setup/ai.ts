@@ -279,7 +279,7 @@ export class AiSetup {
       }
       if (this.closed) throw new Error('AI setup has stopped.');
       const managed = this.settings().setupSeen !== undefined || this.settings().aiMode !== undefined || (value && typeof value === 'object' && 'mode' in value);
-      if (managed && mode === 'cloud' && consent !== true && !consentCovers(this.settings().cloudConsent, [main as string, quick as string])) throw new Error('Tick Send this to the chosen providers before saving cloud AI.');
+      if (managed && mode === 'cloud' && consent !== true && !consentCovers(this.settings().cloudConsent, [main as string, quick as string])) throw new Error('Tick “Send to” before saving cloud AI.');
       const next: AiSettings = { ...this.settings(), ...(mode === 'cloud' ? { mainModel: main as string, quickModel: quick as string } : {}) };
       if (managed) {
         next.aiMode = mode as AiMode;
