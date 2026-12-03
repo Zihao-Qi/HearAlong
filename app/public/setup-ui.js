@@ -99,7 +99,7 @@ function modelPicker(id, onPick) {
   const show = () => {
     const model = models.find(m => m.id === value);
     text.replaceChildren(node('span', model ? model.model : value || 'Choose a model', 'su-pick-name'));
-    if (model && several()) text.append(node('span', ` · ${providerName(model.provider)}`, 'su-muted su-pick-provider'));
+    if (model && several()) text.append(node('span', `\u00a0· ${providerName(model.provider)}`, 'su-muted su-pick-provider'));
     trigger.dataset.value = value;
   };
   const setActive = index => {
@@ -121,14 +121,14 @@ function modelPicker(id, onPick) {
       for (const m of items) {
         const option = node('div', undefined, 'su-pick-option'); option.id = `${id}-option-${options.length}`;
         option.setAttribute('role', 'option'); option.setAttribute('aria-selected', String(m.id === value)); option.dataset.value = m.id;
-        const name = node('span', m.model, 'su-pick-name');
-        if (g === 0 && tuned.length && several()) name.append(node('span', ` · ${providerName(m.provider)}`, 'su-muted'));
-        option.append(name); if (m.id === value) option.append(glyph('M3.5 8.5l3 3 6-7', '#2F56C6'));
+        const label = node('span', undefined, 'su-pick-text'); label.append(node('span', m.model, 'su-pick-name'));
+        if (g === 0 && tuned.length && several()) label.append(node('span', `\u00a0· ${providerName(m.provider)}`, 'su-muted su-pick-provider'));
+        option.append(label); if (m.id === value) option.append(glyph('M3.5 8.5l3 3 6-7', '#2F56C6'));
         option.onclick = () => choose(m.id); group.append(option); options.push(option);
       }
       list.append(group);
     });
-    none.textContent = options.length ? '' : q ? `No model matches “${filter.value.trim()}”` : 'No models'; none.hidden = !!options.length;
+    none.textContent = options.length ? '' : q ? `No model matches “${filter.value.trim()}”` : 'No models'; // never hidden: a live region must stay in the tree to be announced
     setActive(!options.length ? -1 : q ? 0 : options.findIndex(o => o.dataset.value === value));
   };
   const open = () => {
