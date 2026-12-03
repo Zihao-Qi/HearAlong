@@ -1,6 +1,7 @@
 // Surviving setup contracts, shared by the current UI check and the focused fixture drivers.
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
+import { listedModels, modelValue } from './model-picker.ts';
 
 export async function assertSetupFix2(page: Page, id: number, facts: Record<string, any> = {}) {
   switch (id) {
@@ -88,13 +89,13 @@ export async function assertSetupFix1(page: Page, id: number, facts: Record<stri
       assert.ok(Math.abs(use.x + use.width - current.x - current.width) <= 0.5, 'In use and Use have the same right edge'); break;
     }
     case 14:
-      assert.equal(await page.locator('dialog .su-count').innerText(), 'From Pi · 1 model from 1 provider'); break;
+      assert.equal((await listedModels(page, 'main')).length, 1); break;
     case 15: {
       assert.equal(await page.getByText('Model choices are set by the environment for this start.', { exact: true }).count(), 0);
       const hint = page.getByText('Set by the environment.', { exact: true }), save = page.getByRole('button', { name: 'Save', exact: true });
       assert.equal(await hint.count(), 1); assert.equal(await save.isDisabled(), true);
-      assert.equal(await page.locator('#su-ai-main').inputValue(), 'example/main');
-      assert.equal(await page.locator('#su-ai-main').evaluate((e: HTMLInputElement) => e.readOnly), true);
+      assert.equal(await modelValue(page, 'main'), 'example/main');
+      assert.equal(await page.locator('#su-ai-main').getAttribute('aria-disabled'), 'true');
       assert.equal(await save.getAttribute('aria-describedby'), await hint.getAttribute('id')); assert.equal(await save.getAttribute('title'), await hint.innerText()); break;
     }
   }

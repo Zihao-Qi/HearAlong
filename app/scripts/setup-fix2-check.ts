@@ -1,6 +1,7 @@
 // Focused setup fixtures; contracts are shared with ui-pass in setup-assertions.ts.
 import assert from 'node:assert/strict';
-import { chromium, type Page } from 'playwright-core';
+import { chromium, type Page, type Route } from 'playwright-core';
+import { chooseModel } from './model-picker.ts';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,9 +101,14 @@ export async function runSetupFix2Checks(check: Check) {
             await shot(page, `06-${width}-copy-targets`); await check(page, id);
           } else if (id === 7) {
             await page.locator('[data-setup-row="ai"] button').click(); await page.locator('#su-ai-main').waitFor();
-            await shot(page, `07-${width}-valid`); await check(page, id, { state: 'valid' });
-            await page.locator('#su-ai-main').fill('unknown/model'); await shot(page, `07-${width}-invalid`); await check(page, id, { state: 'invalid' });
-            await page.locator('#su-ai-main').fill('example/main'); await check(page, id, { state: 'valid' }); await page.keyboard.press('Escape');
+            await shot(page, `07-${width}-valid`); await check(page, id, { state: 'valid' }); await page.keyboard.press('Escape');
+            // The picker lists only Pi's models, so an unlisted one can only be a saved choice Pi no longer lists.
+            const unlisted = (route: Route) => route.fulfill({ json: { state: 'ok', models: [{ id: 'example/main' }, { id: 'example/quick' }], count: 2, providers: ['example'], settings: { cloudMainModel: 'unknown/model' } } });
+            await page.route('**/api/setup/ai/models?*', unlisted);
+            await page.locator('[data-setup-row="ai"] button').click(); await page.locator('#su-ai-main[data-value="unknown/model"]').waitFor();
+            await shot(page, `07-${width}-invalid`); await check(page, id, { state: 'invalid' });
+            await chooseModel(page, 'main', 'example/main'); await check(page, id, { state: 'valid' }); await page.keyboard.press('Escape');
+            await page.unroute('**/api/setup/ai/models?*', unlisted);
             const envState = await page.evaluate(() => { const ui = (window as any).fixUi; ui.status.rows[2].main.source = 'env'; ui.render(); return ui.status; });
             await page.route('**/api/setup', route => route.fulfill({ json: envState }));
             await page.locator('[data-setup-row="ai"] button').click(); await page.locator('#su-ai-main').waitFor();

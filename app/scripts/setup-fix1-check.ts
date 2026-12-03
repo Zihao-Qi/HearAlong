@@ -89,7 +89,18 @@ export async function runSetupFix1Checks(check: Check) {
   async function recheck(f: Awaited<ReturnType<typeof fixture>>) {
     const response = await f.context.request.post(`${f.app.url}/api/setup/recheck`, { headers: { Origin: f.app.url } }); assert.ok(response.ok());
   }
+  // Page requests seen while closing (in order, with the goodbye), so an idle timeout can say which request kept the closed page registered.
+  const afterGoodbye: string[] = [];
+  async function idleAfterClose(isIdle: () => boolean) {
+    try { await until(isIdle, 10_000, 'the server to go idle after the page closed'); }
+    catch (e) { throw new Error(`${(e as Error).message} Page requests while closing: ${afterGoodbye.join(', ') || 'none'}`); }
+  }
   async function closeRegisteredPage(page: Page) {
+    afterGoodbye.length = 0;
+    page.context().on('request', request => {
+      const headers = request.headers();
+      if (headers['x-page'] || new URL(request.url()).pathname === '/api/bye') afterGoodbye.push(`${request.method()} ${new URL(request.url()).pathname}${new URL(request.url()).search} seq=${headers['x-page-seq'] ?? '-'}`);
+    });
     const pageId = await page.evaluate(async () => { const path = '/page-session.js'; return (await import(path)).pageId; });
     // CDP tab-close can destroy the target without running pagehide. Deliver that lifecycle event while the target is
     // alive, then acknowledge its real beacon before closing. A missing/wrong goodbye still fails the idle assertions.
@@ -120,10 +131,10 @@ export async function runSetupFix1Checks(check: Check) {
         await f.page.setViewportSize({ width: 390, height: 900 }); await shot(f.page, '01-390-alive-after-grace');
         await check(f.page, 1, { idle: f.idle, heartbeats });
         await f.page.locator('#open-app').click(); await f.page.locator('#meeting-button').waitFor();
-        await closeRegisteredPage(f.page); await until(() => f.idle, 10_000, 'the server to go idle after the page closed');
+        await closeRegisteredPage(f.page); await idleAfterClose(() => f.idle);
       } finally { await f.dispose(); }
       const closing = await fixture({ seen: false, idle: true });
-      try { await closing.page.goto(`${closing.app.url}/setup`); await closing.page.locator('[data-setup-row="speech"]').waitFor(); await closeRegisteredPage(closing.page); await until(() => closing.idle, 10_000, 'the server to go idle after the page closed'); }
+      try { await closing.page.goto(`${closing.app.url}/setup`); await closing.page.locator('[data-setup-row="speech"]').waitFor(); await closeRegisteredPage(closing.page); await idleAfterClose(() => closing.idle); }
       finally { await closing.dispose(); }
     });
     await run(2, async () => {

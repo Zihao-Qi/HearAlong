@@ -8,6 +8,7 @@ import { chromium, type Page } from 'playwright-core';
 import { startServer } from '../src/server.ts';
 import { fakePi, table, until } from '../test/helpers/setup-pi.ts';
 import { checkFix2 } from './ai-mode-fix2-check.ts';
+import { chooseModel } from './model-picker.ts';
 
 const out = resolve(process.argv[2] ?? 'artifacts/ai-mode'); await mkdir(out, { recursive: true });
 const cleanups: (() => unknown)[] = [], screenshots: string[] = [], errors: string[] = [];
@@ -45,7 +46,7 @@ try {
       await shot(page, `${width}-local-found-keyboard`);
       await pi.configure({ table: table(rows.slice(1)) });
       await group.getByRole('radio', { name: 'Off', exact: true }).click();
-      await dialog.getByText('No AI. Recording, transcription, listening and exports work as usual; notes, the Board, Explain and plans are unavailable.', { exact: true }).waitFor();
+      await dialog.getByText('Notes, the Board, Explain and plans are off.', { exact: true }).waitFor();
       await shot(page, `${width}-off`);
       await group.getByRole('radio', { name: 'On this Mac', exact: true }).click();
       await dialog.getByText('No model server found on this Mac', { exact: true }).waitFor();
@@ -64,9 +65,9 @@ try {
       await shot(page, `${width}-cloud-needs-consent`);
       await dialog.locator('#su-cloud-consent').check();
       assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).isEnabled(), true);
-      await dialog.locator('#su-ai-main').fill('other/main');
+      await chooseModel(dialog, 'main', 'other/main');
       assert.equal(await dialog.locator('#su-cloud-consent').isChecked(), false);
-      await dialog.getByText('What goes to example, other', { exact: true }).waitFor();
+      await dialog.getByText('Send to example and other', { exact: true }).waitFor();
       await shot(page, `${width}-cloud-new-provider`);
       await dialog.locator('#su-cloud-consent').check(); await shot(page, `${width}-cloud-consented`);
       await group.getByRole('radio', { name: 'Cloud', exact: true }).focus(); await page.keyboard.press('ArrowRight');

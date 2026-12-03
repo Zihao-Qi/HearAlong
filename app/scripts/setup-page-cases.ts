@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Browser, Route } from 'playwright-core';
 import { join } from 'node:path';
 import { runSetupFix1Checks } from './setup-fix1-check.ts';
+import { listedModels, modelValue } from './model-picker.ts';
 import { runSetupFix2Checks } from './setup-fix2-check.ts';
 import { assertSetupFix1, assertSetupFix2 } from './setup-assertions.ts';
 
@@ -177,14 +178,34 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
         ui.status.rows[1] = { id: 'ai', mode: 'cloud', state: 'ready', main: { id: 'example/example-001' }, quick: { id: 'example/example-002' } }; ui.render();
       });
       await page.locator('[data-setup-row="ai"]').getByRole('button', { name: 'Change', exact: true }).click();
-      await page.locator('#su-ai-main').waitFor(); assert.equal(await page.locator('#su-pi-models option').count(), 320);
-      await page.locator('#su-ai-main').fill('unknown');
-      assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
-      assert.equal(await page.locator('#su-ai-main-error').isVisible(), true);
-      await page.locator('#su-ai-main').fill('example/example-001'); await page.locator('#su-cloud-consent').check();
-      await page.route('**/api/setup/ai', route => route.fulfill({ status: 400, json: { error: 'Pi doesn’t list example/example-001.' } }));
+      await page.locator('#su-ai-main').waitFor(); assert.equal((await listedModels(page, 'main')).length, 320);
+      // The whole list shows on opening, though a model is chosen; typing narrows it; it scrolls in a short box.
+      await page.locator('#su-ai-main').click();
+      const list = page.locator('#su-ai-main-list');
+      assert.equal(await list.getByRole('option').count(), 320);
+      assert.equal(await list.getByRole('option', { selected: true }).textContent(), 'example-001');
+      assert.ok((await list.boundingBox())!.height <= 300, 'the list scrolls in a short box');
+      await page.keyboard.type('31');
+      assert.deepEqual(await list.getByRole('option').allTextContents(), ['example-031', 'example-131', 'example-231', 'example-310', 'example-311', 'example-312', 'example-313', 'example-314', 'example-315', 'example-316', 'example-317', 'example-318', 'example-319']);
+      await page.keyboard.type('9x'); await page.getByRole('status').filter({ hasText: 'No model matches “319x”' }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-main'); assert.equal(await page.locator('dialog.setup-ui').isVisible(), true);
+      // Its name carries the choice; Tab leaves the picker (the scrolling list is no Tab stop) and closes it;
+      // Escape on the button with the panel open (after Shift+Tab) closes only the panel.
+      assert.equal(await page.getByRole('button', { name: 'Main model example-001', exact: true }).count(), 1);
+      await page.locator('#su-ai-main').click(); await page.keyboard.press('Tab');
+      assert.equal(await page.locator('#su-ai-main').getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.evaluate(() => document.getElementById('su-ai-main')!.closest('.su-picker')!.contains(document.activeElement)), false);
+      await page.locator('#su-ai-main').click(); await page.keyboard.press('Shift+Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-main');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#su-ai-main').getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('dialog.setup-ui').isVisible(), true);
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      assert.equal(await modelValue(page, 'main'), 'example/example-002');
+      await page.locator('#su-cloud-consent').check();
+      await page.route('**/api/setup/ai', route => route.fulfill({ status: 400, json: { error: 'Pi doesn’t list example/example-002.' } }));
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await page.getByRole('alert').getByText('Pi doesn’t list example/example-001.', { exact: true }).waitFor();
+      await page.getByRole('alert').getByText('Pi doesn’t list example/example-002.', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       assert.equal(await page.getByRole('dialog').evaluate(e => e.scrollWidth > e.clientWidth), false);
       await page.keyboard.press('Escape');
@@ -207,7 +228,7 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
         await dialog.locator('.su-chatgpt').getByText('ChatGPT · reader@example.com', { exact: true }).waitFor();
         await dialog.getByText('Anthropic · signed in through Pi', { exact: true }).waitFor();
         assert.equal(await dialog.getByText('OpenAI · signed in through Pi').count(), 0, 'the ChatGPT line already says how OpenAI is reached');
-        assert.equal((await dialog.locator('.su-consent p').first().textContent())!.includes('web lookups'), web);
+        assert.equal((await dialog.locator('.su-consent p').first().textContent())!.includes('web search terms'), web);
         await page.keyboard.press('Escape');
         await page.unroute('**/api/setup', setupRoute); await page.unroute('**/api/setup/ai/models?refresh=1*', modelsRoute); await page.unroute('**/api/setup/ai/keys?fresh=1', keysRoute);
       }

@@ -10,6 +10,7 @@ import { chromium, type Page } from 'playwright-core';
 import { startServer } from '../src/server.ts';
 import { fakePi, table, until } from '../test/helpers/setup-pi.ts';
 import { fakeProviders, fakeSecurity } from '../test/helpers/api-keys.ts';
+import { chooseModel, listedModels, modelValue } from './model-picker.ts';
 
 const out = resolve(process.argv[2] ?? 'artifacts/api-keys-check'); await mkdir(out, { recursive: true });
 const cleanups: (() => unknown)[] = [], shots: string[] = [], checks: string[] = [], errors: string[] = [];
@@ -44,8 +45,8 @@ try {
   for (const width of [1280, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
-    const dialog = page.locator('dialog.setup-ui'), keyLine = dialog.locator('.su-key-line').filter({ hasText: /own API key:/ });
-    const input = dialog.locator('#su-key-input'), count = dialog.locator('.su-count');
+    const dialog = page.locator('dialog.setup-ui'), keyLine = dialog.locator('.su-key-line').filter({ hasText: /an API key:/ });
+    const input = dialog.locator('#su-key-input');
     const open = async () => {
       await page.goto(`${app.url}/setup`);
       const row = page.locator('[data-setup-row="ai"]');
@@ -62,7 +63,7 @@ try {
       await row.getByRole('button', { name: 'Other options' }).click(); await dialog.locator('.su-keys').waitFor();
       // Nothing is signed in: the line is the other way in, fits beside three buttons, and the error points to it.
       await keyLine.waitFor();
-      assert.equal(await keyLine.locator('.su-key-text').textContent(), 'Or use your own API key:');
+      assert.equal(await keyLine.locator('.su-key-text').textContent(), 'Or use an API key:');
       assert.deepEqual(await keyLine.locator('button').allTextContents(), ['Gemini', 'OpenAI', 'Anthropic']);
       assert.ok(await oneLine(keyLine.locator('.su-key-text')), 'the line wraps beside three buttons');
       // The ChatGPT line is the way in: no Pi sign-in error beside it.
@@ -125,8 +126,7 @@ try {
     assert.deepEqual(await security.store(), {}); assert.deepEqual((await settings()).apiKeys ?? [], []);
     pass(`${width}: rejected and unreachable keys are not saved and say why`);
 
-    // A good key: the line, the count and the model list change in the same dialog.
-    const before = (await count.textContent())!;
+    // A good key: the line and the model list change in the same dialog.
     // Retry with the mouse; Close and the backdrop wait while the key is checked, so nothing is saved unseen.
     providers.state.delayMs = 1200;
     await dialog.getByRole('button', { name: 'Save key' }).click();
@@ -139,10 +139,9 @@ try {
     await saved.waitFor();
     assert.equal(await dialog.locator('.su-close').isDisabled(), false);
     assert.ok(await height(saved.getByRole('button', { name: 'Remove the Gemini key' })) >= 44, 'Remove is 44 px');
-    assert.notEqual(await count.textContent(), before);
-    assert.match((await count.textContent())!, width === 1280 ? /^From Pi · 2 models from 1 provider$/ : /^From Pi · 4 models from 2 providers$/);
-    assert.ok((await dialog.locator('datalist option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value))).includes('google/gemini-fictional-pro'));
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'su-ai-main');
+    assert.equal((await listedModels(dialog, 'main')).length, width === 1280 ? 2 : 4);
+    assert.ok((await listedModels(dialog, 'main')).includes('google/gemini-fictional-pro'));
     assert.deepEqual(await keyLine.locator('button').allTextContents(), ['OpenAI']);
     assert.equal(await dialog.locator('[role="alert"]:visible').count(), 0);
     assert.deepEqual(await security.store(), { 'HearAlong/google': GOOD });
@@ -150,22 +149,22 @@ try {
     pass(`${width}: a saved key lists its models at once and leaves only the other buttons`);
 
     // Choose a Gemini model, then remove the key: the choice goes back to the default and the dialog says so for 5 s.
-    await dialog.locator('#su-ai-main').fill('google/gemini-fictional-pro');
-    if (width === 1280) await dialog.locator('#su-ai-quick').fill('google/gemini-fictional-flash');
+    await chooseModel(dialog, 'main', 'google/gemini-fictional-pro');
+    if (width === 1280) await chooseModel(dialog, 'quick', 'google/gemini-fictional-flash');
     await dialog.locator('#su-cloud-consent').check();
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     assert.equal((await settings()).mainModel, 'google/gemini-fictional-pro');
     await open();
     // One steady, initially empty status node: its text is set and cleared, never re-created.
-    const status = await dialog.locator('[role="status"]').elementHandle();
+    const status = await dialog.locator('.su-key-status[role="status"]').elementHandle();
     assert.ok(status, 'no status node'); assert.equal(await status.textContent(), '');
     await dialog.getByRole('button', { name: 'Remove the Gemini key' }).click();
     const noticeText = width === 1280 ? 'Main and Quick models are back to the defaults.' : 'Main model is back to the default.';
     const notice = dialog.getByText(noticeText, { exact: true });
     await notice.waitFor();
     assert.equal(await status.textContent(), noticeText);
-    assert.equal(await dialog.locator('#su-ai-main').inputValue(), width === 1280 ? '' : 'openai-codex/gpt-6.1-sol');
+    assert.equal(await modelValue(dialog, 'main'), width === 1280 ? '' : 'openai-codex/gpt-6.1-sol');
     assert.equal(await dialog.locator('.su-key-line').filter({ hasText: 'key ending' }).count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-key-add')), 'google');
     assert.equal((await settings()).mainModel, null); assert.deepEqual(await security.store(), {});
@@ -176,7 +175,7 @@ try {
     await until(async () => await status.textContent() === '', 7000);
     await page.keyboard.type('ional');
     assert.equal(await input.inputValue(), 'sk-fictional'); assert.equal(await input.evaluate(element => element === document.activeElement), true);
-    assert.equal(await status.evaluate(element => element.isConnected && element === element.closest('dialog')!.querySelector('[role="status"]')), true);
+    assert.equal(await status.evaluate(element => element.isConnected && element === element.closest('dialog')!.querySelector('.su-key-status[role="status"]')), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-key-add')), 'openai');
     pass(`${width}: removing resets the provider's chosen models and says so for 5 s, without moving focus`);
@@ -204,7 +203,7 @@ try {
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
       await open();
       await until(async () => await keyLine.locator('button').count() === 3);
-      assert.equal(await keyLine.locator('.su-key-text').textContent(), 'More models with your own API key:');
+      assert.equal(await keyLine.locator('.su-key-text').textContent(), 'More with an API key:');
       assert.ok(await oneLine(keyLine.locator('.su-key-text')), 'the line wraps beside three buttons');
       await shot(page, `${width}-three-buttons`);
       await pi.configure({ table: SUBSCRIPTION, keyRows: GOOGLE, stored: ['anthropic'] });

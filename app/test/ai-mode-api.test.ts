@@ -78,7 +78,7 @@ test('cloud consent is enforced when saving; a new provider asks again', async t
   const f = await fixture(t, { aiMode: 'off' }, [...cloud, 'other main 32K 4K no no']);
   const pair = { mode: 'cloud', main: 'example/main', quick: 'example/quick' };
   let response = await f.request('/api/setup/ai', 'PUT', pair);
-  assert.equal(response.status, 400); assert.match((await response.json()).error, /Send this/);
+  assert.equal(response.status, 400); assert.match((await response.json()).error, /Send to/);
   assert.equal((await f.settings()).aiMode, 'off');
   assert.equal((await f.request('/api/setup/ai', 'PUT', { ...pair, consent: true })).status, 200);
   assert.deepEqual((await f.settings()).cloudConsent.providers, ['example']);
