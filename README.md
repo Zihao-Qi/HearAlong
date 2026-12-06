@@ -71,4 +71,4 @@ I designed HearAlong and made its product decisions; the code was written with A
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses: see [app/public/vendor/README.md](app/public/vendor/README.md) and [THIRD-PARTY-LICENSES/](THIRD-PARTY-LICENSES/).
+MIT, see [LICENSE](LICENSE). Bundled libraries and model weights keep their own licenses: see [app/public/vendor/README.md](app/public/vendor/README.md), [app/vendor/dtln-aec/README.md](app/vendor/dtln-aec/README.md) and [THIRD-PARTY-LICENSES/](THIRD-PARTY-LICENSES/).

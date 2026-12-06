@@ -10,3 +10,7 @@
 
 # Private material (evaluation, real data, notes): its own private Git repository
 /private
+__pycache__/
+
+# DTLN-aec weights (~20 MB, downloaded from the GitHub release asset via `npm run fetch:dtln`)
+/app/vendor/dtln-aec/dtln_aec_512_fp16.bin

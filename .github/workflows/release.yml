@@ -26,6 +26,8 @@ jobs:
         run: |
           npm ci --prefix app/desktop --ignore-scripts
           ELECTRON_CACHE="$RUNNER_TEMP/electron-cache" node app/desktop/node_modules/electron/install.js
+      - name: Fetch DTLN weights
+        run: npm --prefix app run fetch:dtln
       - name: Build signed arm64 app and archive
         run: node app/desktop/scripts/package.cjs "$RUNNER_TEMP/desktop"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

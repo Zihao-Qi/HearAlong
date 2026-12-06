@@ -12,6 +12,7 @@ import { MeetingStore } from '../src/store.ts';
 import { SampleCaptureClock } from '../public/capture-clock.js';
 import { delayedAec } from './fixtures/delayed-aec.ts';
 import { observeEcho } from './helpers/observe-echo.ts';
+import { requireDtlnWeights } from './helpers/dtln-weights.ts';
 
 const frame = (wall: number, samples = 16000) => ({ pcm: new Float32Array(samples), timing: { captureWallMs: wall } });
 const bytes = (pcm: Float32Array) => Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -209,6 +210,7 @@ test('pin first remote; other remote frames/end cannot change or retire its sess
 });
 
 test('more than ten total seconds of live-call missing reference logs once, even with fresh endpoints', async () => {
+  await requireDtlnWeights();
   let now = 0; const logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 0, clock: () => now, log: line => logs.push(line) });
   try {
     for (let n = 0; n < 24; n++) {
@@ -223,6 +225,7 @@ test('more than ten total seconds of live-call missing reference logs once, even
 });
 
 for (const stop of ['end', 'close', 'abandon', 'inactive'] as const) test(`P1: ${stop} signals flush before seal; last microphone impulse survives without reference timeout`, async t => {
+  await requireDtlnWeights();
   const directory = await mkdtemp(join(tmpdir(), 'echo-review-seal-')), store = new MeetingStore(directory), meeting = store.createMeeting();
   const observed = observeEcho(t), logs: string[] = [], live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript }, log: line => logs.push(line) });
   try {

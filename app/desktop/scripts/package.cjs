@@ -2,7 +2,8 @@
 'use strict';
 // Build dependencies must already be installed in desktop/. All downloads, caches, staging and output stay under argv[2].
 const { resolve, join } = require('node:path');
-const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, openSync, readSync, closeSync, existsSync } = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, realpathSync, openSync, readSync, closeSync, existsSync } = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { packager } = require('@electron/packager');
@@ -15,11 +16,8 @@ const out = process.argv[2] && resolve(process.argv[2]);
 if (process.argv.length !== 3 || !out) throw new Error('Usage: node desktop/scripts/package.cjs EMPTY_OUTPUT_FOLDER');
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Build on an Apple Silicon Mac.');
 if (existsSync(out) && readdirSync(out).length) throw new Error('Output folder must be empty.');
-mkdirSync(out, { recursive: true });
 const cache = join(out, 'cache');
-mkdirSync(cache);
 const env = { ...process.env, npm_config_cache: join(cache, 'npm'), ELECTRON_CACHE: join(cache, 'electron'), TMPDIR: join(out, 'tmp') };
-mkdirSync(env.TMPDIR);
 function run(command, args, options = {}) { return execFileSync(command, args, { env, stdio: 'inherit', ...options }); }
 function download(url, dest) { run('/usr/bin/curl', ['-fSL', url, '-o', dest]); }
 function walk(root) {
@@ -35,6 +33,12 @@ function macho(path) {
   return ['cffaedfe', 'cefaedfe', 'cafebabe', 'bebafeca', 'cafebabf'].includes(magic.toString('hex'));
 }
 (async () => {
+  // Fail before staging or downloading anything if the DTLN weights asset is absent, symlinked, or corrupted.
+  const { DTLN_WEIGHTS_BYTES, DTLN_WEIGHTS_FILENAME, DTLN_WEIGHTS_SHA256, verifyDtlnWeightsFile } = await import(pathToFileURL(join(source, 'src/dtln-aec.ts')).href);
+  await verifyDtlnWeightsFile(join(source, 'vendor/dtln-aec', DTLN_WEIGHTS_FILENAME), DTLN_WEIGHTS_BYTES, DTLN_WEIGHTS_SHA256, { rejectSymlink: true });
+  mkdirSync(out, { recursive: true });
+  mkdirSync(cache);
+  mkdirSync(env.TMPDIR);
   const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
   const desktop = JSON.parse(readFileSync(join(source, 'desktop/package.json'), 'utf8'));
   const shell = join(out, 'shell');
@@ -48,6 +52,17 @@ function macho(path) {
   const server = join(resources, 'server'), bin = join(resources, 'bin');
   mkdirSync(server, { recursive: true }); mkdirSync(bin);
   for (const file of ['src', 'public', 'pi-extensions', 'package.json', 'package-lock.json']) cpSync(join(source, file), join(server, file), { recursive: true });
+  const dtlnVendorSrc = join(source, 'vendor/dtln-aec'), dtlnVendorDst = join(server, 'vendor/dtln-aec');
+  for (const dir of [join(source, 'vendor'), dtlnVendorSrc]) {
+    const info = lstatSync(dir);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`Refusing to bundle non-directory vendor path: ${dir}`);
+  }
+  mkdirSync(dtlnVendorDst, { recursive: true });
+  for (const file of [DTLN_WEIGHTS_FILENAME, 'LICENSE', 'README.md']) {
+    const from = join(dtlnVendorSrc, file), info = lstatSync(from);
+    if (info.isSymbolicLink() || !info.isFile()) throw new Error(`Refusing to bundle non-regular vendor file: ${from}`);
+    cpSync(from, join(dtlnVendorDst, file), { dereference: true });
+  }
   cpSync(resolve(source, '../install.sh'), join(resources, 'install.sh'));
   cpSync(join(source, 'desktop/swap.cjs'), join(resources, 'swap.cjs'));
   cpSync(resolve(source, '../LICENSE'), join(resources, 'LICENSE'));
@@ -103,9 +118,12 @@ function macho(path) {
   run(node, ['--input-type=module', '-e', "import { version, libraryPath, getAvailableBackends } from 'transcribe-cpp'; console.log(JSON.stringify({version:version(), library:libraryPath(), backends:getAvailableBackends()}));"], { cwd: join(bundled, 'server') });
   // Test-only headless worker switch: prove packaged JS resolves/loads its adjacent WASM inside the signed bundle.
   // No Electron/UI launch, audio device, process tap, network or writes into the app are involved.
+  const expectedBundledWeights = join(realpathSync(bundled), 'server/vendor/dtln-aec', DTLN_WEIGHTS_FILENAME);
   const aec = JSON.parse(run(node, ['--experimental-strip-types', 'src/echo-audio.ts', '--self-test'],
     { cwd: join(bundled, 'server'), stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }));
-  if (aec.samples !== 160 || !aec.finite || !(aec.tail > 0.1) || !(aec.delaySamples >= 80 && aec.delaySamples <= 640) || !aec.wasmPath.startsWith(join(bundled, 'server/node_modules/') )) throw new Error('Bundled AEC WASM smoke failed.');
+  if (aec.samples !== 160 || !aec.finite || !(aec.tail > 0.1) || !(aec.delaySamples >= 80 && aec.delaySamples <= 640) || !aec.wasmPath.startsWith(join(bundled, 'server/node_modules/'))
+    || !aec.dtln?.enabled || !aec.dtln.finite || !(aec.dtln.samples >= 128) || aec.dtln.sha256 !== DTLN_WEIGHTS_SHA256
+    || lstatSync(aec.dtln.weightsPath).isSymbolicLink() || realpathSync(aec.dtln.weightsPath) !== expectedBundledWeights) throw new Error('Bundled AEC/DTLN smoke failed.');
   writeFileSync(join(out, 'aec-smoke.json'), JSON.stringify(aec, null, 2));
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]); // Loading must not mutate the sealed app.
   const zip = join(out, 'HearAlong-mac-arm64.zip');
