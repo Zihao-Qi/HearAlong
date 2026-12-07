@@ -35,7 +35,7 @@ const board = async (message: string) => {
     const key = Object.keys(wanted).find(k => m[2].includes(k)); if (!key) continue;
     items.push({ ...wanted[key], cites: [m[1]], quote: m[2].replace(/^[^:]*: /, '').split(' ').slice(0, 10).join(' ') });
   }
-  return { text: JSON.stringify({ items }), model: 'scripted', ms: 1, attempts: 1, aborted: false, stopReason: 'stop' };
+  return { text: JSON.stringify({ items }), model: 'scripted', ms: 1, attempts: 1, usages: [], aborted: false, stopReason: 'stop' };
 };
 // Requests wait until the check releases them (no race with a fixed delay); "please fail" in the prompt fails.
 let waiting: (() => void)[] = [], closing = false;
@@ -48,7 +48,10 @@ const releaseNext = async () => {
 const actions = async ({ inputPath, signal }: { inputPath: string; signal: AbortSignal }) => {
   const { readFile } = await import('node:fs/promises');
   const input = await readFile(inputPath, 'utf8');
-  if (!closing && !signal.aborted) await new Promise<void>(r => { waiting.push(r); signal.addEventListener('abort', () => r(), { once: true }); });
+  if (!closing && !signal.aborted) await new Promise<void>(r => {
+    const done = () => { const i = waiting.indexOf(done); if (i >= 0) waiting.splice(i, 1); r(); };
+    waiting.push(done); signal.addEventListener('abort', done, { once: true });
+  });
   if (input.includes('please fail')) throw new Error('Scripted failure.');
   return { text: 'Per site is clearer.\n\n<<<META\n{"sources":[],"assumptions":[],"openPoints":[]}\nMETA>>>', model: 'scripted', ms: 1500, tools: [], aborted: false, stopReason: 'stop',
     exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [] };
@@ -96,10 +99,10 @@ try {
       requestAnimationFrame(watch);
     });
     const start = Date.now();
-    const requests = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/actions') && r.request().method() === 'GET' && r.ok());
-    await page.goto(app.url);
+    // The next checks need this meeting's requests (materials, web) loaded.
+    const [requests] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/actions') && r.request().method() === 'GET' && r.ok()), page.goto(app.url)]);
+    await requests.finished();
     await page.locator('#board-cards .board-card').first().waitFor();
-    await requests; // the next checks need this meeting's requests (materials, web) loaded
     const took = Date.now() - start;
     assert.ok(took < 2500, `cards took ${took} ms`);
     const seen = await page.evaluate(() => (window as unknown as { emptySeen: string[] }).emptySeen);
@@ -133,11 +136,11 @@ try {
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), true);
     // Closed without sending: the question is dropped, and a filter round trip leaves the form closed.
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
+    await card('decision').getByRole('button', { name: 'Ask about this' }).click(); // the same form, opened again: the starting prompt
+    assert.match(await card('decision').locator(':scope > form.follow-form input').inputValue(), /^About this decision: .* — $/);
+    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await filter('answered'); await filter('meeting');
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), false, 'a dropped question came back');
-    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
-    assert.match(await card('decision').locator(':scope > form.follow-form input').inputValue(), /^About this decision: /);
-    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await filter('investigating');
     await page.locator('#board-cards .board-none button', { hasText: 'Show all' }).click();
     assert.equal(await page.locator('#stage-filter').inputValue(), 'all');

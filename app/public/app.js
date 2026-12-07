@@ -1207,6 +1207,7 @@ function lookIntoIt(item, owner, cardId) {
     const selection = { owner, text: item.quote || item.text, segmentIds: item.cites };
     await startAction(action, selection, input.value, cardId);
     boardView.drafts.delete(input.dataset.key);
+    input.value = prompt;
     form.hidden = true;
     if (cardId) { await refreshBoard(); return; } // the answer appears on the card itself
     open.replaceWith(Object.assign(el('button', 'Looking into it… · View on Board', 'button small-button'), { onclick: () => openPane('board') }));
@@ -1664,7 +1665,7 @@ function boardCard(card, owner) {
     // Closing drops the question: the draft and the typed text both go back to the starting prompt.
     ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
     input.dataset.key = `ask-${card.id}`;
-    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); boardView.drafts.delete(input.dataset.key); form.hidden = true; await refreshBoard(); });
+    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); boardView.drafts.delete(input.dataset.key); input.value = prompt; form.hidden = true; await refreshBoard(); });
     controls.append(ask);
     node.append(controls, form);
   } else if (card.type === 'other') {
