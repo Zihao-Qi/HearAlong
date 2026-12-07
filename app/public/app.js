@@ -689,6 +689,7 @@ function applyLayout() {
 }
 /** Only panes on screen are saved: a hidden pane reports 0. */
 function saveScroll() {
+  view.settle();
   const panel = $(`${notesView.tab}-panel`);
   if (panel.offsetParent) layoutView.scroll[notesView.tab] = panel.scrollTop;
 }

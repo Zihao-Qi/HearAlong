@@ -98,7 +98,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     box.style.paddingBottom = extra ? `${bottom + extra}px` : originalBottom;
     extraBottom = extra;
   };
-  let place = null, placeTimer, placeWidth, saveDue = false; // the reader's line (see savePlace), its width, a save pending
+  let place = null, placeTimer, placeSize, saveDue = false; // the reader's line (see savePlace), the box size then, a save pending
   let snapshot, down = false, pointer = null, draftDrag = null, setTop = box.scrollTop, selectionAnchor = null;
   let draftNote = null, noteTimer, transcriptSelected = false, heardMs = null, userScrolledAt = 0;
   const selectionRanges = () => {
@@ -110,13 +110,15 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   const blocked = () => down || selected();
   const scrollTo = top => { box.scrollTop = top; setTop = box.scrollTop; };
   const visible = () => Boolean(box.offsetParent) && box.clientHeight > 0;
+  const size = () => `${box.clientWidth}x${box.clientHeight}`;
   const atBottom = () => visible() && box.scrollHeight - box.clientHeight - box.scrollTop < 48;
   // Geometry changes before the browser dispatches scroll. A playback tick or poll in between must not overwrite that
   // reader movement and then mistake the delayed event for our own scroll. Internal scrollTo calls already track setTop.
   const observeScroll = () => {
-    // A poll can run after the window got wider or narrower but before the resize is observed: the text has rewrapped
-    // under an unchanged scrollTop. Put the reader's line back first; that change is layout, not the reader scrolling.
-    if (visible() && placeWidth !== undefined && box.clientWidth !== placeWidth) { keepPlace(); return false; }
+    // A poll (or the player closing) can run after the box changed size but before the resize is observed: the text has
+    // rewrapped, or scrollTop was clamped. Put the reader's line back first; that is layout, not the reader scrolling.
+    // Not while a drag or selection holds the view: keepPlace waits for it, and the reader's scrolls must still count.
+    if (visible() && !blocked() && placeSize !== undefined && size() !== placeSize) { keepPlace(); return false; }
     if (!visible() || Math.abs(box.scrollTop - setTop) < 1) return false;
     setTop = box.scrollTop;
     userScrolledAt = Date.now();
@@ -163,16 +165,18 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   }
   /** A one-character range at `offset` characters into a segment line (fill() replaces text nodes; ids and offsets last). */
   function caretIn(line, offset) {
+    // Skip empty text nodes (a glossary fix at the start of a line leaves one): a range there has no box at all.
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    let text;
+    let text, last;
     while ((text = walker.nextNode())) {
-      if (offset <= text.length) {
-        const range = document.createRange(); range.setStart(text, offset);
-        range.setEnd(text, Math.min(offset + 1, text.length)); return range;
+      if (!text.length) continue;
+      if (offset < text.length) {
+        const range = document.createRange(); range.setStart(text, offset); range.setEnd(text, offset + 1); return range;
       }
-      offset -= text.length;
+      offset -= text.length; last = text;
     }
-    return undefined;
+    if (!last || offset > 0) return undefined;
+    const range = document.createRange(); range.setStart(last, last.length - 1); range.setEnd(last, last.length); return range;
   }
   // The reader's place: the character at the start of the top visible line and how far below the box's top it sits. A width change rewraps every
   // paragraph, so a pixel scrollTop would land on another line; keepPlace() puts this line back instead (or stays at the
@@ -181,8 +185,8 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   const savePlace = () => {
     clearTimeout(placeTimer); saveDue = false;
     if (!visible() || blocked()) return;
-    if (placeWidth !== undefined && box.clientWidth !== placeWidth) { keepPlace(); return; }
-    placeWidth = box.clientWidth;
+    if (placeSize !== undefined && size() !== placeSize) { keepPlace(); return; }
+    placeSize = size();
     // Read at the start of the text column (after the time), wherever the layout puts it.
     const rect = box.getBoundingClientRect(), column = box.querySelector('.para p')?.getBoundingClientRect();
     const top = anchor({ x: column && column.width > 0 ? column.left + 2 : rect.left + Math.min(140, rect.width / 2), y: rect.top + 12 });
@@ -191,7 +195,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   };
   const keepPlace = () => {
     if (!visible() || blocked()) return;
-    placeWidth = box.clientWidth;
+    placeSize = size();
     if (view.following && heardMs === null) { scrollTo(box.scrollHeight - box.clientHeight); changed(); return; }
     // The reader scrolled since the last save (momentum still running as they grab the window edge): their scroll wins
     // over the older place. Keep where they are now and remember it.
@@ -199,8 +203,10 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     if (!place) return;
     const line = place.segmentId ? box.querySelector(`[data-id="${CSS.escape(place.segmentId)}"]`) : null;
     const caret = line && place.offset !== undefined ? caretIn(line, place.offset) : undefined;
-    const target = caret ?? line ?? (place.node?.isConnected ? place.node : null);
-    if (!target) { place = null; return; } // its line was replaced: the next render saves the current one
+    // A paragraph fallback measures what anchor() measured: a live preview's text, else the paragraph.
+    const node = place.node?.isConnected ? place.node.querySelector('.preview-text') ?? place.node : null;
+    const target = caret ?? line ?? node;
+    if (!target) { savePlace(); return; } // its line was replaced: the current line becomes the place
     const want = caret ? place.y : target === line ? place.segmentY ?? place.y : place.nodeY ?? place.y;
     scrollTo(box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - want);
     changed();
@@ -465,11 +471,13 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
       view.following = atBottom(); savePlace(); changed();
     }
   };
-  view.follow = () => { if (blocked()) return; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); changed(); };
+  view.follow = () => { if (blocked()) return; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); savePlace(); changed(); };
   view.keepPlace = keepPlace;
   /** After the app scrolls the transcript itself (a citation's scrollIntoView): that spot is the reader's place now, even
    * if the transcript was just shown and its size change is observed next frame. A smooth scroll re-saves as it moves. */
-  view.jumped = () => { placeWidth = box.clientWidth; savePlace(); };
-  view.reset = () => { clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeWidth = undefined; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
+  view.jumped = () => { placeSize = size(); savePlace(); };
+  /** Before the transcript is hidden (another compact tab): save a reader scroll still waiting for its debounce. */
+  view.settle = () => { if (saveDue) savePlace(); };
+  view.reset = () => { clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeSize = undefined; saveDue = false; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
   return view;
 }

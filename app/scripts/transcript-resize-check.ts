@@ -33,8 +33,13 @@ async function topLine(page: Page) {
   return page.evaluate(() => {
     const box = document.getElementById('transcript')!.getBoundingClientRect();
     const column = document.querySelector('#transcript .para p')!.getBoundingClientRect();
-    const caret = document.caretRangeFromPoint(column.left + 2, box.top + 12)!;
-    const line = caret.startContainer.parentElement!.closest<HTMLElement>('[data-id]')!;
+    // Probe a little lower if the point falls in the gap between two paragraphs (font metrics differ by machine).
+    let caret: Range | null = null, line: HTMLElement | null = null;
+    for (let dy = 12; dy < 80 && !line; dy += 4) {
+      caret = document.caretRangeFromPoint(column.left + 2, box.top + dy);
+      line = caret?.startContainer.parentElement?.closest<HTMLElement>('[data-id]') ?? null;
+    }
+    if (!caret || !line) throw new Error('no transcript line near the top');
     const prefix = document.createRange(); prefix.selectNodeContents(line); prefix.setEnd(caret.startContainer, caret.startOffset);
     caret.setEnd(caret.startContainer, Math.min(caret.startOffset + 1, (caret.startContainer as Text).length));
     return { id: line.dataset.id!, offset: prefix.toString().length, y: Math.round(caret.getBoundingClientRect().top - box.top) };
@@ -127,6 +132,22 @@ try {
     }
   });
 
+  await check('closing the player while reading near the bottom does not switch following on', async () => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.locator('.listen-time').last().click(); await page.locator('#listen-close').waitFor();
+    await page.waitForTimeout(300);
+    await transcript.evaluate(box => { box.scrollTop = box.scrollHeight - box.clientHeight - 56; }); // reading: past the 48 px 'at the end' zone, within the player's 64 px
+    await page.waitForTimeout(400);
+    await page.locator('#listen-close').click(); // the box grows by the player's height: scrollTop is clamped, not scrolled
+    const before = await topLine(page);
+    const count = await page.locator('.para[data-kind="final"]').count();
+    await addLine(90);
+    await page.waitForFunction(n => document.querySelectorAll('.para[data-kind="final"]').length > n, count);
+    await page.waitForTimeout(200);
+    const y = await lineY(page, before.id, before.offset);
+    assert.ok(Math.abs(y - before.y) <= 2, `a new line moved the view from ${before.y} to ${y} px: following was switched on`);
+  });
+
   await check('following ends without a scroll (a selection held while lines arrive): a resize keeps that spot, not an older one', async () => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await transcript.evaluate(box => { box.scrollTop = box.scrollHeight * 0.3; });
@@ -134,7 +155,7 @@ try {
     await page.locator('#jump').click(); await page.waitForTimeout(300);
     await page.locator('.para[data-kind="final"] p').last().evaluate(p => { const r = document.createRange(); r.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
     const count = await page.locator('.para[data-kind="final"]').count();
-    for (let i = 90; i < 98; i++) await addLine(i);
+    for (let i = 91; i < 99; i++) await addLine(i);
     await page.waitForFunction(n => document.querySelectorAll('.para[data-kind="final"]').length > n, count);
     await page.evaluate(() => getSelection()!.removeAllRanges()); await page.waitForTimeout(300);
     const before = await topLine(page);
