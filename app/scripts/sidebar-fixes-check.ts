@@ -170,6 +170,7 @@ try {
     assert.deepEqual(errors, []);
   });
 } finally {
+  release(); // nothing left waiting when the server closes
   await browser?.close(); await app.close(); await rm(directory, { recursive: true, force: true });
 }
 await writeFile(join(out, 'report.json'), JSON.stringify({ passed, failures }, null, 2));
