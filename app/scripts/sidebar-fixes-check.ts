@@ -126,6 +126,10 @@ try {
     await filter('meeting');
     assert.equal(await card('decision').locator(':scope > form.follow-form input').inputValue(), text);
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), true);
+    // Closed without sending: the question is dropped, and a filter round trip leaves the form closed.
+    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
+    await filter('answered'); await filter('meeting');
+    assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), false, 'a dropped question came back');
     await filter('investigating');
     await page.locator('#board-cards .board-none button', { hasText: 'Show all' }).click();
     assert.equal(await page.locator('#stage-filter').inputValue(), 'all');

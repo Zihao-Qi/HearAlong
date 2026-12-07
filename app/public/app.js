@@ -512,7 +512,7 @@ function selectMeeting(id) {
   actionsView.cards.clear();
   Object.assign(actionsView, { owner: null, jobs: [], materials: false, web: null, unseen: false });
   renderSelectionActions();
-  $('board-empty').hidden = true;
+  $('board-empty').hidden = Boolean(id); // a meeting: wait for its board; none left: say what the Board will do
   $('actions-status').textContent = '';
   void refreshActions();
   boardView.sequence++;
@@ -1200,7 +1200,7 @@ function lookIntoIt(item, owner, cardId) {
   other.type = 'button';
   form.append(input, el('div', undefined, 'row'));
   form.lastChild.append(web, other, el('span', 'Research and drafts only — nothing is booked, paid or sent.', 'muted small'));
-  open.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
+  open.onclick = () => { form.hidden = !form.hidden; if (form.hidden) boardView.drafts.delete(input.dataset.key); else input.focus(); };
   const run = action => guarded(async event => {
     event?.preventDefault();
     const selection = { owner, text: item.quote || item.text, segmentIds: item.cites };
@@ -1658,7 +1658,7 @@ function boardCard(card, owner) {
     input.value = `About this ${card.type}: ${card.text} — `;
     input.maxLength = 2000;
     form.append(input, Object.assign(el('button', 'Run', 'button primary small-button'), { type: 'submit' }));
-    ask.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
+    ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) boardView.drafts.delete(input.dataset.key); else input.focus(); };
     input.dataset.key = `ask-${card.id}`;
     form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); boardView.drafts.delete(input.dataset.key); form.hidden = true; await refreshBoard(); });
     controls.append(ask);
@@ -1825,7 +1825,8 @@ function renderBoard(owner) {
   const fresh = [...boardView.unread].filter(id => visible.some(c => c.id === id)).length;
   $('new-cards').hidden = !fresh || pane.scrollTop < 40;
   $('new-cards').textContent = `● ${fresh} new card${fresh > 1 ? 's' : ''}`;
-  const empty = !all.length && !actionsView.jobs.length;
+  // Requests not loaded yet for this meeting: no "nothing yet" until they are (refreshActions decides then).
+  const empty = !all.length && !actionsView.jobs.length && actionsView.owner === owner;
   $('board-empty').hidden = !empty;
   // With cloud models off nothing will arrive: say so plainly instead of promising cards.
   $('board-empty').replaceChildren(...(data.enabled ? [
@@ -4482,6 +4483,7 @@ try {
 
   await refreshStatus();
   void refreshBoard();
+  void refreshActions(); // with the cards, so a card's answer and the empty text don't wait for the slow poll
   await refreshSegments();
   await refreshDetail();
   // Initialize project-dependent visibility/count even when no meeting detail will ever call setProject().
