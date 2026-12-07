@@ -1200,7 +1200,8 @@ function lookIntoIt(item, owner, cardId) {
   other.type = 'button';
   form.append(input, el('div', undefined, 'row'));
   form.lastChild.append(web, other, el('span', 'Research and drafts only — nothing is booked, paid or sent.', 'muted small'));
-  open.onclick = () => { form.hidden = !form.hidden; if (form.hidden) boardView.drafts.delete(input.dataset.key); else input.focus(); };
+  const prompt = input.value;
+  open.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
   const run = action => guarded(async event => {
     event?.preventDefault();
     const selection = { owner, text: item.quote || item.text, segmentIds: item.cites };
@@ -1659,7 +1660,9 @@ function boardCard(card, owner) {
     input.value = `About this ${card.type}: ${card.text} — `;
     input.maxLength = 2000;
     form.append(input, Object.assign(el('button', 'Run', 'button primary small-button'), { type: 'submit' }));
-    ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) boardView.drafts.delete(input.dataset.key); else input.focus(); };
+    const prompt = input.value;
+    // Closing drops the question: the draft and the typed text both go back to the starting prompt.
+    ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
     input.dataset.key = `ask-${card.id}`;
     form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); boardView.drafts.delete(input.dataset.key); form.hidden = true; await refreshBoard(); });
     controls.append(ask);

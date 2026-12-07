@@ -38,12 +38,17 @@ const board = async (message: string) => {
   return { text: JSON.stringify({ items }), model: 'scripted', ms: 1, attempts: 1, aborted: false, stopReason: 'stop' };
 };
 // Requests wait until the check releases them (no race with a fixed delay); "please fail" in the prompt fails.
-let waiting: (() => void)[] = [];
+let waiting: (() => void)[] = [], closing = false;
 const release = () => { const now = waiting; waiting = []; now.forEach(r => r()); };
-const actions = async ({ inputPath }: { inputPath: string }) => {
+/** Releases the next request once it is waiting (the server may still be starting it). */
+const releaseNext = async () => {
+  for (let i = 0; !waiting.length; i++) { if (i > 400) throw new Error('no request reached the scripted model'); await new Promise(r => setTimeout(r, 20)); }
+  release();
+};
+const actions = async ({ inputPath, signal }: { inputPath: string; signal: AbortSignal }) => {
   const { readFile } = await import('node:fs/promises');
   const input = await readFile(inputPath, 'utf8');
-  await new Promise<void>(r => waiting.push(r));
+  if (!closing && !signal.aborted) await new Promise<void>(r => { waiting.push(r); signal.addEventListener('abort', () => r(), { once: true }); });
   if (input.includes('please fail')) throw new Error('Scripted failure.');
   return { text: 'Per site is clearer.\n\n<<<META\n{"sources":[],"assumptions":[],"openPoints":[]}\nMETA>>>', model: 'scripted', ms: 1500, tools: [], aborted: false, stopReason: 'stop',
     exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [] };
@@ -91,8 +96,10 @@ try {
       requestAnimationFrame(watch);
     });
     const start = Date.now();
+    const requests = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/actions') && r.request().method() === 'GET' && r.ok());
     await page.goto(app.url);
     await page.locator('#board-cards .board-card').first().waitFor();
+    await requests; // the next checks need this meeting's requests (materials, web) loaded
     const took = Date.now() - start;
     assert.ok(took < 2500, `cards took ${took} ms`);
     const seen = await page.evaluate(() => (window as unknown as { emptySeen: string[] }).emptySeen);
@@ -128,6 +135,9 @@ try {
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await filter('answered'); await filter('meeting');
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), false, 'a dropped question came back');
+    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
+    assert.match(await card('decision').locator(':scope > form.follow-form input').inputValue(), /^About this decision: /);
+    await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await filter('investigating');
     await page.locator('#board-cards .board-none button', { hasText: 'Show all' }).click();
     assert.equal(await page.locator('#stage-filter').inputValue(), 'all');
@@ -140,7 +150,7 @@ try {
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
     await filter('investigating');
     await card('decision').waitFor();
-    release();
+    await releaseNext();
     await filter('answered');
     await card('decision').waitFor({ timeout: 10000 });
     await filter('all');
@@ -152,7 +162,7 @@ try {
     await card('decision').locator(':scope > form.follow-form input').fill('please fail');
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
     await page.locator('#tab-notes').click();
-    release();
+    await releaseNext();
     await page.locator('#board-badge:not([hidden])', { hasText: '!' }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('#board-badge').getAttribute('title'), 'A request failed');
     await page.locator('#tab-board').click();
@@ -170,7 +180,7 @@ try {
     assert.deepEqual(errors, []);
   });
 } finally {
-  release(); // nothing left waiting when the server closes
+  closing = true; release(); // nothing left waiting when the server closes
   await browser?.close(); await app.close(); await rm(directory, { recursive: true, force: true });
 }
 await writeFile(join(out, 'report.json'), JSON.stringify({ passed, failures }, null, 2));
