@@ -132,16 +132,18 @@ try {
     }
   });
 
-  await check('closing the player while reading near the bottom does not switch following on', async () => {
+  // Closed long after the reader's scroll, and right after it (while its save still waits for the 120 ms debounce).
+  for (const wait of [400, 30]) await check(`closing the player ${wait} ms after scrolling near the bottom does not switch following on`, async () => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.locator('.listen-time').last().click(); await page.locator('#listen-close').waitFor();
     await page.waitForTimeout(300);
     await transcript.evaluate(box => { box.scrollTop = box.scrollHeight - box.clientHeight - 56; }); // reading: past the 48 px 'at the end' zone, within the player's 64 px
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(wait);
     await page.locator('#listen-close').click(); // the box grows by the player's height: scrollTop is clamped, not scrolled
+    await page.waitForTimeout(300);
     const before = await topLine(page);
     const count = await page.locator('.para[data-kind="final"]').count();
-    await addLine(90);
+    await addLine(wait === 400 ? 90 : 91);
     await page.waitForFunction(n => document.querySelectorAll('.para[data-kind="final"]').length > n, count);
     await page.waitForTimeout(200);
     const y = await lineY(page, before.id, before.offset);
@@ -155,7 +157,7 @@ try {
     await page.locator('#jump').click(); await page.waitForTimeout(300);
     await page.locator('.para[data-kind="final"] p').last().evaluate(p => { const r = document.createRange(); r.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
     const count = await page.locator('.para[data-kind="final"]').count();
-    for (let i = 91; i < 99; i++) await addLine(i);
+    for (let i = 92; i < 100; i++) await addLine(i);
     await page.waitForFunction(n => document.querySelectorAll('.para[data-kind="final"]').length > n, count);
     await page.evaluate(() => getSelection()!.removeAllRanges()); await page.waitForTimeout(300);
     const before = await topLine(page);
