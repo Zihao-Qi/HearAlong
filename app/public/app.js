@@ -621,7 +621,7 @@ const layoutView = {
   boardWidth: Number(store.get('board-width')) || BOARD_DEFAULT,
   compact: false,
   tab: ['board', 'notes', 'plans', 'project'].includes(store.get('compact-tab')) ? store.get('compact-tab') : 'live',
-  scroll: { live: null, board: 0, notes: 0, plans: 0, project: 0 },
+  scroll: { board: 0, notes: 0, plans: 0, project: 0 },
 };
 /** Whether the board's cards are on screen (badge counting). */
 function boardVisible() { return notesView.tab === 'board' && (!layoutView.compact || layoutView.tab === 'board'); }
@@ -689,15 +689,14 @@ function applyLayout() {
 }
 /** Only panes on screen are saved: a hidden pane reports 0. */
 function saveScroll() {
-  if ($('transcript').offsetParent) layoutView.scroll.live = view.following ? null : $('transcript').scrollTop;
+  view.settle();
   const panel = $(`${notesView.tab}-panel`);
   if (panel.offsetParent) layoutView.scroll[notesView.tab] = panel.scrollTop;
 }
 function restoreScroll() {
   // A pane hidden with display:none loses its scroll position; put back where the user was (or follow live).
   requestAnimationFrame(() => {
-    const box = $('transcript');
-    if (!view.paused) box.scrollTop = layoutView.scroll.live === null ? box.scrollHeight : layoutView.scroll.live;
+    view.keepPlace(); // the same line (or the live bottom), though the width and line breaks changed
     $(`${notesView.tab}-panel`).scrollTop = layoutView.scroll[notesView.tab] ?? 0;
   });
 }
@@ -805,6 +804,7 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId]) {
   if (switched) showCompactTab('live', true);
   view.following = false;
   node.scrollIntoView({ block: 'center', behavior: switched ? 'auto' : 'smooth' });
+  view.jumped();
   $('transcript').querySelectorAll('.cited').forEach(old => old.classList.remove('cited'));
   node.classList.remove('flash');
   void node.offsetWidth;

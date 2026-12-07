@@ -141,6 +141,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'ui-pass': 158, 'pane-head': 109, m9a: 94, progress: 89, 'browser-smoke': 63, 'transcript-notes-page': 52, 'notes-ui': 43,
   'ai-mode': 42, 'board-focus': 41, 'api-keys': 27, listen: 15, 'mini-gap': 14, 'progress-fix1': 13, 'transcript-download': 9,
   'progress-fix2': 8, 'echo-page': 7, 'app-check': 7, 'audio-retention': 5,
+  'transcript-resize': 8, // added later: about 3 s locally, not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
 export const expectedSeconds = (name: string) => Object.hasOwn(EXPECTED_SECONDS, name) ? EXPECTED_SECONDS[name] : DEFAULT_SECONDS;
@@ -193,6 +194,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['typecheck', ['npm', 'run', 'check']],
     ['transcript-download', check('transcript-download-check', join(out, 'transcript-download'))],
     ['listen', check('listen-check', join(out, 'listen'))],
+    ['transcript-resize', check('transcript-resize-check', join(out, 'transcript-resize'))],
     ['echo-page', check('echo-page-check', join(out, 'echo-page'))],
     ['browser-smoke', check('browser-smoke', join(out, 'browser-smoke'))],
     ['mini-check', check('mini-check', audio, audio, join(out, 'mini'))],
