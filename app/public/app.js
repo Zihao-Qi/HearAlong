@@ -1644,7 +1644,8 @@ function boardCard(card, owner) {
     go.onclick = guarded(async () => {
       if (!sameMeeting(owner)) return;
       const needsFiles = !card.nonProject && (card.type === 'claim' || card.materials);
-      if (needsFiles && !actionsView.materials) throw new Error(materialsHint());
+      // Only once this meeting's requests have loaded (they say whether materials exist); before that the server decides.
+      if (needsFiles && actionsView.owner === owner && !actionsView.materials) throw new Error(materialsHint());
       await post(`/api/meetings/${owner}/board/cards/${card.id}/investigate`);
       await refreshActions(); await refreshBoard();
     });
@@ -1913,6 +1914,7 @@ function renderPinned(owner) {
   button.onclick = () => { if (sameMeeting(owner)) revealCard(owner, newest.id); };
 }
 function resetBoardView(owner) {
+  inlineError($('scan-board'), null); // a failed scan of the previous meeting
   boardView.nodes.clear(); boardView.groups.clear(); boardView.drafts.clear(); boardView.seen.clear(); boardView.unread.clear(); boardView.away.clear(); boardView.undo.clear();
   Object.assign(boardView, { owner, data: null, initialised: false });
   $('board-cards').replaceChildren();

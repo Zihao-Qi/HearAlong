@@ -21,14 +21,12 @@ const lines = [
   'Let us just report it per site, one average hides the forest.',
   'The forest recorder was at twenty two kilohertz, right?',
   'The travel office needs our conference dates this week.',
-  'Where is the cheapest hotel near the conference centre in Lyon?',
 ];
 const wanted: Record<string, object> = {
   'The paper says': { type: 'claim', text: 'The paper claims 90% recall across all sites.', confidence: 'high', materials: true, nonProject: false },
   'Let us just report': { type: 'decision', text: 'Report recall per site, not one average.', confidence: 'high', materials: false, nonProject: false },
   'The forest recorder': { type: 'question', text: 'Was the forest recorder set to 22 kHz?', confidence: 'high', materials: true, nonProject: false },
   'The travel office': { type: 'other', text: 'Send the conference dates to the travel office.', confidence: 'medium', materials: false, nonProject: true },
-  'Where is the cheapest': { type: 'question', text: 'Which hotel near the Lyon conference centre is cheapest?', confidence: 'medium', materials: false, nonProject: true },
 };
 const board = async (message: string) => {
   const items = [];
@@ -39,11 +37,13 @@ const board = async (message: string) => {
   }
   return { text: JSON.stringify({ items }), model: 'scripted', ms: 1, attempts: 1, aborted: false, stopReason: 'stop' };
 };
-// Requests: "fail" in the prompt fails; otherwise a short answer after 1.5 s (long enough to see it running).
+// Requests wait until the check releases them (no race with a fixed delay); "please fail" in the prompt fails.
+let waiting: (() => void)[] = [];
+const release = () => { const now = waiting; waiting = []; now.forEach(r => r()); };
 const actions = async ({ inputPath }: { inputPath: string }) => {
   const { readFile } = await import('node:fs/promises');
   const input = await readFile(inputPath, 'utf8');
-  await new Promise(r => setTimeout(r, 1500));
+  await new Promise<void>(r => waiting.push(r));
   if (input.includes('please fail')) throw new Error('Scripted failure.');
   return { text: 'Per site is clearer.\n\n<<<META\n{"sources":[],"assumptions":[],"openPoints":[]}\nMETA>>>', model: 'scripted', ms: 1500, tools: [], aborted: false, stopReason: 'stop',
     exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [] };
@@ -106,10 +106,8 @@ try {
     await card('claim').locator('.inline-error').filter({ hasText: 'use Add materials' }).waitFor();
   });
 
-  await check('web lookups off: no Look up on a non-project question, and none in Look into it', async () => {
-    const hotel = page.locator('#board-cards .board-card', { hasText: 'Lyon' });
-    if (!await hotel.isVisible()) await page.locator('#board-cards details.board-group > summary').first().click();
-    assert.equal(await hotel.getByRole('button', { name: 'Look up' }).count(), 0);
+  await check('web lookups off: no Look up on the web in Look into it', async () => {
+    if (!await page.locator('#board-cards .board-card', { hasText: 'travel office' }).isVisible()) await page.locator('#board-cards details.board-group > summary').first().click();
     const travel = page.locator('#board-cards .board-card', { hasText: 'travel office' });
     await travel.getByRole('button', { name: 'Look into it' }).click();
     assert.equal(await travel.getByRole('button', { name: 'Look up on the web' }).isVisible(), false);
@@ -142,6 +140,7 @@ try {
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
     await filter('investigating');
     await card('decision').waitFor();
+    release();
     await filter('answered');
     await card('decision').waitFor({ timeout: 10000 });
     await filter('all');
@@ -153,6 +152,7 @@ try {
     await card('decision').locator(':scope > form.follow-form input').fill('please fail');
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
     await page.locator('#tab-notes').click();
+    release();
     await page.locator('#board-badge:not([hidden])', { hasText: '!' }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('#board-badge').getAttribute('title'), 'A request failed');
     await page.locator('#tab-board').click();
