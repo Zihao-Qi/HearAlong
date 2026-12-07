@@ -1181,6 +1181,14 @@ function isExpanded(job) {
 /** Card buttons act only while their meeting is still the one shown. */
 const sameMeeting = owner => { if (owner === meetingId) return true; log('That card belongs to another meeting; nothing was done.', true); return false; };
 
+/** After sending from a card form: the starting prompt back in the form as it is now (the card may have been rebuilt meanwhile), closed. */
+function resetSent(input, prompt, cardId) {
+  boardView.drafts.delete(input.dataset.key);
+  const live = (cardId && boardView.nodes.get(cardId)?.node.querySelector(`[data-key="${CSS.escape(input.dataset.key)}"]`)) || input;
+  live.value = prompt;
+  const form = live.closest('form');
+  if (form) form.hidden = true;
+}
 /** "Look into it" on an Other matters card: an editable request, run as Look up (web) or as Other (files and web). */
 function lookIntoIt(item, owner, cardId) {
   const wrap = el('div', undefined, 'look-into');
@@ -1206,9 +1214,7 @@ function lookIntoIt(item, owner, cardId) {
     event?.preventDefault();
     const selection = { owner, text: item.quote || item.text, segmentIds: item.cites };
     await startAction(action, selection, input.value, cardId);
-    boardView.drafts.delete(input.dataset.key);
-    input.value = prompt;
-    form.hidden = true;
+    resetSent(input, prompt, cardId);
     if (cardId) { await refreshBoard(); return; } // the answer appears on the card itself
     open.replaceWith(Object.assign(el('button', 'Looking into it… · View on Board', 'button small-button'), { onclick: () => openPane('board') }));
   });
@@ -1665,7 +1671,7 @@ function boardCard(card, owner) {
     // Closing drops the question: the draft and the typed text both go back to the starting prompt.
     ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
     input.dataset.key = `ask-${card.id}`;
-    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); boardView.drafts.delete(input.dataset.key); input.value = prompt; form.hidden = true; await refreshBoard(); });
+    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); resetSent(input, prompt, card.id); await refreshBoard(); });
     controls.append(ask);
     node.append(controls, form);
   } else if (card.type === 'other') {

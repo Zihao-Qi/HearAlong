@@ -34,7 +34,8 @@ test('Cloud settings render no web note or install command, including after swit
 function selectionFixture(web: boolean | null) {
   const elements: Record<string, Element> = {};
   const listeners: Record<string, (event: UIEvent) => void> = {};
-  const doc = { activeElement: null as Element | null, addEventListener: (name: string, fn: (event: UIEvent) => void) => { listeners[name] = fn; } };
+  const doc = { activeElement: null as Element | null, addEventListener: (name: string, fn: (event: UIEvent) => void) => { listeners[name] = fn; },
+    querySelectorAll: () => [] as Element[] }; // no Board cards (their Look up on the web buttons) in this fixture
   const $ = (id: string) => elements[id] ??= new Element('div');
   const menu = $('selection-menu');
   const body = html.split('<div class="selection-actions">')[1].split('</div>')[0];
