@@ -151,7 +151,7 @@
     </div>
     <div id="board-panel" role="tabpanel" aria-labelledby="tab-board" class="pane-body">
       <div class="board-bar">
-        <label class="board-filter">Show
+        <label class="board-filter" hidden>Show
           <select id="stage-filter" aria-label="Show cards by stage">
             <option value="all">All cards</option>
             <option value="suggested">Suggested</option>
@@ -165,7 +165,7 @@
         <span id="board-state" class="muted small" role="status" aria-live="polite"></span>
       </div>
       <button id="new-cards" class="new-cards" hidden></button>
-      <div id="board-empty" class="board-empty">
+      <div id="board-empty" class="board-empty" hidden>
         <p><strong>While you listen,</strong> the quick model reads the transcript about once a minute and adds cards: questions, claims to check, decisions and actions, anchored to the moment they were said.</p>
         <p class="muted">Select words in the transcript to ask, explain, compute or look something up yourself.</p>
       </div>

@@ -913,3 +913,7 @@ dialog .button { position: relative; }
 dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 .board-filter { min-height: 40px; margin: -3px 0; }
 #replay-file { min-height: 44px; padding: 6px 0; }
+/* A long unbroken word (an id, a path) wraps inside the pane instead of widening it. */
+.mem-line, .mem-text { min-width: 0; max-width: 100%; }
+.mem-text, .card-text, .note-quote, .brief-text, .tell-result { overflow-wrap: anywhere; }
+.board-none { margin: 8px 0; }

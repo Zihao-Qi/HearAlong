@@ -38,7 +38,7 @@ const nativeMini = () => Boolean(window.hearalong?.desktop || lastSnapshot?.mini
 // Dismissal belongs to this page load, not localStorage. Restart owns the strip until navigation or its failure line.
 const updateView = { dismissed: false, phase: 'ready', accepted: false };
 const quitView = { seen: false }; // a quit has begun (see quitting)
-const boardView = { owner: null, data: null, sort: store.get('board-sort') === 'type' ? 'type' : 'time', stage: 'all', showDismissed: false, nodes: new Map(), groups: new Map(), seen: new Set(), unread: new Set(), away: new Set(), undo: new Map(), sequence: 0, initialised: false };
+const boardView = { drafts: new Map(), owner: null, data: null, sort: store.get('board-sort') === 'type' ? 'type' : 'time', stage: 'all', showDismissed: false, nodes: new Map(), groups: new Map(), seen: new Set(), unread: new Set(), away: new Set(), undo: new Map(), sequence: 0, initialised: false };
 const actionsView = { owner: null, jobs: [], materials: false, web: null, enabled: false, sequence: 0, cards: new Map(), forms: new Map(), expanded: new Map(), seenDone: new Set(), unseen: false, initialised: false };
 // Plans (M7b): its own meeting tab, and the API object it uses (the real routes, or fixtures with ?plans-fixture=).
 let plansApi = null;
@@ -85,7 +85,7 @@ const guarded = fn => async (...args) => {
 };
 /** One error line inside the closest row, form or section of a control; cleared by its next success. */
 function inlineError(control, message) {
-  const place = control?.isConnected ? control.closest('.ok-row, .mem-edit, .mem-actions, .lists-bar, .brief-meta, .brief-edit, .tell-result, form, .settings-section, dialog, section') : null;
+  const place = control?.isConnected ? control.closest('.ok-row, .mem-edit, .mem-actions, .lists-bar, .brief-meta, .brief-edit, .tell-result, form, .board-card, .board-bar, .settings-section, dialog, section') : null;
   if (!place) return;
   place.querySelector(':scope > .inline-error')?.remove();
   if (!message) return;
@@ -182,14 +182,16 @@ document.addEventListener('keydown', event => {
   }
 });
 const MATERIAL_ACTIONS = new Set(['answer', 'findSource']);
+/** The one message for an action that needs project files, naming the control that adds them in this layout. */
+const materialsHint = () => typeof layoutView !== 'undefined' && layoutView.compact
+  ? 'This needs your project files: use Add materials in the meeting menu, top left.'
+  : 'This needs your project files: use Add materials next to the meeting name.';
 for (const button of $('selection-menu').querySelectorAll('.selection-actions button')) {
   button.onclick = guarded(async () => {
     const action = button.dataset.action;
     if (!menuSelection) return;
     if (MATERIAL_ACTIONS.has(action) && !actionsView.materials) {
-      $('selection-hint').textContent = typeof layoutView !== 'undefined' && layoutView.compact
-        ? 'This needs your project files: add them under Materials (in the meeting menu, top left).'
-        : 'This needs your project files: add them under Materials (the chip next to the meeting name).';
+      $('selection-hint').textContent = materialsHint();
       $('selection-hint').hidden = false;
       return;
     }
@@ -510,7 +512,7 @@ function selectMeeting(id) {
   actionsView.cards.clear();
   Object.assign(actionsView, { owner: null, jobs: [], materials: false, web: null, unseen: false });
   renderSelectionActions();
-  $('board-empty').hidden = false;
+  $('board-empty').hidden = Boolean(id); // a meeting: wait for its board; none left: say what the Board will do
   $('actions-status').textContent = '';
   void refreshActions();
   boardView.sequence++;
@@ -1179,6 +1181,14 @@ function isExpanded(job) {
 /** Card buttons act only while their meeting is still the one shown. */
 const sameMeeting = owner => { if (owner === meetingId) return true; log('That card belongs to another meeting; nothing was done.', true); return false; };
 
+/** After sending from a card form: the starting prompt back in the form as it is now (the card may have been rebuilt meanwhile), closed. */
+function resetSent(input, prompt, cardId) {
+  boardView.drafts.delete(input.dataset.key);
+  const live = (cardId && boardView.nodes.get(cardId)?.node.querySelector(`[data-key="${CSS.escape(input.dataset.key)}"]`)) || input;
+  live.value = prompt;
+  const form = live.closest('form');
+  if (form) form.hidden = true;
+}
 /** "Look into it" on an Other matters card: an editable request, run as Look up (web) or as Other (files and web). */
 function lookIntoIt(item, owner, cardId) {
   const wrap = el('div', undefined, 'look-into');
@@ -1191,17 +1201,20 @@ function lookIntoIt(item, owner, cardId) {
   input.value = `Look into this for me: ${item.text}`;
   input.setAttribute('aria-label', 'What to look into');
   input.dataset.key = `look-${cardId ?? item.text}`;
-  const web = el('button', 'Look up on the web', 'button primary small-button');
+  // Offered only while web lookups work (as in the selection menu); refreshActions updates it when that changes.
+  const web = el('button', 'Look up on the web', 'button primary small-button look-web');
+  web.hidden = actionsView.web !== true;
   const other = el('button', 'Run as my request', 'button small-button');
   other.type = 'button';
   form.append(input, el('div', undefined, 'row'));
   form.lastChild.append(web, other, el('span', 'Research and drafts only — nothing is booked, paid or sent.', 'muted small'));
-  open.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
+  const prompt = input.value;
+  open.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
   const run = action => guarded(async event => {
     event?.preventDefault();
     const selection = { owner, text: item.quote || item.text, segmentIds: item.cites };
     await startAction(action, selection, input.value, cardId);
-    form.hidden = true;
+    resetSent(input, prompt, cardId);
     if (cardId) { await refreshBoard(); return; } // the answer appears on the card itself
     open.replaceWith(Object.assign(el('button', 'Looking into it… · View on Board', 'button small-button'), { onclick: () => openPane('board') }));
   });
@@ -1510,16 +1523,18 @@ function renderActions(owner) {
     const state = list.querySelector(`[data-id="${CSS.escape(job.id)}"] > .action-head .action-state`);
     if (state) state.textContent = stateText(job);
   }
-  $('board-empty').hidden = jobs.length > 0 || (boardView.data?.cards.length ?? 0) > 0;
+  $('board-empty').hidden = !boardView.data || jobs.length > 0 || boardView.data.cards.length > 0;
   $('requests-title').hidden = !tops.length;
   $('answers-note').hidden = !jobs.some(j => j.state === 'done' && j.result);
   if (boardView.data && boardView.owner === owner) renderBoard(owner); // card answers follow their jobs
 }
 function updateBoardBadge() {
   const active = actionsView.jobs.filter(j => j.state === 'queued' || j.state === 'running').length;
-  for (const job of actionsView.jobs) if (job.state === 'done' && !actionsView.seenDone.has(job.id)) {
+  // A finished request, answered or failed, lights the badge while the Board is off screen (a failure needs a look too).
+  for (const job of actionsView.jobs) if (job.state === 'done' || job.state === 'failed') {
+    if (actionsView.seenDone.has(job.id)) continue;
     actionsView.seenDone.add(job.id);
-    if (!boardVisible() && actionsView.initialised) actionsView.unseen = true;
+    if (!boardVisible() && actionsView.initialised) actionsView.unseen = job.state === 'failed' ? 'failed' : actionsView.unseen || 'done';
   }
   actionsView.initialised = true;
   if (boardVisible()) { actionsView.unseen = false; boardView.away.clear(); }
@@ -1528,8 +1543,8 @@ function updateBoardBadge() {
   // The same badge on the wide pane's Board tab and the compact Board tab.
   for (const badge of [$('board-badge'), $('compact-badge')]) {
     badge.hidden = !active && !actionsView.unseen && !newCards;
-    badge.textContent = active ? String(active) : newCards ? `+${newCards}` : '•';
-    badge.title = active ? `${active} action(s) running or queued` : newCards ? `${newCards} new card(s)` : 'A new answer is ready';
+    badge.textContent = active ? String(active) : newCards ? `+${newCards}` : actionsView.unseen === 'failed' ? '!' : '•';
+    badge.title = active ? `${active} action(s) running or queued` : newCards ? `${newCards} new card(s)` : actionsView.unseen === 'failed' ? 'A request failed' : 'A new answer is ready';
   }
   $('ctab-board').setAttribute('aria-label', $('compact-badge').hidden ? 'Board' : `Board, ${$('compact-badge').title}`);
 }
@@ -1545,11 +1560,12 @@ async function refreshActions() {
       actionsView.cards.clear();
       actionsView.forms.clear();
       actionsView.expanded.clear();
-      actionsView.seenDone = new Set(data.jobs.filter(j => j.state === 'done').map(j => j.id));
+      actionsView.seenDone = new Set(data.jobs.filter(j => j.state === 'done' || j.state === 'failed').map(j => j.id));
       actionsView.initialised = false;
     }
     actionsView.owner = owner;
     Object.assign(actionsView, { jobs: data.jobs, materials: data.materials, enabled: data.enabled, web: data.web });
+    for (const button of document.querySelectorAll('.look-web')) button.hidden = actionsView.web !== true;
     renderSelectionActions();
     $('actions-status').hidden = data.enabled && !data.pausedUntil;
     $('actions-status').textContent = !data.enabled ? ''
@@ -1570,6 +1586,15 @@ function stageOf(card) {
   const job = cardJobs(card).at(-1);
   if (!job) return 'suggested';
   return job.state === 'queued' || job.state === 'running' ? 'investigating' : job.state === 'done' ? 'answered' : 'suggested';
+}
+/** Whether a card is shown under a Show filter: "From the meeting" is where a card came from; the other stages follow its latest job, so a
+ * decision card being asked about is also under Investigating, and its answer under Answered. */
+function matchesStage(card, stage) {
+  if (stage === 'all') return true;
+  if (stage === 'meeting') return stageOf(card) === 'meeting';
+  if (stage === 'suggested') return stageOf(card) === 'suggested';
+  const job = cardJobs(card).at(-1);
+  return stage === 'investigating' ? job?.state === 'queued' || job?.state === 'running' : job?.state === 'done';
 }
 /** Card evidence as a selection for "Ask about this" / "Look into it": the cited lines and the literal quote. */
 const cardSelection = (card, owner) => ({ owner, text: card.occurrences[0].quote, segmentIds: card.occurrences[0].lines.map(l => l.id) });
@@ -1620,12 +1645,15 @@ function boardCard(card, owner) {
   node.append(quote);
   if (card.occurrences.length > 1) node.append(el('p', `Raised again ${card.occurrences.length - 1}× (${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')})`, 'muted small'));
   const controls = el('div', undefined, 'row action-controls');
-  const plan = card.type === 'question' ? (card.nonProject ? 'Look up' : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check claim' : null;
+  // A non-project question runs a web lookup: no button while web lookups are off (the selection menu hides Look up too).
+  const plan = card.type === 'question' ? (card.nonProject ? (actionsView.web === true ? 'Look up' : null) : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check claim' : null;
   if (plan && !(latest && (latest.state === 'queued' || latest.state === 'running'))) {
     const go = el('button', latest ? `${plan} again` : plan, 'button small-button primary-light');
     go.onclick = guarded(async () => {
       if (!sameMeeting(owner)) return;
-      if (card.materials && !card.nonProject && !actionsView.materials && card.type !== 'question') throw new Error('Add materials first (the chip next to the meeting name).');
+      const needsFiles = !card.nonProject && (card.type === 'claim' || card.materials);
+      // Only once this meeting's requests have loaded (they say whether materials exist); before that the server decides.
+      if (needsFiles && actionsView.owner === owner && !actionsView.materials) throw new Error(materialsHint());
       await post(`/api/meetings/${owner}/board/cards/${card.id}/investigate`);
       await refreshActions(); await refreshBoard();
     });
@@ -1639,9 +1667,11 @@ function boardCard(card, owner) {
     input.value = `About this ${card.type}: ${card.text} — `;
     input.maxLength = 2000;
     form.append(input, Object.assign(el('button', 'Run', 'button primary small-button'), { type: 'submit' }));
-    ask.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
+    const prompt = input.value;
+    // Closing drops the question: the draft and the typed text both go back to the starting prompt.
+    ask.onclick = () => { form.hidden = !form.hidden; if (form.hidden) { boardView.drafts.delete(input.dataset.key); input.value = prompt; } else input.focus(); };
     input.dataset.key = `ask-${card.id}`;
-    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); form.hidden = true; await refreshBoard(); });
+    form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); resetSent(input, prompt, card.id); await refreshBoard(); });
     controls.append(ask);
     node.append(controls, form);
   } else if (card.type === 'other') {
@@ -1698,6 +1728,19 @@ function restoreState(node, state) {
     if (saved.focused) boardView.refocus = () => { field.focus({ preventScroll: true }); field.setSelectionRange?.(saved.at ?? field.value.length, saved.end ?? saved.at ?? field.value.length, saved.direction ?? 'none'); };
   }
 }
+/** A card built again after a Show filter hid it: what was typed into its forms comes back, open. */
+function restoreDrafts(node) {
+  for (const field of node.querySelectorAll('form [data-key]')) {
+    const draft = boardView.drafts.get(field.dataset.key);
+    if (draft === undefined) continue;
+    field.value = draft;
+    field.closest('form').hidden = false;
+  }
+}
+$('board-cards').addEventListener('input', event => {
+  const key = event.target?.dataset?.key;
+  if (key && event.target.closest('form')) boardView.drafts.set(key, event.target.value);
+});
 /** Everything under a job that can change what its card shows: state, status, draft presence, summary, and all descendants. */
 function jobTree(job, depth = 0) {
   return [job.id, job.state, job.status.at(-1), Boolean(job.draft), job.result?.summary,
@@ -1714,7 +1757,7 @@ function renderBoard(owner) {
   const dismissedCount = all.filter(c => c.dismissed && !boardView.undo.has(c.id)).length;
   $('show-dismissed').hidden = !dismissedCount && !boardView.showDismissed;
   $('show-dismissed').textContent = boardView.showDismissed ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`;
-  const visible = all.filter(c => (!c.dismissed || boardView.showDismissed || boardView.undo.has(c.id)) && (boardView.stage === 'all' || stageOf(c) === boardView.stage));
+  const visible = all.filter(c => (!c.dismissed || boardView.showDismissed || boardView.undo.has(c.id)) && matchesStage(c, boardView.stage));
   // The first snapshot is the meeting's baseline; only later cards get dots and arrival counts.
   for (const c of all) if (!boardView.seen.has(c.id)) {
     boardView.seen.add(c.id);
@@ -1728,13 +1771,14 @@ function renderBoard(owner) {
   const nodeFor = card => {
     keep.add(card.id);
     const job = cardJobs(card).at(-1);
-    const sig = JSON.stringify([card.type, card.text, card.dismissed, card.auto, card.occurrences.length, stageOf(card), boardView.unread.has(card.id), boardView.undo.has(card.id),
+    const sig = JSON.stringify([card.type, card.text, card.dismissed, card.auto, card.occurrences.length, stageOf(card), boardView.unread.has(card.id), boardView.undo.has(card.id), actionsView.web === true,
       card.attempts, job && jobTree(job)]);
     let entry = boardView.nodes.get(card.id);
     if (!entry || entry.sig !== sig) {
       const state = entry ? captureState(entry.node) : null;
       const node = boardCard(card, owner);
       if (state) restoreState(node, state);
+      else restoreDrafts(node);
       if (entry) entry.node.replaceWith(node);
       entry = { node, sig };
       boardView.nodes.set(card.id, entry);
@@ -1766,6 +1810,13 @@ function renderBoard(owner) {
       children.push(group(title, `${title} · ${cards.length}${fresh ? ` (+${fresh} new)` : ''}`, cards, title !== 'Other matters'));
     }
   }
+  if (all.length && !visible.length && boardView.stage !== 'all') {
+    const none = el('p', `No ${boardView.stage === 'meeting' ? 'cards from the meeting' : `${STAGE_LABELS[boardView.stage]?.toLowerCase() ?? ''} cards`} `, 'muted small board-none');
+    const back = el('button', 'Show all', 'link-button');
+    back.onclick = () => { boardView.stage = 'all'; $('stage-filter').value = 'all'; renderBoard(owner); };
+    none.append('· ', back);
+    children.push(none);
+  }
   container.replaceChildren(...children);
   // Focus is restored only once the card is attached in its final place (moving a node drops focus).
   if (boardView.refocus) { const refocus = boardView.refocus; boardView.refocus = null; refocus(); }
@@ -1785,7 +1836,8 @@ function renderBoard(owner) {
   const fresh = [...boardView.unread].filter(id => visible.some(c => c.id === id)).length;
   $('new-cards').hidden = !fresh || pane.scrollTop < 40;
   $('new-cards').textContent = `● ${fresh} new card${fresh > 1 ? 's' : ''}`;
-  const empty = !all.length && !actionsView.jobs.length;
+  // Requests not loaded yet for this meeting: no "nothing yet" until they are (refreshActions decides then).
+  const empty = !all.length && !actionsView.jobs.length && actionsView.owner === owner;
   $('board-empty').hidden = !empty;
   // With cloud models off nothing will arrive: say so plainly instead of promising cards.
   $('board-empty').replaceChildren(...(data.enabled ? [
@@ -1872,7 +1924,8 @@ function renderPinned(owner) {
   button.onclick = () => { if (sameMeeting(owner)) revealCard(owner, newest.id); };
 }
 function resetBoardView(owner) {
-  boardView.nodes.clear(); boardView.groups.clear(); boardView.seen.clear(); boardView.unread.clear(); boardView.away.clear(); boardView.undo.clear();
+  inlineError($('scan-board'), null); // a failed scan of the previous meeting
+  boardView.nodes.clear(); boardView.groups.clear(); boardView.drafts.clear(); boardView.seen.clear(); boardView.unread.clear(); boardView.away.clear(); boardView.undo.clear();
   Object.assign(boardView, { owner, data: null, initialised: false });
   $('board-cards').replaceChildren();
   $('pinned-card').hidden = true;
@@ -4441,10 +4494,12 @@ try {
   });
 
   await refreshStatus();
+  void refreshBoard();
+  void refreshActions(); // with the cards, so a card's answer and the empty text don't wait for the slow poll
   await refreshSegments();
   await refreshDetail();
   // Initialize project-dependent visibility/count even when no meeting detail will ever call setProject().
-  if (!meetingId) setProject(null);
+  if (!meetingId) { setProject(null); $('board-empty').hidden = false; } // no meeting yet: say what the Board will do
 } catch (error) {
   console.error(error);
   log(error?.message ?? String(error), true);
