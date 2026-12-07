@@ -98,6 +98,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     box.style.paddingBottom = extra ? `${bottom + extra}px` : originalBottom;
     extraBottom = extra;
   };
+  let place = null, placeTimer, placeWidth; // the reader's line (see savePlace) and the width it was saved at
   let snapshot, down = false, pointer = null, draftDrag = null, setTop = box.scrollTop, selectionAnchor = null;
   let draftNote = null, noteTimer, transcriptSelected = false, heardMs = null, userScrolledAt = 0;
   const selectionRanges = () => {
@@ -113,9 +114,13 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   // Geometry changes before the browser dispatches scroll. A playback tick or poll in between must not overwrite that
   // reader movement and then mistake the delayed event for our own scroll. Internal scrollTo calls already track setTop.
   const observeScroll = () => {
+    // A poll can run after the window got wider or narrower but before the resize is observed: the text has rewrapped
+    // under an unchanged scrollTop. Put the reader's line back first; that change is layout, not the reader scrolling.
+    if (visible() && placeWidth !== undefined && box.clientWidth !== placeWidth) { keepPlace(); return false; }
     if (!visible() || Math.abs(box.scrollTop - setTop) < 1) return false;
     setTop = box.scrollTop;
     userScrolledAt = Date.now();
+    clearTimeout(placeTimer); placeTimer = setTimeout(savePlace, 120);
     if (!blocked()) {
       heightFloor = 0; reserveHeight(0); setTop = box.scrollTop;
       view.following = atBottom();
@@ -123,12 +128,13 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     changed();
     return true;
   };
-  function anchor() {
+  /** `at`: the point to read from (the pointer by default; the top line for keepPlace). */
+  function anchor(at = pointer) {
     const rect = box.getBoundingClientRect();
-    const pointed = pointer && pointer.y > rect.top && pointer.y < rect.bottom && pointer.x > rect.left && pointer.x < rect.right;
+    const pointed = at && at.y > rect.top && at.y < rect.bottom && at.x > rect.left && at.x < rect.right;
     const inside = [...box.children].find(n => n.getBoundingClientRect().top >= rect.top && n.getBoundingClientRect().top < rect.bottom);
-    const y = pointed ? pointer.y : inside ? inside.getBoundingClientRect().top + 12 : rect.top + 12;
-    const x = pointed ? pointer.x : rect.left + Math.min(140, rect.width / 2);
+    const y = pointed ? at.y : inside ? inside.getBoundingClientRect().top + 12 : rect.top + 12;
+    const x = pointed ? at.x : rect.left + Math.min(140, rect.width / 2);
     const caret = document.caretRangeFromPoint?.(x, y);
     if (caret && box.contains(caret.startContainer) && caret.startContainer.nodeType === Node.TEXT_NODE) {
       const range = caret.cloneRange(), line = caret.startContainer.parentElement.closest('[data-id]');
@@ -155,6 +161,47 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     return { node, y: target.getBoundingClientRect().top, nodeY: target.getBoundingClientRect().top,
       ids: model?.segments.map(s => s.id), at: word && handoffAt(word), source: model?.preview?.source };
   }
+  /** A one-character range at `offset` characters into a segment line (fill() replaces text nodes; ids and offsets last). */
+  function caretIn(line, offset) {
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let text;
+    while ((text = walker.nextNode())) {
+      if (offset <= text.length) {
+        const range = document.createRange(); range.setStart(text, offset);
+        range.setEnd(text, Math.min(offset + 1, text.length)); return range;
+      }
+      offset -= text.length;
+    }
+    return undefined;
+  }
+  // The reader's place: the character at the start of the top visible line and how far below the box's top it sits. A width change rewraps every
+  // paragraph, so a pixel scrollTop would land on another line; keepPlace() puts this line back instead (or stays at the
+  // bottom while following). Saved only when the reader (or playback) moves the view, or when there is none yet: never
+  // from a restore or a poll, so many resizes return to the same character instead of drifting a line each time.
+  const savePlace = () => {
+    clearTimeout(placeTimer);
+    if (!visible() || blocked()) return;
+    if (placeWidth !== undefined && box.clientWidth !== placeWidth) { keepPlace(); return; }
+    placeWidth = box.clientWidth;
+    // Read at the start of the text column (after the time), wherever the layout puts it.
+    const rect = box.getBoundingClientRect(), column = box.querySelector('.para p')?.getBoundingClientRect();
+    const top = anchor({ x: column && column.width > 0 ? column.left + 2 : rect.left + Math.min(140, rect.width / 2), y: rect.top + 12 });
+    place = top ? { ...top, range: undefined, y: top.y - rect.top,
+      nodeY: top.nodeY - rect.top, segmentY: top.segmentY === undefined ? undefined : top.segmentY - rect.top } : null;
+  };
+  const keepPlace = () => {
+    if (!visible() || blocked()) return;
+    placeWidth = box.clientWidth;
+    if (view.following && heardMs === null) { scrollTo(box.scrollHeight - box.clientHeight); changed(); return; }
+    if (!place) return;
+    const line = place.segmentId ? [...box.querySelectorAll('[data-id]')].find(n => n.dataset.id === place.segmentId) : null;
+    const caret = line && place.offset !== undefined ? caretIn(line, place.offset) : undefined;
+    const target = caret ?? line ?? (place.node?.isConnected ? place.node : null);
+    if (!target) { place = null; return; } // its line was replaced: the next render saves the current one
+    const want = caret ? place.y : place.segmentY ?? place.nodeY ?? place.y;
+    scrollTo(box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - want);
+    changed();
+  };
   function noteAt(draft, event) {
     const row = displayed.get(draft.closest('.para').dataset.key);
     let index = 0;
@@ -328,18 +375,8 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
         || (reading.at !== undefined && coversTime(s, reading.at) && (!s.source || s.source === reading.source)));
       const line = replacement && [...box.querySelectorAll('[data-id]')].find(n => n.dataset.id === replacement.id);
       let restored;
-      if (!rangeLive && line && reading.offset !== undefined) {
-        // fill() replaces text nodes, so rebuild the caret using its durable segment id and text offset.
-        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-        let offset = reading.offset, text;
-        while ((text = walker.nextNode())) {
-          if (offset <= text.length) {
-            restored = document.createRange(); restored.setStart(text, offset);
-            restored.setEnd(text, Math.min(offset + 1, text.length)); break;
-          }
-          offset -= text.length;
-        }
-      }
+      // fill() replaces text nodes, so rebuild the caret using its durable segment id and text offset.
+      if (!rangeLive && line && reading.offset !== undefined) restored = caretIn(line, reading.offset);
       const target = rangeLive ? reading.range : restored ?? (reading.segmentId || !reading.node?.isConnected ? line : null)
         ?? (reading.node?.isConnected ? reading.node : null);
       if (target) { scrollTo(box.scrollTop + target.getBoundingClientRect().top - (rangeLive || restored ? reading.y : reading.segmentY ?? reading.nodeY ?? reading.y)); anchored = true; }
@@ -351,9 +388,18 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     selectionAnchor = ranges.length ? { ...reading, y: reading.range.getBoundingClientRect().top, nodeY: (reading.at !== undefined ? reading.node?.querySelector('.preview-text') : reading.node)?.getBoundingClientRect().top } : null;
     // Release flushes at the anchor. It follows again only if the reader is still at the actual bottom.
     if (heardMs !== null) view.hear(heardMs);
+    if (!place) savePlace(); // render keeps the saved line where it is; re-saving each poll would let resizes drift
     if (oldHeight !== box.scrollHeight || rows.length) changed();
   }
   box.addEventListener('scroll', observeScroll);
+  // Runs after layout and before paint, so a resize, divider drag or tab switch shows the same line with no jump. Our
+  // scrollTo also records setTop, so the browser's later clamp-scroll event is not mistaken for the reader scrolling.
+  // Only the box's own size counts: reserveHeight() changes its bottom padding (its content box) under a selection.
+  let seen = '';
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+    const size = `${box.clientWidth}x${box.clientHeight}`;
+    if (size !== seen) { seen = size; keepPlace(); }
+  }).observe(box);
   box.addEventListener('pointerdown', event => {
     down = true; pointer = { x: event.clientX, y: event.clientY };
     const draft = event.target.closest('.live-draft');
@@ -410,10 +456,11 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     const rect = match.getBoundingClientRect(), pane = box.getBoundingClientRect();
     if (rect.top < pane.top || rect.bottom > pane.bottom) {
       scrollTo(box.scrollTop + rect.top - pane.top - Math.max(0, (box.clientHeight - rect.height) / 2));
-      view.following = atBottom(); changed();
+      view.following = atBottom(); savePlace(); changed();
     }
   };
   view.follow = () => { if (blocked()) return; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); changed(); };
-  view.reset = () => { clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
+  view.keepPlace = keepPlace;
+  view.reset = () => { clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeWidth = undefined; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
   return view;
 }
