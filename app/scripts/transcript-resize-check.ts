@@ -12,7 +12,12 @@ import { dashboardSetup } from '../test/helpers/dashboard-setup.ts';
 const out = resolve(process.argv[2] ?? 'artifacts/transcript-resize');
 await mkdir(out, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'transcript-resize-'));
-const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer: null, drafts: null, quick: null, heavy: null, board: null });
+const lineText = (i: number) => `Fictional line ${i + 1}: we compare the shipping quotes, agree who calls the supplier on Friday, and note that the spare parts list needs one more check before the order goes out next week.`;
+// Scripted notes: one summary sentence citing line 5, far above where the reader is.
+const empty = { summary: [], decisions: [], actions: [], openQuestions: [], otherMatters: [], otherTalk: [] };
+const notes = async () => ({ model: 'scripted', text: JSON.stringify({ title: 'Fictional planning', ...empty,
+  summary: [{ text: 'The supplier call is on Friday.', cites: ['S5'], quote: 'Fictional line 5: we compare the shipping quotes' }] }) });
+const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer: null, drafts: null, quick: null, heavy: null, board: null, notes, actions: null });
 const result = (text: string) => ({ text, words: [], backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 4, processRssBytes: 0, timestampKind: 'none' as const });
 const passed: string[] = [], failures: string[] = [];
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
@@ -56,9 +61,19 @@ async function fromBottom(page: Page) {
 }
 try {
   const meeting = app.store.createMeeting('Fictional planning meeting');
-  for (let i = 0; i < 90; i++) {
+  const addLine = async (i: number) => {
     const c = await app.store.addPcm(meeting.id, 'mic:fiction', i, i * 20000, 16000, Buffer.alloc(64000));
-    app.store.completeChunk(c.id, result(`Fictional line ${i + 1}: we compare the shipping quotes, agree who calls the supplier on Friday, and note that the spare parts list needs one more check before the order goes out next week.`));
+    app.store.completeChunk(c.id, result(lineText(i)));
+  };
+  for (let i = 0; i < 90; i++) await addLine(i);
+  const cookie = (await fetch(app.url)).headers.get('set-cookie')!.split(';')[0];
+  const made = await fetch(`${app.url}/api/meetings/${meeting.id}/notes`, { method: 'POST', headers: { Cookie: cookie, Origin: app.url, 'Content-Type': 'application/json' }, body: '{}' });
+  assert.ok(made.ok, await made.text());
+  for (let tries = 0; ; tries++) { // the notes job runs in the background
+    const body = await (await fetch(`${app.url}/api/meetings/${meeting.id}/notes`, { headers: { Cookie: cookie } })).json();
+    if (body.notes) break;
+    if (tries > 100) throw new Error(`notes never arrived: ${JSON.stringify(body).slice(0, 300)}`);
+    await new Promise(r => setTimeout(r, 50));
   }
   browser = await chromium.launch({ executablePath: process.env.MEETING_TEST_CHROME, headless: true });
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' });
@@ -94,6 +109,38 @@ try {
     // Another tab and back: the transcript was hidden (display: none) and still opens at the same line.
     await page.setViewportSize({ width: 700, height: 860 });
     await page.locator('#ctab-board').click(); await page.locator('#ctab-live').click(); await same('Board tab and back');
+  });
+
+  await check('a note citation opened from the Notes tab in the compact layout stays on the cited line', async () => {
+    await page.setViewportSize({ width: 700, height: 860 });
+    await page.locator('#ctab-live').click();
+    await transcript.evaluate(box => { box.scrollTop = box.scrollHeight * 0.6; }); await page.waitForTimeout(400);
+    await page.locator('#ctab-notes').click();
+    await page.locator('.note-sentence', { hasText: 'The supplier call is on Friday.' }).click();
+    for (let frame = 0; frame < 3; frame++) {
+      await page.evaluate(nextFrame);
+      const shown = await page.evaluate(() => {
+        const box = document.getElementById('transcript')!.getBoundingClientRect(), cited = document.querySelector('#transcript .cited')!.getBoundingClientRect();
+        return cited.top >= box.top && cited.bottom <= box.bottom;
+      });
+      assert.ok(shown, `frame ${frame}: the cited line is off screen`);
+    }
+  });
+
+  await check('following ends without a scroll (a selection held while lines arrive): a resize keeps that spot, not an older one', async () => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await transcript.evaluate(box => { box.scrollTop = box.scrollHeight * 0.3; });
+    await page.waitForTimeout(400); // an old place, saved here
+    await page.locator('#jump').click(); await page.waitForTimeout(300);
+    await page.locator('.para[data-kind="final"] p').last().evaluate(p => { const r = document.createRange(); r.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
+    const count = await page.locator('.para[data-kind="final"]').count();
+    for (let i = 90; i < 98; i++) await addLine(i);
+    await page.waitForFunction(n => document.querySelectorAll('.para[data-kind="final"]').length > n, count);
+    await page.evaluate(() => getSelection()!.removeAllRanges()); await page.waitForTimeout(300);
+    const before = await topLine(page);
+    await page.setViewportSize({ width: 1000, height: 860 });
+    const y = await lineY(page, before.id, before.offset);
+    assert.ok(Math.abs(y - before.y) <= 2, `the top line moved from ${before.y} to ${y} px`);
     assert.deepEqual(errors, []);
   });
 } finally {

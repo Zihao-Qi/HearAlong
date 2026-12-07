@@ -803,6 +803,7 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId]) {
   if (switched) showCompactTab('live', true);
   view.following = false;
   node.scrollIntoView({ block: 'center', behavior: switched ? 'auto' : 'smooth' });
+  view.jumped();
   $('transcript').querySelectorAll('.cited').forEach(old => old.classList.remove('cited'));
   node.classList.remove('flash');
   void node.offsetWidth;
