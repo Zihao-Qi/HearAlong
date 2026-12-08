@@ -3828,20 +3828,24 @@ function editBlock(block) {
     row.append(change);
   }
   if (together) {
+    if (together.error) row.append(el('p', together.error, 'inline-error error small'));
     row.append(resolvedActions({ id: key, summary: `${together.ids?.length ?? block.entries.length} changes in ${first.source.file}` }, together, async () => {
       // Only what this "to all" answered: a change answered on its own before keeps its own Undo.
       // One by one: what was undone leaves the group, so after a failure the group counts only what is left.
       // A change edited since cannot be undone; the others still are, and the first problem is shown afterwards.
+      // What to undo is taken at the click: the 15 s window may close while the requests run.
+      const answered = block.entries.filter(e => together.ids?.includes(e.p.id)).map(e => [e.p, projectView.resolved.get(e.p.id)]).filter(([, r]) => r);
       let problem = null;
       try {
-        for (const { p } of block.entries.filter(e => together.ids?.includes(e.p.id))) {
-          const r = projectView.resolved.get(p.id);
+        for (const [p, r] of answered) {
           try {
-            if (r) await undoResolution(p, r);
+            await undoResolution(p, r);
             together.ids = together.ids.filter(id => id !== p.id);
           } catch (error) { problem ??= error; }
         }
-        if (!together.ids.length) projectView.resolvedEdits.delete(block.capture);
+        // The row is rebuilt by the refresh, so the problem is kept with the group and shown there.
+        together.error = problem?.message ?? null;
+        if (!problem) projectView.resolvedEdits.delete(block.capture);
       } finally { await refreshProject(); }
       if (problem) throw problem;
     }));
