@@ -8,6 +8,18 @@ export const PARAKEET = {
   bytes: 731_357_568,
   sha256: '4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795',
 };
+export const COHERE_TRANSCRIBE = {
+  url: 'https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf',
+  bytes: 2_352_361_856,
+  sha256: '5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca',
+};
+/** The models setup offers to download, by id. Parakeet is the default (and the only one before Cohere was added). */
+export const SPEECH_DOWNLOADS = {
+  parakeet: { ...PARAKEET, file: 'parakeet-unified-en-0.6b-Q8_0.gguf', name: 'Parakeet 0.6B' },
+  cohere: { ...COHERE_TRANSCRIBE, file: 'cohere-transcribe-2.0-Q8_0.gguf', name: 'Cohere Transcribe 2' },
+} as const;
+export type DownloadId = keyof typeof SPEECH_DOWNLOADS;
+export const isDownloadId = (id: unknown): id is DownloadId => typeof id === 'string' && Object.hasOwn(SPEECH_DOWNLOADS, id);
 export type DownloadState =
   | { state: 'idle' | 'checking' | 'damaged' }
   | { state: 'downloading'; bytes: number; total: number; etaSeconds: number | null }
@@ -15,7 +27,7 @@ export type DownloadState =
   | { state: 'interrupted'; bytes: number; reason: string }
   | { state: 'done'; path: string }
   | { state: 'noSpace'; neededBytes: number };
-export type DownloadOptions = { directory: string; url?: string; bytes?: number; sha256?: string;
+export type DownloadOptions = { directory: string; url?: string; bytes?: number; sha256?: string; file?: string;
   freeSpace?: (directory: string) => Promise<number>;
   onDone?: (path: string) => Promise<void> };
 const RESERVE = 100 * 1024 * 1024;
@@ -39,7 +51,7 @@ export class ModelDownload {
   constructor(options: DownloadOptions) {
     this.options = { ...options, url: options.url ?? PARAKEET.url, bytes: options.bytes ?? PARAKEET.bytes, sha256: options.sha256 ?? PARAKEET.sha256,
       freeSpace: options.freeSpace ?? (async directory => { const info = await statfs(directory); return info.bavail * info.bsize; }) };
-    this.path = join(options.directory, 'models', 'parakeet-unified-en-0.6b-Q8_0.gguf');
+    this.path = join(options.directory, 'models', options.file ?? SPEECH_DOWNLOADS.parakeet.file);
     this.part = `${this.path}.part`;
     this.ready = this.initialize();
   }

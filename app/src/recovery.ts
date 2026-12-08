@@ -44,17 +44,35 @@ export function splitPoint(pcm: Float32Array): number {
   return best * FRAME;
 }
 
+function joined(left: Pass, right: Pass, offsetMs: number): Pass {
+  return {
+    text: [left.text.trim(), right.text.trim()].filter(Boolean).join(' '),
+    words: [...left.words, ...right.words.map(w => ({ ...w, t0Ms: w.t0Ms + offsetMs, t1Ms: w.t1Ms + offsetMs }))],
+    segments: [...(left.segments ?? []), ...(right.segments ?? []).map(s => ({ ...s, t0Ms: s.t0Ms + offsetMs, t1Ms: s.t1Ms + offsetMs }))],
+  };
+}
+
+/** A pass that stopped at its output limit, usually a repetition loop. */
+export class Truncated extends Error {}
+
+/** A truncated pass is retried as two halves cut at a quiet frame, down to pieces of `minSeconds`. */
+export async function untruncated(pcm: Float32Array, run: (pcm: Float32Array) => Promise<Pass>, minSeconds = 4): Promise<Pass> {
+  try { return await run(pcm); }
+  catch (error) {
+    if (!(error instanceof Truncated) || pcm.length < 2 * minSeconds * RATE) throw error;
+    const cut = splitPoint(pcm);
+    const left = await untruncated(pcm.slice(0, cut), run, minSeconds);
+    return joined(left, await untruncated(pcm.slice(cut), run, minSeconds), (cut / RATE) * 1000);
+  }
+}
+
 export async function transcribeRecovering(pcm: Float32Array, run: (pcm: Float32Array) => Promise<Pass>): Promise<Recovered> {
   const first = await run(pcm);
   if (first.text.trim() || activeFraction(pcm) < 0.15) return { ...first, retries: 0, recoveredBy: null };
   const cut = splitPoint(pcm);
   const offsetMs = (cut / RATE) * 1000;
   const [left, right] = [await run(pcm.slice(0, cut)), await run(pcm.slice(cut))];
-  const halves: Pass = {
-    text: [left.text.trim(), right.text.trim()].filter(Boolean).join(' '),
-    words: [...left.words, ...right.words.map(w => ({ ...w, t0Ms: w.t0Ms + offsetMs, t1Ms: w.t1Ms + offsetMs }))],
-    segments: [...(left.segments ?? []), ...(right.segments ?? []).map(s => ({ ...s, t0Ms: s.t0Ms + offsetMs, t1Ms: s.t1Ms + offsetMs }))],
-  };
+  const halves = joined(left, right, offsetMs);
   if (halves.text) return { ...halves, retries: 1, recoveredBy: 'halves' };
   const louder = await run(normalized(pcm));
   return { ...louder, retries: 2, recoveredBy: louder.text.trim() ? 'normalized' : null };

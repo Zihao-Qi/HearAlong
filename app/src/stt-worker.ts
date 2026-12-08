@@ -1,6 +1,7 @@
-import { TranscribeModel, setLogHandler } from 'transcribe-cpp';
+import { OutputTruncated, TranscribeModel, setLogHandler } from 'transcribe-cpp';
+import { passOptions } from './pass-options.ts';
 import { decodeChunk, readRecordingChunk, SAMPLE_RATE } from './audio.ts';
-import { transcribeRecovering } from './recovery.ts';
+import { transcribeRecovering, Truncated, untruncated } from './recovery.ts';
 import { capPass } from './word-ends.ts';
 
 setLogHandler(() => {});
@@ -40,14 +41,19 @@ async function handleMessage(job: any) {
     const start = performance.now();
     const loaded = model;
     const signal = controller.signal;
+    const options = passOptions(loaded);
     let timestampKind = 'none';
-    const result = await transcribeRecovering(pcm, async part => {
-      const pass = await loaded.transcribe(part, { language: 'en', timestamps: 'auto', signal });
+    const once = async (part: Float32Array) => {
+      let pass;
+      try { pass = await loaded.transcribe(part, { ...options, signal }); }
+      catch (error) { throw error instanceof OutputTruncated && !signal.aborted ? new Truncated(error.message) : error; }
+      if (pass.truncated && !pass.aborted) throw new Truncated('The recognizer stopped at its output limit.');
       if (pass.aborted || pass.truncated) throw new Error('The recognizer returned incomplete audio processing.');
       timestampKind = pass.timestampKind;
       return capPass({ text: pass.text.trim(), words: pass.words.map(w => ({ text: w.text, t0Ms: w.t0Ms, t1Ms: w.t1Ms })),
         segments: pass.segments.map(s => ({ text: s.text, t0Ms: s.t0Ms, t1Ms: s.t1Ms })) }, (part.length / SAMPLE_RATE) * 1000);
-    });
+    };
+    const result = await transcribeRecovering(pcm, part => untruncated(part, once));
     send({ kind: 'result', id: job.id, result: {
       text: result.text, backend: model.backend, computeMs: performance.now() - start, decodeMs,
       audioSeconds: pcm.length / model.capabilities.nativeSampleRate, processRssBytes: process.memoryUsage().rss,

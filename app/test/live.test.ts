@@ -187,6 +187,23 @@ test('a recording source is quiet after a minute without sound at its level; the
   } finally { await f.close(); }
 });
 
+test('a source is speaking for 2.5 s after a frame at speech level (−55 dBFS); room noise is not speech', async () => {
+  const f = await fixture();
+  const level = (value: number) => Buffer.from(new Float32Array(16000).fill(value).buffer);
+  try {
+    const live = f.make();
+    const speaking = () => live.liveSources(f.meeting.id)[0].speaking;
+    await live.accept(f.meeting.id, SOURCE, 0, 0, level(0.0005));
+    assert.equal(speaking(), false, 'room noise at −66 dBFS');
+    f.advance(1000); await live.accept(f.meeting.id, SOURCE, 1, 1000, level(0.01));
+    assert.equal(speaking(), true, 'speech at −40 dBFS');
+    f.advance(1000); await live.accept(f.meeting.id, SOURCE, 2, 2000, level(0.0005));
+    assert.equal(speaking(), true, 'still within 2.5 s');
+    f.advance(2000); await live.accept(f.meeting.id, SOURCE, 3, 3000, level(0.0005));
+    assert.equal(speaking(), false, '3 s after the last speech');
+  } finally { await f.close(); }
+});
+
 test('closing seals what each source still holds, and refuses frames after it began', async () => {
   const f = await fixture();
   try {

@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { SpeechModels, type ScanOptions, type ScanResult } from './speech-models.ts';
 import { checkFfmpeg, type FfmpegResult } from './ffmpeg.ts';
-import { ModelDownload, type DownloadOptions } from './model-download.ts';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ModelDownload, SPEECH_DOWNLOADS, type DownloadId, type DownloadOptions } from './model-download.ts';
 import type { ModelConfig } from './speech-models.ts';
 import type { SwitchOptions } from './switchable-recognizer.ts';
 
@@ -14,7 +16,7 @@ export type SpeechRuntime = {
 };
 
 export type SetupSettings = { speechModelPath: string | null; setupSeen: boolean };
-export type SpeechIntent = { seq: number; kind: 'path'; path: string } | { seq: number; kind: 'download' } | null;
+export type SpeechIntent = { seq: number; kind: 'path'; path: string } | { seq: number; kind: 'download'; id: DownloadId } | null;
 export type SetupDownload = Pick<ModelDownload, keyof ModelDownload>;
 export type SetupOptions = {
   /** Injectable transfer boundary for deterministic scheduling tests. */
@@ -23,7 +25,9 @@ export type SetupOptions = {
   scan?: Omit<ScanOptions, 'directory' | 'savedPath'>;
   picker?: () => Promise<string | null>;
   ffmpeg?: (env: NodeJS.ProcessEnv) => Promise<FfmpegResult>;
+  /** Parakeet's download (the default); `downloads` overrides another catalog entry's (tests). */
   download?: Omit<DownloadOptions, 'directory' | 'onDone'>;
+  downloads?: Partial<Record<DownloadId, Omit<DownloadOptions, 'directory' | 'onDone'>>>;
 };
 export function macModelPicker(): Promise<string | null> {
   return new Promise((resolve, reject) => {
@@ -37,7 +41,10 @@ export function macModelPicker(): Promise<string | null> {
 
 export class SpeechSetup {
   readonly scanner = new SpeechModels();
-  readonly download: SetupDownload;
+  /** One download per catalog entry, made when first needed; one runs at a time. `download` is the one shown. */
+  private readonly downloads = new Map<DownloadId, SetupDownload>();
+  private downloadId: DownloadId = 'parakeet';
+  get download(): SetupDownload { return this.downloadFor(this.downloadId); }
   scan!: ScanResult;
   ffmpeg!: FfmpegResult;
   runningPath: string | null = null;
@@ -71,12 +78,28 @@ export class SpeechSetup {
     save: (change: Partial<SetupSettings>) => Promise<void>, options: SetupOptions = {}) {
     this.directory = directory; this.settings = settings; this.save = save; this.options = options;
     this.choiceMade = settings().speechModelPath !== null;
-    this.download = (options.createDownload ?? (download => new ModelDownload(download)))({ ...options.download, directory,
-      onDone: () => this.applyIntent(),
-    });
+    this.downloadFor('parakeet');
+  }
+  private downloadFor(id: DownloadId): SetupDownload {
+    let download = this.downloads.get(id);
+    if (!download) {
+      const entry = SPEECH_DOWNLOADS[id];
+      const own = id === 'parakeet' ? this.options.download
+        : { url: entry.url, bytes: entry.bytes, sha256: entry.sha256, freeSpace: this.options.download?.freeSpace, ...this.options.downloads?.[id] };
+      download = (this.options.createDownload ?? (options => new ModelDownload(options)))({ ...own, file: entry.file, directory: this.directory,
+        onDone: () => this.applyIntent(),
+      });
+      this.downloads.set(id, download);
+    }
+    return download;
   }
   async initialize() {
-    await Promise.all([this.download.ready, this.recheck()]);
+    // A download of another model left part-way is shown (paused) when Parakeet's has not started.
+    for (const id of Object.keys(SPEECH_DOWNLOADS) as DownloadId[]) {
+      if (id !== 'parakeet' && await stat(join(this.directory, 'models', `${SPEECH_DOWNLOADS[id].file}.part`)).catch(() => null)) this.downloadFor(id);
+    }
+    await Promise.all([...[...this.downloads.values()].map(d => d.ready), this.recheck()]);
+    if (this.downloadFor('parakeet').state.state === 'idle') this.downloadId = [...this.downloads.keys()].find(id => this.downloads.get(id)!.state.state !== 'idle') ?? 'parakeet';
     this.runningPath = this.scan.config.available ? this.scan.config.path : null;
     this.runningStreaming = this.scan.config.streaming;
     this.runningConfig = { ...this.scan.config };
@@ -95,8 +118,9 @@ export class SpeechSetup {
   private applyIntent(force = false): Promise<void> {
     return this.mutateChoice(async () => {
       const intent = this.intent;
+      const download = intent?.kind === 'download' ? this.downloadFor(intent.id) : this.download;
       const path = intent?.kind === 'path' ? intent.path
-        : this.download.completed && (intent?.kind === 'download' || (!intent && !this.runningPath)) ? this.download.path : null;
+        : download.completed && (intent?.kind === 'download' || (!intent && !this.runningPath)) ? download.path : null;
       if (path && (force || path !== this.settings().speechModelPath)) {
         this.invalidateSwitch();
         try { await this.save({ speechModelPath: path }); }
@@ -242,7 +266,7 @@ export class SpeechSetup {
   close(): Promise<void> {
     this.closed = true;
     this.closing ??= (async () => {
-      try { this.stopSwitches(); await this.switchTask; await this.download.close(); }
+      try { this.stopSwitches(); await this.switchTask; await Promise.all([...this.downloads.values()].map(d => d.close())); }
       finally {
         await this.choiceQueue;
         while (this.rechecking) await this.rechecking;
@@ -266,7 +290,8 @@ export class SpeechSetup {
       : this.scan.missingPath ? 'missing' : config.available ? 'ready' : 'none';
     return { seen: this.settings().setupSeen, restartNeeded: this.restartNeeded, rows: [
       { id: 'speech', needed: true, state, ...(config.name ? { label: config.name } : {}),
-        source: config.source, path: config.path, streaming: config.streaming, downloadTargetPath: this.download.path,
+        source: config.source, path: config.path, streaming: config.streaming, downloadTargetPath: this.download.path, downloadId: this.downloadId,
+        downloadTargets: Object.fromEntries((Object.keys(SPEECH_DOWNLOADS) as DownloadId[]).map(id => [id, join(this.directory, 'models', SPEECH_DOWNLOADS[id].file)])),
         ...(this.pending ? { pending: { ...this.pending } } : {}), ...(this.switchError ? { switchError: this.switchError } : {}),
         ...(this.scan.missingPath ? { missingPath: this.scan.missingPath } : {}), download },
       { id: 'ffmpeg', needed: false, state: this.ffmpeg.found ? 'found' : 'missing', ...(this.ffmpeg.ffmpeg ? { path: this.ffmpeg.ffmpeg } : {}) },
@@ -276,7 +301,7 @@ export class SpeechSetup {
   private async choose(path: string) {
     this.intent = { seq: ++this.intentSeq, kind: 'path', path };
     // Pause outside the mutation queue: the job may itself be waiting for its queued onDone step.
-    if (['downloading', 'checking'].includes(this.download.state.state)) await this.download.pause();
+    await this.pauseDownloads();
     await this.applyIntent(true);
     return this.status();
   }
@@ -298,9 +323,17 @@ export class SpeechSetup {
       return await this.choose(path);
     } finally { this.picking = false; }
   }
-  async startDownload(use = false) {
+  private async pauseDownloads(except?: DownloadId) {
+    for (const [id, download] of this.downloads) if (id !== except && ['downloading', 'checking'].includes(download.state.state)) await download.pause();
+  }
+  async startDownload(use = false, id: DownloadId = 'parakeet') {
     if (this.closed) return this.status();
-    if (use) this.intent = { seq: ++this.intentSeq, kind: 'download' };
+    if (id !== this.downloadId) {
+      // One download at a time: the other pauses (its part file stays, so it can resume later).
+      await this.pauseDownloads(id);
+      this.downloadId = id;
+    }
+    if (use) this.intent = { seq: ++this.intentSeq, kind: 'download', id };
     if (this.download.state.state === 'done' && use) {
       try { await this.applyIntent(true); }
       catch (error) { console.warn(`The speech model was downloaded, but setup could not be updated: ${(error as Error).message}`); }

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readGguf, type GgufMetadata } from './gguf.ts';
 import { byDeadline, readSmallFile, ScanTimeout } from './deadline.ts';
 
-export const SPEECH_FAMILIES = ['whisper', 'parakeet', 'parakeet_buffered', 'moonshine', 'voxtral'] as const;
+export const SPEECH_FAMILIES = ['whisper', 'parakeet', 'parakeet_buffered', 'moonshine', 'voxtral', 'cohere_v2'] as const;
 export type SpeechFamily = typeof SPEECH_FAMILIES[number];
 export type ModelFile = { path: string; fileType: string; bytes: number; source: string };
 export type SpeechModel = { id: string; name: string; family: SpeechFamily; streaming: boolean; sources: string[]; files: ModelFile[]; chosenFile: ModelFile };

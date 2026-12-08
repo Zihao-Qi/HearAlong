@@ -20,6 +20,10 @@ export const QUIET_MS = 60_000;
 export const LATE_MS = 5000;
 /** The meeting tab carries digital silence when nothing plays; a working microphone is never this low, even in a quiet room. */
 const SOUND_LEVEL = { tab: 0.001, mic: 0.000316 }; // −60 and −70 dBFS
+/** A one-second frame this loud likely holds speech (quiet laptop-room speech sits near −50 dBFS); a soft cue only. */
+const SPEECH_LEVEL = 0.00178; // −55 dBFS
+/** A source counts as speaking for this long after its last speech-level frame. */
+export const SPEAKING_MS = 2500;
 const rms = (pcm: Float32Array) => Math.sqrt(pcm.reduce((sum, x) => sum + x * x, 0) / Math.max(1, pcm.length));
 const asFloats = (buffer: Buffer) => new Float32Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
 
@@ -40,7 +44,7 @@ export function chooseCut(frames: Pick<Frame, 'samples'>[], loudness: (index: nu
   return best < 0 ? frames.length : best;
 }
 
-type SourceState = { meetingId: string; chain: Promise<unknown>; busy: number; checkpoints: number; lastFrameAt: number; window: string | null; ended: boolean; firstFrameAt: number | null; lastSoundAt: number | null;
+type SourceState = { meetingId: string; chain: Promise<unknown>; busy: number; checkpoints: number; lastFrameAt: number; window: string | null; ended: boolean; firstFrameAt: number | null; lastSoundAt: number | null; lastSpeechAt: number | null;
   /** Meeting time at the end of the newest frame saved (the recording's clock). */
   endMs: number;
   /** Ephemeral only. Recovered frames have no entry and are sealed raw. */
@@ -72,7 +76,7 @@ export class LiveCapture {
   sourceEnded(source: string): boolean { return this.sources.get(source)?.ended === true; }
   private state(meetingId: string, source: string): SourceState {
     let state = this.sources.get(source);
-    if (!state) { state = { meetingId, chain: Promise.resolve(), busy: 0, checkpoints: 0, lastFrameAt: this.clock(), window: null, ended: false, firstFrameAt: null, lastSoundAt: null, endMs: 0, audio: new Map(), preview: [] }; this.sources.set(source, state); }
+    if (!state) { state = { meetingId, chain: Promise.resolve(), busy: 0, checkpoints: 0, lastFrameAt: this.clock(), window: null, ended: false, firstFrameAt: null, lastSoundAt: null, lastSpeechAt: null, endMs: 0, audio: new Map(), preview: [] }; this.sources.set(source, state); }
     if (state.meetingId !== meetingId) throw new CaptureConflict('This audio source belongs to another meeting.');
     return state;
   }
@@ -139,7 +143,9 @@ export class LiveCapture {
       state.lastFrameAt = this.clock();
       state.firstFrameAt ??= state.lastFrameAt;
       state.endMs = Math.max(state.endMs, frame.startMs + frame.samples * 1000 / FRAME_RATE);
-      if (rms(asFloats(pcm)) >= (isRemote(source) ? SOUND_LEVEL.tab : SOUND_LEVEL.mic)) state.lastSoundAt = state.lastFrameAt;
+      const level = rms(asFloats(pcm));
+      if (level >= (isRemote(source) ? SOUND_LEVEL.tab : SOUND_LEVEL.mic)) state.lastSoundAt = state.lastFrameAt;
+      if (level >= SPEECH_LEVEL) state.lastSpeechAt = state.lastFrameAt;
       // Durable admission/dedup precedes AEC, so a retried upload is never processed or fed twice.
       if (added) {
         if (isRemote(source)) this.echo?.reference(meetingId, source, pcm, timing);
@@ -245,10 +251,11 @@ export class LiveCapture {
    * The meeting's sources that are recording now (a frame within 15 s, not ended), each with whether it has been quiet for
    * QUIET_MS: no frame above its sound level in that time. Computed from what was saved, so it holds while the browser draws nothing.
    */
-  liveSources(meetingId: string): { source: string; quiet: boolean; late: boolean }[] {
+  liveSources(meetingId: string): { source: string; quiet: boolean; late: boolean; speaking: boolean }[] {
     const now = this.clock();
     return [...this.sources].filter(([, s]) => s.meetingId === meetingId && !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 15_000)
-      .map(([source, s]) => ({ source, quiet: now - (s.lastSoundAt ?? s.firstFrameAt!) >= QUIET_MS, late: now - s.lastFrameAt >= LATE_MS }));
+      .map(([source, s]) => ({ source, quiet: now - (s.lastSoundAt ?? s.firstFrameAt!) >= QUIET_MS, late: now - s.lastFrameAt >= LATE_MS,
+        speaking: s.lastSpeechAt !== null && now - s.lastSpeechAt <= SPEAKING_MS }));
   }
   /**
    * The meeting being recorded now (the newest, if two pages record): its sources not ended with a frame within the last minute

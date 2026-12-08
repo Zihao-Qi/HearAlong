@@ -180,6 +180,11 @@ body.layout-compact .listen-player { gap: 6px; padding: 10px 12px; }
 .gap { color: var(--muted); font: italic 14px var(--sans); }
 /* Live preview: lighter, not selectable, replaced in place by the final transcript. */
 .live-draft { user-select: none; -webkit-user-select: none; }
+/* Someone is talking and the model cannot stream: three soft dots where their text will land (no node, never selected). */
+.para.speaking p::after, .transcript .empty.speaking::after { content: ''; display: inline-block; width: 26px; height: 6px; margin-left: 8px; vertical-align: middle;
+  background: radial-gradient(circle 3px at 3px 3px, #8A94A6 96%, transparent) 0 0 / 10px 6px repeat-x; animation: speaking-pulse 1.2s ease-in-out infinite; }
+@keyframes speaking-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .para.speaking p::after, .transcript .empty.speaking::after { animation: none; opacity: .7; } }
 .preview-text { color: var(--muted); }
 .draft-selection-note { display: inline; margin-inline-start: .5em; user-select: none; -webkit-user-select: none; font: 13px/1.5 var(--sans); color: var(--accent-ink); }
 .capture-gap { user-select: none; -webkit-user-select: none; }

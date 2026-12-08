@@ -29,7 +29,7 @@ You need an Apple Silicon Mac with macOS 26 or later. Intel Macs are not support
 curl -fsSL https://github.com/Zihao-Qi/HearAlong/releases/latest/download/install.sh | sh
 ```
 
-The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. In Setup, download the speech model (731 MB) or pick one already on your Mac. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
+The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. In Setup, download a speech model (Parakeet, 731 MB, English; or Cohere Transcribe 2, 2.35 GB, 14 languages) or pick one already on your Mac. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
 
 For a call, choose the meeting app playing sound, including a browser. On first capture, allow HearAlong in System Settings › Privacy & Security › Screen & System Audio Recording.
 
@@ -65,7 +65,7 @@ Accuracy and latency on a public meeting corpus are in [Benchmarks](docs/benchma
 
 ## Built with
 
-TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, NVIDIA's Parakeet speech model through `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
+TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, NVIDIA's Parakeet or Cohere's Transcribe 2 speech model through `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
 
 I designed HearAlong and made its product decisions; the code was written with AI coding agents under my direction.
 

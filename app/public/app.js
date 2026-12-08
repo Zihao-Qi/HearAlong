@@ -116,7 +116,19 @@ function activeRange() {
   const selection = window.getSelection();
   return selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
 }
-function renderTranscript(segments, snapshot = {}) { view.render({ ...snapshot, segments }); }
+function renderTranscript(segments, snapshot = {}) { view.render({ ...snapshot, segments }); markSpeaking(snapshot); }
+/**
+ * A model that cannot stream (no live preview): three soft dots at the end of the newest paragraph while someone in this
+ * recording is talking, where their text will land. Drawn by CSS on the paragraph, so no node joins the text or a selection.
+ */
+function markSpeaking(snapshot = lastSnapshot) {
+  const box = $('transcript');
+  const mine = sourceIds();
+  const on = Boolean(capture && !capture.stopping && snapshot?.finalOnly && snapshot.sources?.some(s => s.speaking && mine.includes(s.source)));
+  const last = on ? [...box.children].findLast(n => n.classList.contains('para') || n.classList.contains('empty')) : null;
+  for (const node of box.querySelectorAll('.speaking')) if (node !== last) node.classList.remove('speaking');
+  last?.classList.add('speaking');
+}
 // Following is held during a drag or a transcript selection; deferred updates flush at the reading anchor.
 function updateJump() {
   const box = $('transcript');
@@ -211,6 +223,7 @@ $('selection-other').onsubmit = guarded(async event => {
 // ---------- Polling ----------
 
 function renderLive(snapshot) {
+  markSpeaking(snapshot);
   // Shown only while something is happening (recording, a replay playing); otherwise the Start button says it all.
   const chip = $('live-chip');
   chip.className = 'chip';
@@ -223,8 +236,10 @@ function renderLive(snapshot) {
     capture.lastDraftAt ??= {};
     for (const d of mine) capture.lastDraftAt[d.source] = Date.now();
     const missing = [...capture.sources.values()].filter(src => Date.now() - (capture.lastDraftAt[src.sourceId] ?? src.addedAt ?? capture.startedAt) > 10_000);
-    const off = snapshot && (!snapshot.draftsAvailable || missing.length === capture.sources.size);
-    const partly = !off && missing.length ? ` · no preview for ${missing.map(src => src.kind === 'app' ? src.app.name : src.kind === 'tab' ? 'the tab' : 'the mic').join(', ')}` : '';
+    // A model that cannot stream has no preview by design: that is not reported as a problem.
+    const finalOnly = Boolean(snapshot?.finalOnly);
+    const off = snapshot && !finalOnly && (!snapshot.draftsAvailable || missing.length === capture.sources.size);
+    const partly = !off && !finalOnly && missing.length ? ` · no preview for ${missing.map(src => src.kind === 'app' ? src.app.name : src.kind === 'tab' ? 'the tab' : 'the mic').join(', ')}` : '';
     const remote = capture.sources.get('app')?.app.name ?? (capture.sources.has('tab') ? 'tab' : null);
     const what = remote ? (capture.sources.has('mic') ? ` · mic + ${remote}` : ` · ${remote} only`) : '';
     // A problem comes first and replaces the routine source detail, so a narrow chip that cuts its end never hides it.
@@ -237,7 +252,7 @@ function renderLive(snapshot) {
     const shortSpan = el('span', shortChip, 'chip-text chip-short');
     shortSpan.setAttribute('aria-hidden', 'true');
     chip.replaceChildren(longSpan, shortSpan);
-    chip.title = notices.length ? notices.map(n => n.text).join('\n') : `${fullChip}. The final transcript arrives in 16–24 s pieces; the grey live preview fills in until then.`;
+    chip.title = notices.length ? notices.map(n => n.text).join('\n') : `${fullChip}. The final transcript arrives in 16–24 s pieces; ${finalOnly ? 'three dots show while someone is talking.' : 'the grey live preview fills in until then.'}`;
   }
   else if (snapshot?.replay && snapshot.replay.positionMs < snapshot.replay.durationMs) {
     const r = snapshot.replay;

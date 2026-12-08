@@ -16,7 +16,13 @@ function button(text, action, quiet = false, primary = false) {
   b.type = 'button'; b.onclick = action; return b;
 }
 function link(text, href) { const a = node('a', text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; }
-const licence = () => link('Licence', 'https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/');
+const PARAKEET_LICENCE = 'https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/';
+const licence = () => link('Licence', PARAKEET_LICENCE);
+/** The models HearAlong was tested with (meeting audio, 2026-12): what each is good at, in a few words. Ids match the server's download catalog. */
+const TESTED = [
+  { id: 'parakeet', name: 'Parakeet', tag: 'Recommended', why: 'Fast and light · English · 731\u00a0MB', licence: PARAKEET_LICENCE },
+  { id: 'cohere', name: 'Cohere Transcribe 2', tag: 'Most accurate', why: 'Fewest mistakes, 14 languages, slower · 2.35\u00a0GB', licence: 'https://www.apache.org/licenses/LICENSE-2.0' },
+];
 const short = id => id?.split('/').pop() ?? '';
 const mb = bytes => Math.round(bytes / 1_000_000);
 function samePath(a, b) {
@@ -243,9 +249,10 @@ export async function speechDialog(changed, speech, selected = () => {}) {
     const data = await setupRequest('/api/setup/speech-models');
     if (!d.open) return;
     const rank = m => m.inUse ? 0 : m.streaming ? 1 : 2;
-    const target = speech?.downloadTargetPath;
-    const localDownload = data.models.find(m => m.files.some(file => samePath(file.path, target)));
-    const models = data.models.filter(m => m !== localDownload).map((m, i) => ({ ...m, index: i }))
+    const targets = speech?.downloadTargets ?? { parakeet: speech?.downloadTargetPath };
+    const localOf = id => data.models.find(m => m.files.some(file => samePath(file.path, targets[id])));
+    const tested = TESTED.map(t => ({ ...t, local: localOf(t.id) }));
+    const models = data.models.filter(m => !tested.some(t => t.local === m)).map((m, i) => ({ ...m, index: i }))
       .sort((a, b) => rank(a) - rank(b) || a.index - b.index);
     let expanded = false;
     const filter = node('input'); filter.type = 'search'; filter.placeholder = 'Filter by name'; filter.setAttribute('aria-label', 'Filter speech models'); filter.hidden = true;
@@ -267,7 +274,7 @@ export async function speechDialog(changed, speech, selected = () => {}) {
       const shown = expanded ? models.filter(m => m.name.toLowerCase().includes(q)) : models.slice(0, 3);
       for (const m of shown) {
         const r = node('div', undefined, 'su-row'), info = node('div', undefined, 'su-info'), copy = node('div', undefined, 'su-copy');
-        const sources = [...new Set(m.sources.map(source => samePath(m.chosenFile.path, target) ? 'downloaded' : shortSource(source)))].join(', ')
+        const sources = [...new Set(m.sources.map(source => shortSource(source)))].join(', ')
           + (m.files.length > 1 ? ` · ${m.files.length} files` : '');
         copy.append(node('span', m.name, 'su-title'), node('span', sources + (m.streaming ? '' : ' · no live preview'), 'su-detail')); info.append(copy);
         const actions = node('div', undefined, 'su-actions');
@@ -286,19 +293,26 @@ export async function speechDialog(changed, speech, selected = () => {}) {
       if (expanded) filter.focus();
     }, true); toggle.classList.add('su-toggle'); toggle.hidden = models.length <= 3;
     filter.oninput = renderList;
-    const file = row('A file on this Mac', 'GGUF: Parakeet, Whisper, Moonshine or Voxtral', 'todo', [button('Choose…', () => use('choose-file'))]);
-    file.querySelector('.su-icon').remove(); file.classList.add('su-card', 'su-choice');
-    const desc = node('span'); desc.append('731 MB · recommended · ', licence());
-    const downloaded = Boolean(localDownload?.inUse);
-    const download = row('Parakeet 0.6B', desc, 'todo', downloaded ? [] : [localDownload
-      ? button('Use', () => use('use', { id: localDownload.id }, localDownload.name))
-      : button('Download', () => use('download', { use: true }, 'Parakeet 0.6B'), false, !models.length)]);
-    download.querySelector('.su-icon').remove(); download.classList.add('su-card', 'su-choice');
-    if (downloaded) {
-      const actions = node('div', undefined, 'su-actions'), current = node('span', undefined, 'su-in-use');
-      current.append(icon('ok'), 'In use'); actions.append(current); download.append(actions);
-    }
-    body.replaceChildren(node('h3', 'On this Mac'), filter, list, toggle, file, node('h3', 'Download'), download, error);
+    const card = (title, detail, actions, own = true) => {
+      const r = row(title, detail, 'todo', actions);
+      r.querySelector('.su-icon').remove(); r.classList.add('su-choice'); if (own) r.classList.add('su-card'); return r;
+    };
+    const inUseMark = () => { const current = node('span', undefined, 'su-in-use'); current.append(icon('ok'), 'In use'); return current; };
+    const anyInUse = data.models.some(m => m.inUse);
+    const testedRows = tested.map((t, i) => {
+      const detail = node('span'); detail.append(`${t.why} · `, link('Licence', t.licence));
+      const action = t.local?.inUse ? inUseMark()
+        : t.local ? button('Use', () => use('use', { id: t.local.id }, t.name))
+        : button('Download', () => use('download', { use: true, model: t.id }, t.name), false, !anyInUse && i === 0);
+      if (action.tagName === 'BUTTON') action.setAttribute('aria-label', `${action.textContent} ${t.name}`);
+      const r = card(t.name, detail, [action], false);
+      r.querySelector('.su-title').append(node('span', t.tag, 'su-tag'));
+      return r;
+    });
+    const tests = node('div', undefined, 'su-card su-tested'); tests.append(...testedRows);
+    const file = card('A file on this Mac', 'GGUF speech model', [button('Choose…', () => use('choose-file'))]);
+    body.replaceChildren(node('p', 'Turns speech into text, on this Mac.', 'su-muted'), node('h3', 'Tested'), tests,
+      node('h3', 'Other models on this Mac'), filter, list, toggle, file, error);
     if (data.truncated) body.append(node('p', 'The scan reached its limit. Choose a file to use another model.', 'su-muted'));
     renderList();
   } catch (e) { showError(e); }
@@ -696,7 +710,7 @@ export class SetupUI {
         const request = setupRequest(`/api/setup/${action}`, 'POST', value);
         if (action === 'recheck') await Promise.all([request, this.refresh()]);
         else await request;
-        if (action === 'speech/download') this.recordChoice('Parakeet 0.6B');
+        if (action === 'speech/download') this.recordChoice(TESTED.find(t => t.id === value?.model)?.name ?? 'Parakeet');
         await this.refresh({ background: true });
       } catch (e) { this.onError(e); }
       finally {
@@ -722,21 +736,23 @@ export class SetupUI {
   };
   speech(r) {
     let kind = 'todo', detail = '', actions = [], extra = [];
-    const download = text => button(text, this.action('speech/download', { use: true }), false, true);
+    const target = TESTED.find(t => t.id === r.downloadId) ?? TESTED[0];
+    const download = text => button(text, this.action('speech/download', { use: true, model: target.id }), false, true);
     const change = text => button(text, this.changeSpeech, true);
-    const d = r.download, total = d.total ?? 731_357_568;
-    const source = samePath(r.path, r.downloadTargetPath) ? 'downloaded' : shortSource(r.source);
+    const d = r.download, total = d.total ?? { parakeet: 731_357_568, cohere: 2_352_361_856 }[target.id];
+    const named = text => target.id === 'parakeet' ? text : `${target.name} · ${text}`;
+    const source = Object.values(r.downloadTargets ?? { parakeet: r.downloadTargetPath }).some(path => samePath(r.path, path)) ? 'downloaded' : shortSource(r.source);
     switch (r.state) {
       case 'scanning': kind = 'busy'; detail = 'Looking on this Mac…'; break;
       case 'ready':
         kind = 'ok'; detail = `${r.label} · ${this.details ? `${displayPath(r.path, r.source)} (${source})` : source}${r.streaming === false ? ' · no live preview' : ''} · recordings use about 230 MB an hour, ${this.audioRetention === 'always' ? 'kept until you delete them' : `kept 1 ${{ week: 'week', month: 'month' }[this.audioRetention] ?? 'day'}`}`; actions = [change('Change')]; break;
       case 'downloading': {
-        kind = 'busy'; detail = `${mb(d.bytes)} of ${mb(total)} MB`;
+        kind = 'busy'; detail = named(`${mb(d.bytes)} of ${mb(total)} MB`);
         if (d.etaSeconds !== null) detail += ` · about ${d.etaSeconds >= 60 ? `${Math.round(d.etaSeconds / 60)} min` : `${Math.max(1, d.etaSeconds)} s`} left`;
         extra = [bar(d.bytes / total * 100)]; actions = [button('Pause', this.action('speech/pause'))]; break;
       }
       case 'paused': case 'interrupted':
-        kind = r.state === 'interrupted' ? 'warn' : 'todo'; detail = `${r.state === 'paused' ? 'Paused at' : 'Connection lost at'} ${mb(d.bytes)} of ${mb(total)} MB`;
+        kind = r.state === 'interrupted' ? 'warn' : 'todo'; detail = named(`${r.state === 'paused' ? 'Paused at' : 'Connection lost at'} ${mb(d.bytes)} of ${mb(total)} MB`);
         if (this.details && d.reason) detail += ` · ${d.reason}`;
         extra = [bar(d.bytes / total * 100, true)]; actions = [download('Resume')]; break;
       case 'checking': kind = 'busy'; detail = 'Checking the file…'; extra = [bar(100)]; break;

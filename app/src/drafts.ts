@@ -71,6 +71,8 @@ export class LiveDrafts {
     for (const worker of this.workers.values()) if (!this.covers(worker.source)) this.stop(worker);
   }
   /** Whether the current model can produce live previews (workers load lazily per source). */
+  /** The model in use cannot stream: live text waits for each window's final pass (the page shows a speaking cue instead). */
+  finalOnly(): boolean { return !this.closing && Boolean(this.options.modelPath) && !this.options.streaming; }
   available(): boolean { return !this.closing && Boolean(this.options.modelPath) && this.options.streaming; }
   /** Starts a window's stream. Returns false when no draft will be made (too many live sources, or shutting down). */
   begin(meetingId: string, source: string, window: string, windowStartMs: number): boolean {

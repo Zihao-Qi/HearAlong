@@ -14,6 +14,7 @@ import { helperStatus, type HelperWork } from './helper-status.ts';
 import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-log.ts';
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
 import { SpeechSetup, type SetupOptions } from './setup/service.ts';
+import { isDownloadId, SPEECH_DOWNLOADS } from './setup/model-download.ts';
 import { AiSetup } from './setup/ai.ts';
 import { CHATGPT_PROVIDER, ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
 import { OLD_CHATGPT_PROVIDER } from './setup/ai-settings.ts';
@@ -912,7 +913,8 @@ export async function startServer(options: {
             let value;
             try { value = raw.length ? JSON.parse(raw.toString()) : {}; } catch { throw new HttpError(400, 'Provide valid JSON.'); }
             if (!value || typeof value !== 'object' || Array.isArray(value) || (value.use !== undefined && typeof value.use !== 'boolean')) throw new HttpError(400, 'use is true or false.');
-            send(res, 200, await speechSetup.startDownload(value.use === true)); return;
+            if (value.model !== undefined && !isDownloadId(value.model)) throw new HttpError(400, `model is ${Object.keys(SPEECH_DOWNLOADS).join(' or ')}.`);
+            send(res, 200, await speechSetup.startDownload(value.use === true, value.model)); return;
           }
           if (action === 'speech/pause') { await speechSetup.download.pause(); send(res, 200, speechSetup.status()); return; }
           if (action === 'speech/cancel') { send(res, 200, await speechSetup.cancelDownload()); return; }
@@ -1275,6 +1277,8 @@ export async function startServer(options: {
             // Active recognizers and sealed display previews have separate lifetimes.
             ...displayPreviews(meetingId, visible, heldChunks, speaker),
             draftsAvailable: drafts?.available() ?? false,
+            // The model cannot stream, by design: no live preview, and the page shows a speaking cue (not a problem).
+            finalOnly: drafts?.finalOnly() ?? false,
             // Sources recording now, and whether each has been quiet for a minute (problem notices in the app and the mini view).
             sources: capture.liveSources(meetingId),
             // A quit has begun (the launcher's Quit, or SIGTERM): a recording page stops as if Stop were clicked.
