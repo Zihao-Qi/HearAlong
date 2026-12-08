@@ -61,6 +61,11 @@ export class Truncated extends Error {
 /** A word repeated more than twice in a row is a loop: keep the first two. */
 export function dropLoops(pass: Pass): Pass {
   const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+  if (!pass.words.length) {
+    const tokens = pass.text.trim().split(/\s+/).filter(Boolean);
+    const kept = tokens.filter((t, i) => !(i >= 2 && key(t) && key(t) === key(tokens[i - 1]) && key(t) === key(tokens[i - 2])));
+    return kept.length === tokens.length ? pass : { ...pass, text: kept.join(' ') };
+  }
   const words = pass.words.filter((w, i, all) => !(i >= 2 && key(w.text) && key(w.text) === key(all[i - 1].text) && key(w.text) === key(all[i - 2].text)));
   if (words.length === pass.words.length) return pass;
   return { ...pass, words, text: words.map(w => w.text.trim()).join(' '), segments: [] };

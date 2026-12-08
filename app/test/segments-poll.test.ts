@@ -163,6 +163,8 @@ test('without have the reply is byte-for-byte the base response apart from new f
     delete reply.segmentsFrom;
     assert.deepEqual(reply.paragraphBarriers, []);
     delete reply.paragraphBarriers;
+    assert.equal(reply.finalOnly, false);
+    delete reply.finalOnly;
     const expected = await readFile(new URL('./fixtures/segments-base.json', import.meta.url), 'utf8');
     assert.equal(JSON.stringify(reply) + '\n', expected);
   } finally { await f.close(); }

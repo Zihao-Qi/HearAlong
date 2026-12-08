@@ -336,8 +336,9 @@ async function refreshSegments() {
     if (quitView.seen) { stopChatGptWait(); $('quit-text').textContent = 'HearAlong has quit. You can close this window.'; return; }
     $('connection').textContent = 'Server unavailable';
     if (/local session/.test(error.message)) $('connection').textContent = 'Server restarted — reload this page';
+    // An old "speaking" must not keep pulsing (or come back from this copy) while the server cannot be reached.
+    if (lastSnapshot?.sources) lastSnapshot.sources = lastSnapshot.sources.map(s => ({ ...s, speaking: false }));
     renderLive(lastSnapshot);
-    markSpeaking({}); // an old "speaking" must not keep pulsing while the server cannot be reached
   } finally { segmentsBusy = false; }
 }
 

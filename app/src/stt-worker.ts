@@ -1,4 +1,5 @@
-import { OutputTruncated, TranscribeModel, setLogHandler } from 'transcribe-cpp';
+import * as engine from 'transcribe-cpp';
+import { TranscribeModel, setLogHandler } from 'transcribe-cpp';
 import { passOptions } from './pass-options.ts';
 import { readGguf } from './setup/gguf.ts';
 import { decodeChunk, readRecordingChunk, SAMPLE_RATE } from './audio.ts';
@@ -52,11 +53,12 @@ async function handleMessage(job: any) {
       let pass;
       try { pass = await loaded.transcribe(part, { ...options, signal }); }
       catch (error) {
-        if (!(error instanceof OutputTruncated) || signal.aborted) throw error;
+        // Namespace lookup: a stand-in engine (tests) may not export the error class.
+        if (!engine.OutputTruncated || !(error instanceof engine.OutputTruncated) || signal.aborted) throw error;
         const partial = (error as { partialResult?: typeof pass }).partialResult;
         throw new Truncated(error.message, partial ? toPass(partial, part) : undefined);
       }
-      if (pass.truncated && !pass.aborted) throw new Truncated('The recognizer stopped at its output limit.');
+      if (pass.truncated && !pass.aborted && !signal.aborted) throw new Truncated('The recognizer stopped at its output limit.', toPass(pass, part));
       if (pass.aborted || pass.truncated) throw new Error('The recognizer returned incomplete audio processing.');
       timestampKind = pass.timestampKind;
       return toPass(pass, part);

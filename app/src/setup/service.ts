@@ -87,7 +87,7 @@ export class SpeechSetup {
       const own = id === 'parakeet' ? this.options.download
         : { url: entry.url, bytes: entry.bytes, sha256: entry.sha256, freeSpace: this.options.download?.freeSpace, ...this.options.downloads?.[id] };
       download = (this.options.createDownload ?? (options => new ModelDownload(options)))({ ...own, file: entry.file, directory: this.directory,
-        onDone: () => this.applyIntent(),
+        onDone: () => this.applyIntent(false, id),
       });
       this.downloads.set(id, download);
     }
@@ -116,10 +116,11 @@ export class SpeechSetup {
     this.choiceQueue = work.catch(() => {}); // A failed save must not poison later choices.
     return work;
   }
-  private applyIntent(force = false): Promise<void> {
+  private applyIntent(force = false, doneId?: DownloadId): Promise<void> {
     return this.mutateChoice(async () => {
       const intent = this.intent;
-      const download = intent?.kind === 'download' ? this.downloadFor(intent.id) : this.download;
+      // Without a download intent, the download that just finished (it may no longer be the one shown).
+      const download = intent?.kind === 'download' ? this.downloadFor(intent.id) : this.downloadFor(doneId ?? this.downloadId);
       const path = intent?.kind === 'path' ? intent.path
         : download.completed && (intent?.kind === 'download' || (!intent && !this.runningPath)) ? download.path : null;
       if (path && (force || path !== this.settings().speechModelPath)) {
@@ -267,7 +268,7 @@ export class SpeechSetup {
   close(): Promise<void> {
     this.closed = true;
     this.closing ??= (async () => {
-      try { this.stopSwitches(); await this.switchTask; await Promise.all([...this.downloads.values()].map(d => d.close())); }
+      try { this.stopSwitches(); await this.switchTask; await this.closeDownloads(); }
       finally {
         await this.choiceQueue;
         while (this.rechecking) await this.rechecking;
@@ -287,7 +288,9 @@ export class SpeechSetup {
   status() {
     const config = this.scan.config;
     const download = this.download.state;
-    const state = this.rechecking ? 'scanning' : download.state !== 'idle' && download.state !== 'done' ? download.state
+    // A paused or interrupted download of another model does not hide a model that is ready (the picker offers Resume).
+    const aside = this.downloadId !== 'parakeet' && config.available && ['paused', 'interrupted'].includes(download.state);
+    const state = this.rechecking ? 'scanning' : download.state !== 'idle' && download.state !== 'done' && !aside ? download.state
       : this.scan.missingPath ? 'missing' : config.available ? 'ready' : 'none';
     return { seen: this.settings().setupSeen, restartNeeded: this.restartNeeded, rows: [
       { id: 'speech', needed: true, state, ...(config.name ? { label: config.name } : {}),
@@ -324,19 +327,30 @@ export class SpeechSetup {
       return await this.choose(path);
     } finally { this.picking = false; }
   }
-  private async pauseDownloads(except?: DownloadId) {
+  /** Any catalog download transferring or checking (keeps the app awake and busy). */
+  downloading() { return [...this.downloads.values()].some(d => ['downloading', 'checking'].includes(d.state.state)); }
+  async pauseDownloads(except?: DownloadId) {
     for (const [id, download] of this.downloads) if (id !== except && ['downloading', 'checking'].includes(download.state.state)) await download.pause();
   }
+  async closeDownloads() { await Promise.all([...this.downloads.values()].map(d => d.close())); }
+  private switching?: Promise<void>;
   async startDownload(use = false, id: DownloadId = 'parakeet') {
     if (this.closed) return this.status();
-    if (id !== this.downloadId) {
-      // One download at a time: the other pauses (its part file stays, so it can resume later). Claim the slot before
-      // waiting, so a second request for another model pauses this one instead of starting beside it.
-      this.downloadId = id;
-      await this.pauseDownloads(id);
-      if (this.downloadId !== id || this.closed) return this.status();
-    }
+    // The latest choice wins at once, as before; only switching which model downloads waits its turn.
     if (use) this.intent = { seq: ++this.intentSeq, kind: 'download', id };
+    if (id !== this.downloadId || this.switching) {
+      // One download at a time: the other pauses (its part file stays, so it can resume later). Switches run one after
+      // another, so two quick requests cannot leave two transfers running; the last request's model is the one started.
+      const step = (this.switching ?? Promise.resolve()).then(async () => {
+        if (id === this.downloadId) return;
+        this.downloadId = id;
+        await this.pauseDownloads(id);
+      });
+      const tracked: Promise<void> = step.catch(() => {}).finally(() => { if (this.switching === tracked) this.switching = undefined; });
+      this.switching = tracked;
+      await step;
+      if (this.closed || this.downloadId !== id) return this.status();
+    }
     if (this.download.state.state === 'done' && use) {
       try { await this.applyIntent(true); }
       catch (error) { console.warn(`The speech model was downloaded, but setup could not be updated: ${(error as Error).message}`); }
@@ -347,7 +361,7 @@ export class SpeechSetup {
     return this.status();
   }
   async cancelDownload() {
-    if (this.intent?.kind === 'download') { this.intent = null; ++this.intentSeq; }
+    if (this.intent?.kind === 'download' && this.intent.id === this.downloadId) { this.intent = null; ++this.intentSeq; }
     await this.download.cancel();
     return this.status();
   }

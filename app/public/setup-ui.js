@@ -739,6 +739,8 @@ export class SetupUI {
     let kind = 'todo', detail = '', actions = [], extra = [];
     const target = TESTED.find(t => t.id === r.downloadId) ?? TESTED[0];
     const download = text => button(text, this.action('speech/download', { use: true, model: target.id }), false, true);
+    // With nothing found (or the saved one missing), the offer is the recommended model, whatever was downloaded last.
+    const parakeet = text => button(text, this.action('speech/download', { use: true, model: 'parakeet' }), false, true);
     const change = text => button(text, this.changeSpeech, true);
     const d = r.download, total = d.total ?? { parakeet: 731_357_568, cohere: 2_352_361_856 }[target.id];
     const named = text => target.id === 'parakeet' ? text : `${target.name} · ${text}`;
@@ -755,13 +757,13 @@ export class SetupUI {
       case 'paused': case 'interrupted':
         kind = r.state === 'interrupted' ? 'warn' : 'todo'; detail = named(`${r.state === 'paused' ? 'Paused at' : 'Connection lost at'} ${mb(d.bytes)} of ${mb(total)} MB`);
         if (this.details && d.reason) detail += ` · ${d.reason}`;
-        extra = [bar(d.bytes / total * 100, true)]; actions = [download('Resume')]; break;
+        extra = [bar(d.bytes / total * 100, true)]; actions = target.id === 'parakeet' ? [download('Resume')] : [change('Other options'), download('Resume')]; break;
       case 'checking': kind = 'busy'; detail = 'Checking the file…'; extra = [bar(100)]; break;
       case 'damaged': kind = 'warn'; detail = 'The file is damaged.'; actions = [change('Other options'), download('Download again')]; break;
       case 'noSpace': kind = 'warn'; detail = `Not enough space. ${mb(d.neededBytes)} MB needed.`; actions = [change('Other options'), download('Try again')]; break;
-      case 'missing': kind = 'warn'; detail = `${r.source === 'MEETING_MODEL_PATH' ? 'The speech model set by MEETING_MODEL_PATH' : 'The saved speech model'} is missing: ${this.details ? displayPath(r.missingPath, r.source) : fileName(r.missingPath)}`; actions = [change('Change'), download('Download')]; break;
+      case 'missing': kind = 'warn'; detail = `${r.source === 'MEETING_MODEL_PATH' ? 'The speech model set by MEETING_MODEL_PATH' : 'The saved speech model'} is missing: ${this.details ? displayPath(r.missingPath, r.source) : fileName(r.missingPath)}`; actions = [change('Change'), parakeet('Download')]; break;
       default: {
-        const desc = node('span'); desc.append('None found. Parakeet: 731 MB · ', licence()); detail = desc; actions = [change('Other options'), download('Download')];
+        const desc = node('span'); desc.append('None found. Parakeet: 731 MB · ', licence()); detail = desc; actions = [change('Other options'), parakeet('Download')];
       }
     }
     if (r.pending) {

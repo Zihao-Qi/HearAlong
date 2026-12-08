@@ -132,6 +132,7 @@ test('a truncated pass (a repetition loop) is retried as halves down to 4 s piec
   const partial = await untruncated(new Float32Array(16_000 * 6), async () => { throw new Truncated('loop', { text: 'x', words }); });
   assert.equal(partial.text, 'so we F. F.', 'too short to split: the partial text, loop dropped');
   assert.equal(dropLoops({ text: 'a b', words: words.slice(0, 2) }).text, 'a b', 'no loop: unchanged');
+  assert.equal(dropLoops({ text: 'Bad Bad Bad Bad idea', words: [] }).text, 'Bad Bad idea', 'without word times, the text itself');
   await assert.rejects(untruncated(pcm, async () => { throw new Error('other'); }), /other/, 'other errors pass through');
   const recovered = await transcribeRecovering(pcm, part => untruncated(part, run));
   assert.equal(recovered.retries, 0); assert.match(recovered.text, /piece\d piece\d/);

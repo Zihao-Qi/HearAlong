@@ -640,14 +640,14 @@ export async function startServer(options: {
     let seenPage = false;
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0);
+    const working = () => admissions > 0 || uploading || importing.size > 0 || speechSetup.downloading() || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0);
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
         const activity = importing.has(m.id) ? 'the import' : busy(m.id)[0] ?? (stillComing(m.id) ? 'the transcription' : undefined);
         if (activity) return { activity, title: m.title };
       }
-      if (['downloading', 'checking'].includes(speechSetup.download.state.state)) return { activity: 'the speech download' };
+      if (speechSetup.downloading()) return { activity: 'the speech download' };
       if (uploading || importing.size) return { activity: 'the import' };
       if (capture.recording()) return { activity: 'the recording' };
       if (appStoreRef.queuedCount() > 0) return { activity: 'the transcription' };
@@ -916,7 +916,7 @@ export async function startServer(options: {
             if (value.model !== undefined && !isDownloadId(value.model)) throw new HttpError(400, `model is ${Object.keys(SPEECH_DOWNLOADS).join(' or ')}.`);
             send(res, 200, await speechSetup.startDownload(value.use === true, value.model)); return;
           }
-          if (action === 'speech/pause') { await speechSetup.download.pause(); send(res, 200, speechSetup.status()); return; }
+          if (action === 'speech/pause') { await speechSetup.pauseDownloads(); send(res, 200, speechSetup.status()); return; }
           if (action === 'speech/cancel') { send(res, 200, await speechSetup.cancelDownload()); return; }
           if (action === 'recheck') { await Promise.all([speechSetup.recheck(), ai.recheck()]); send(res, 200, setupStatus()); return; }
           if (action === 'seen') { send(res, 200, await speechSetup.seen()); return; }
@@ -1278,7 +1278,7 @@ export async function startServer(options: {
             ...displayPreviews(meetingId, visible, heldChunks, speaker),
             draftsAvailable: drafts?.available() ?? false,
             // The model cannot stream, by design: no live preview, and the page shows a speaking cue (not a problem).
-            finalOnly: drafts?.finalOnly() ?? false,
+            finalOnly: drafts?.finalOnly?.() ?? false,
             // Sources recording now, and whether each has been quiet for a minute (problem notices in the app and the mini view).
             sources: capture.liveSources(meetingId),
             // A quit has begun (the launcher's Quit, or SIGTERM): a recording page stops as if Stop were clicked.
@@ -1640,7 +1640,7 @@ export async function startServer(options: {
       keys.seal(); // A key request still arriving is refused; the keys leave the Pi environment once admitted ones have finished.
       const aiClosing = ai.close(); // Abort probes before waiting for HTTP handlers that may be awaiting those probes.
       speechSetup.stopSwitches();
-      await speechSetup.download.close().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`));
+      await speechSetup.closeDownloads().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`));
       audioRetention.close();
       clearInterval(retentionLoop);
       clearInterval(idleLoop);
