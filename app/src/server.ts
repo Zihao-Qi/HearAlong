@@ -415,7 +415,8 @@ export async function startServer(options: {
         value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state].join(':');
     };
     /** After any change to a project's memory: edits read back can resolve, and the files are regenerated. */
-    const changed = (projectId: string) => { files.resolveCaptures(projectId); files.touch(projectId); };
+    // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).
+    const changed = (projectId: string) => { proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId); };
     // Only notes written after the meeting update memory by themselves; drafts written while it is still being recorded,
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
@@ -1083,7 +1084,7 @@ export async function startServer(options: {
           }
           throw new HttpError(405, 'Method not allowed.');
         }
-        const memoryRoute = url.pathname.match(/^\/api\/projects\/([a-f0-9-]{36})\/(memory|memory\/undo|brief|tell|tell\/apply|files\/sync|repo\/check|captures\/[a-f0-9-]{36}\/dismiss|proposals|commits|proposals\/(?:accept-all|reject-all)|proposals\/([a-f0-9-]{36})\/(accept|reject|reopen)|memory\/items\/([TDQ]-\d+)|inbox\/([a-f0-9]{64})\/(retry|dismiss))$/);
+        const memoryRoute = url.pathname.match(/^\/api\/projects\/([a-f0-9-]{36})\/(memory|memory\/undo|brief|tell|tell\/apply|files\/sync|repo\/check|captures\/[a-f0-9-]{36}\/dismiss|proposals|commits|proposals\/(?:accept-all|accept-each|reject-all)|proposals\/([a-f0-9-]{36})\/(accept|reject|reopen)|memory\/items\/([TDQ]-\d+)|inbox\/([a-f0-9]{64})\/(retry|dismiss))$/);
         if (memoryRoute) {
           const [, projectId, part, proposalId, verb, itemId, inboxHash, inboxVerb] = memoryRoute;
           projects.get(projectId);
@@ -1134,6 +1135,7 @@ export async function startServer(options: {
               return { ...undone, ...proposals.undone(projectId, String(value.batch)) };
             });
             changed(projectId);
+            proposals.briefSoon(projectId, null);
             send(res, 200, result); return;
           }
           // The repo's recent commits, for "Source" on changes that came without one (read-only git log).
@@ -1149,7 +1151,18 @@ export async function startServer(options: {
             for (const i of value.items) items.push({ id: String(i.id), expect: i.expect, source: await acceptSource(projectId, i.source) });
             const batches = proposals.acceptAll(projectId, items, String(value.requestId ?? ''));
             changed(projectId);
+            proposals.briefSoon(projectId, null);
             send(res, 200, { batches }); return;
+          }
+          // "Add all new" for one meeting: each new item on its own; stale ones are skipped (right-pane redesign §6.2).
+          if (req.method === 'POST' && part === 'proposals/accept-each') {
+            const value = await json(req);
+            if (!Array.isArray(value.ids) || !value.ids.length) throw new HttpError(400, 'Give the suggestions to add.');
+            const ids = value.ids.map(String);
+            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''));
+            changed(projectId);
+            proposals.briefSoon(projectId, proposals.get(projectId, ids[0]).meetingId);
+            send(res, 200, result); return;
           }
           if (req.method === 'POST' && part === 'proposals/reject-all') {
             const value = await json(req);
@@ -1163,6 +1176,7 @@ export async function startServer(options: {
             if (verb === 'accept') {
               const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source: await acceptSource(projectId, value.source) });
               changed(projectId);
+              proposals.briefSoon(projectId, proposals.get(projectId, proposalId).meetingId);
               send(res, 200, result); return;
             }
             if (verb === 'reject') proposals.reject(projectId, proposalId); else proposals.reopen(projectId, proposalId);

@@ -101,7 +101,35 @@ test('brief rewrites receive recorded answers, owners and conditions after chang
   } finally { await proposals?.close(); await f.close(); }
 });
 
-test('the split: sure additions are automatic; unsure, closed, duplicate, conditional and changed meaning wait for an OK', async () => {
+test('the brief follows the user\'s Accepts once, a little later, and not while a run of the project is going', async () => {
+  const f = await fixture();
+  const briefs: string[] = [];
+  const proposals = new Proposals(f.store, f.memory, { directory: f.store.directory, clock: () => Date.now(), projectOf: () => P, briefDelayMs: 30,
+    notesFor: async () => notes('m1', 1, [note('actions', 'Label the drawers.', 'a'), note('actions', 'Count the tokens.', 'b')]),
+    runner: async () => ({ text: '{"results":[{"source":"S1","changes":[{"kind":"new"}]},{"source":"S2","changes":[{"kind":"new"}]}]}' }) as any,
+    briefRunner: async ({ inputPath }) => { briefs.push(await readFile(inputPath, 'utf8')); return { text: `{"brief":"Brief ${briefs.length}."}` } as any; } });
+  try {
+    await proposals.start('m1');
+    while (proposals.busy('m1')) await new Promise(r => setTimeout(r, 5));
+    assert.equal(briefs.length, 0, 'the run recorded nothing, so no brief yet');
+    const [a, b] = proposals.list(P);
+    proposals.accept(P, a.id, { requestId: 'r1' });
+    proposals.briefSoon(P, 'm1');
+    proposals.accept(P, b.id, { requestId: 'r2' });
+    proposals.briefSoon(P, 'm1');
+    for (let i = 0; i < 200 && !briefs.length; i++) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(briefs.length, 1, 'two Accepts in a row give one rewrite');
+    assert.match(briefs[0], /T-1 create: Label the drawers/);
+    assert.match(briefs[0], /T-2 create: Count the tokens/);
+    assert.equal(f.memory.brief(P)!.text, 'Brief 1.');
+    proposals.briefSoon(P, 'm1');
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(briefs.length, 1, 'nothing changed since the brief: no rewrite');
+  } finally { await proposals.close(); await f.close(); }
+});
+
+test('every change waits as a suggestion; flags still say what to check (unsure, closed, duplicate, conditional, changed meaning)', async () => {
   const f = await fixture();
   try {
     seed(f.memory, [['todo', 'Ask Tamsin where the club keeps the spare padlock keys'], ['question', 'Can the blue cupboard hold the large game boxes?'],
@@ -130,7 +158,7 @@ test('the split: sure additions are automatic; unsure, closed, duplicate, condit
       { source: 'S7', changes: [{ kind: 'same', target: 'Q-1', sure: true }] },
       { source: 'S8', changes: [{ kind: 'same', target: 'Q-1', sure: false, reason: 'related, not the same' }] },
     ] }, sources, items);
-    assert.deepEqual(plans.map(p => [p.kind, p.lane]), [['new', 'ok'], ['update', 'ok'], ['new', 'auto'], ['same', 'ok'], ['same', 'ok'], ['new', 'auto'], ['same', 'auto'], ['same', 'ok']]);
+    assert.deepEqual(plans.map(p => [p.kind, p.lane]), [['new', 'ok'], ['update', 'ok'], ['new', 'ok'], ['same', 'ok'], ['same', 'ok'], ['new', 'ok'], ['same', 'ok'], ['same', 'ok']]);
     assert.match(plans[0].flags.join(), /conditional/);
     assert.match(plans[3].flags.join(), /48/, 'a number the target lacks');
     assert.match(plans[4].flags.join(), /T-1 is done/);
@@ -141,7 +169,7 @@ test('the split: sure additions are automatic; unsure, closed, duplicate, condit
   } finally { await f.close(); }
 });
 
-test('a run records sure additions as separate unconfirmed batches, keeps the rest pending, and reruns remember everything', async () => {
+test('a run records nothing by itself: every change waits as a suggestion, and reruns remember everything', async () => {
   const f = await fixture();
   try {
     seed(f.memory, [['todo', 'Ask Tamsin where the club keeps the spare padlock keys']]);
@@ -151,26 +179,20 @@ test('a run records sure additions as separate unconfirmed batches, keeps the re
       { source: 'S3', changes: [{ kind: 'update', target: 'T-1', sure: true, status: 'done' }] }, { source: 'S4', changes: [{ kind: 'new' }] }] });
     const run = await f.run('m2');
     assert.equal(run.state, 'done', run.error ?? '');
-    assert.deepEqual([run.summary!.auto, run.summary!.ok], [3, 1]);
-    const items = f.memory.items(P);
-    assert.deepEqual(items.map(i => [i.id, i.confirmed]), [['Q-1', false], ['T-1', true], ['T-2', false]], 'new items are unconfirmed; T-1 stays confirmed');
-    const t1 = f.memory.timeline(P, 'T-1');
-    assert.deepEqual([t1.at(-1)!.op, t1.at(-1)!.confirmed], ['addSource', false]);
-    const batches = new Set(f.memory.events(P).filter(e => e.op !== 'create' || e.item !== 'T-1').map(e => e.batch));
-    assert.equal(batches.size, 3, 'each automatic change has its own batch (its own Undo)');
-    const [pending] = f.proposals.list(P);
-    assert.equal(pending.summary, 'T-1 done · Ask Tamsin where the club keeps the spare padlock keys');
-    // Undo one automatic item, reject the proposal: a rerun of the same notes calls no model and brings nothing back.
-    const q = f.memory.events(P).find(e => e.item === 'Q-1')!;
-    f.memory.undo(P, q.batch, randomUUID());
-    f.proposals.undone(P, q.batch);
-    f.proposals.reject(P, pending.id);
+    assert.deepEqual([run.summary!.auto, run.summary!.ok], [0, 4]);
+    assert.deepEqual(f.memory.items(P).map(i => [i.id, i.confirmed]), [['T-1', true]], 'nothing is recorded until the user says yes');
+    assert.equal(f.memory.timeline(P, 'T-1').length, 1, 'not even a "raised again" link');
+    const pending = f.proposals.list(P);
+    assert.deepEqual(pending.map(p => p.kind), ['new', 'same', 'update', 'new']);
+    // Add one new item, reject the status change: a rerun of the same notes calls no model and brings nothing back.
+    f.proposals.accept(P, pending[0].id, { requestId: randomUUID() });
+    assert.deepEqual(f.memory.items(P).map(i => [i.id, i.confirmed]), [['T-1', true], ['T-2', true]], 'an accepted item is the user\'s, confirmed');
+    f.proposals.reject(P, pending[2].id);
     const calls = f.calls.length;
     const again = await f.run('m2');
     assert.equal(f.calls.length, calls, 'nothing new to ask about');
     assert.deepEqual([again.summary!.auto, again.summary!.ok], [0, 0]);
-    assert.equal(f.memory.item(P, 'Q-1')!.status, 'dropped');
-    assert.equal(f.proposals.list(P).length, 0);
+    assert.deepEqual(f.proposals.list(P).map(p => p.id), [pending[1].id, pending[3].id], 'the unanswered suggestions still wait');
   } finally { await f.close(); }
 });
 
@@ -217,7 +239,7 @@ test('Undo of an Accept from a deleted meeting reverses project memory without r
   } finally { await f.close(); }
 });
 
-test('links and confirmations never make a proposal stale; Undo of an Accept brings it back; regenerated notes take back what only they gave', async () => {
+test('links and confirmations never make a suggestion stale; Undo of an Accept brings it back; regenerated notes keep what the user accepted', async () => {
   const f = await fixture();
   try {
     seed(f.memory, [['todo', 'Ask Tamsin where the club keeps the spare padlock keys']]);
@@ -226,27 +248,27 @@ test('links and confirmations never make a proposal stale; Undo of an Accept bri
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }, { source: 'S2', changes: [{ kind: 'update', target: 'T-1', sure: true, status: 'done' }] },
       { source: 'S3', changes: [{ kind: 'new' }] }] });
     await f.run('m2');
-    const [done] = f.proposals.list(P);
-    // The same run recorded "raised again" on T-1, and the user confirms what is new: the waiting change is not stale.
-    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'confirm', item: 'T-2' }] });
+    const [same, done, fresh] = f.proposals.list(P);
+    // The user links the note to T-1 and adds the new item: the waiting status change is neither stale nor withdrawn.
+    f.proposals.accept(P, same.id, { requestId: randomUUID() });
+    f.proposals.accept(P, fresh.id, { requestId: randomUUID() });
+    assert.equal(f.proposals.withdrawStale(P), 0);
     const accepted = f.proposals.accept(P, done.id, { requestId: randomUUID() });
     assert.equal(f.memory.item(P, 'T-1')!.status, 'done');
     // Undo of an Accept: the change waits for an OK again, seen against T-1 as it is now.
     f.memory.undo(P, accepted.batch, randomUUID());
     assert.deepEqual(f.proposals.undone(P, accepted.batch), { reopened: done.id });
     assert.equal(f.proposals.get(P, done.id).status, 'pending');
+    assert.equal(f.proposals.withdrawStale(P), 0, 'valid again after the Undo');
     f.proposals.accept(P, done.id, { requestId: randomUUID() });
-    // Regenerated notes: the link came only from a note that is gone and is still unconfirmed, so it is taken back; T-2 was confirmed and stays.
+    // Regenerated notes: what the user accepted stays, even from a note that is gone.
     f.notesBy.set('m2', notes('m2', 2, [note('actions', 'Tamsin has identified the spare key drawer.', 'b'), note('actions', 'Cut felt liners for the token trays.', 'd')]));
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] }); // only the new note is asked about
     const rerun = await f.run('m2');
-    assert.equal(rerun.summary!.retracted, 1);
-    assert.equal(f.memory.timeline(P, 'T-1').find(e => e.op === 'addSource')!.undone, true);
-    assert.deepEqual(f.memory.items(P).map(i => [i.id, i.status]), [['T-1', 'done'], ['T-2', 'open'], ['T-3', 'open']]);
+    assert.equal(rerun.summary!.retracted, 0);
+    assert.equal(f.memory.timeline(P, 'T-1').find(e => e.op === 'addSource')!.undone, false);
+    assert.deepEqual(f.memory.items(P).map(i => [i.id, i.status]), [['T-1', 'done'], ['T-2', 'open']]);
     // Moving the meeting away withdraws what it still has waiting.
-    f.notesBy.set('m2', notes('m2', 3, [note('actions', 'Tamsin has identified the spare key drawer.', 'b'), note('actions', 'Cut felt liners for the token trays.', 'd'), note('actions', 'The wooden tokens are counted.', 'e')]));
-    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'update', target: 'T-2', sure: true, status: 'done' }] }] });
-    await f.run('m2');
     assert.equal(f.proposals.list(P).length, 1);
     f.proposals.withdrawMeeting('m2');
     assert.equal(f.proposals.list(P).length, 0);
@@ -269,35 +291,51 @@ test('signs and owners are protected; impossible status changes are dropped, not
   assert.equal(dropped.length, 2, 'a decision is never "done"; a question is answered with its answer, not a bare status');
 });
 
-test('regenerated notes: a flagged match still waits for an OK; an item another meeting raised again stays; every effect of a gone note is taken back', async () => {
+/** What an earlier version recorded automatically from a note: an AI batch plus its 'auto' effect row. */
+function legacy(f: Awaited<ReturnType<typeof fixture>>, meetingId: string, key: string, changes: any[]) {
+  const { batch } = f.memory.apply(P, { requestId: randomUUID(), actor: 'ai', changes });
+  f.store.db.prepare('INSERT INTO memory_effects (project,meetingId,sourceKey,ref,outcome,at) VALUES (?,?,?,?,?,?)').run(P, meetingId, key, batch, 'auto', 1);
+}
+
+test('regenerated notes: legacy automatic records of a gone note are taken back unless still supported; a flagged match still waits', async () => {
   const f = await fixture();
   try {
-    // Meeting m1 recorded T-1 automatically; meeting m3 raised it again. Regenerating m1 must not drop it.
-    f.notesBy.set('m1', notes('m1', 1, [note('actions', 'Pack 12 blank scorecards into each demo kit.', 'a'), note('actions', 'Count the wooden tokens.', 'b')]));
-    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }, { source: 'S2', changes: [{ kind: 'new' }] }] });
-    await f.run('m1');
-    f.notesBy.set('m3', notes('m3', 1, [note('actions', 'Count the wooden tokens again.', 'c')]));
-    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-2', sure: true }] }] });
-    await f.run('m3');
+    // Recorded automatically by an earlier version: m1 created T-1 and T-2; m3 raised T-2 again.
+    const [s1, s2] = sourcesFromNotes(notes('m1', 1, [note('actions', 'Pack 12 blank scorecards into each demo kit.', 'a'), note('actions', 'Count the wooden tokens.', 'b')]));
+    legacy(f, 'm1', s1.key, [{ op: 'create', type: 'todo', text: s1.text, confirmed: false, source: s1.source }]);
+    legacy(f, 'm1', s2.key, [{ op: 'create', type: 'todo', text: s2.text, confirmed: false, source: s2.source }]);
+    const [s3] = sourcesFromNotes(notes('m3', 1, [note('actions', 'Count the wooden tokens again.', 'c')]));
+    legacy(f, 'm3', s3.key, [{ op: 'addSource', item: 'T-2', confirmed: false, source: s3.source }]);
     f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'confirm', item: 'T-1' }] });
     // Regenerated m1: "12" became "48" (the model wrongly says same as T-1), and "Count the wooden tokens" is gone.
     f.notesBy.set('m1', notes('m1', 2, [note('actions', 'Pack 48 blank scorecards into each demo kit.', 'a')]));
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }] });
     const rerun = await f.run('m1');
-    assert.equal(rerun.summary!.retracted, 0, 'T-2 is also supported by m3, so it stays');
+    assert.equal(rerun.summary!.retracted, 0, 'T-1 is confirmed and T-2 is also supported by m3, so both stay');
     assert.equal(f.memory.item(P, 'T-2')!.status, 'open');
     const [flagged] = f.proposals.list(P);
     assert.match(flagged.flags.join(), /48/, 'the changed number waits for the user even though T-1 already has a source from m1');
-    // One note, two effects: an automatic link and a change waiting for an OK. Rejecting the change keeps the link's record,
-    // so when the note goes, the link is taken back too.
-    f.notesBy.set('m4', notes('m4', 1, [note('actions', 'Tokens counted; count them again after club night.', 'd')]));
-    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-2', sure: true }, { kind: 'update', target: 'T-2', sure: false, status: 'done' }] }] });
-    await f.run('m4');
-    const update = f.proposals.list(P).find(p => p.meetingId === 'm4')!;
-    f.proposals.reject(P, update.id);
+    // One note with a legacy automatic link: when the note goes, the link is taken back.
+    const [s4] = sourcesFromNotes(notes('m4', 1, [note('actions', 'Tokens counted; count them again after club night.', 'd')]));
+    legacy(f, 'm4', s4.key, [{ op: 'addSource', item: 'T-2', confirmed: false, source: s4.source }]);
     f.notesBy.set('m4', notes('m4', 2, []));
     assert.equal((await f.run('m4')).summary!.retracted, 1);
     assert.equal(f.memory.timeline(P, 'T-2').filter(e => e.op === 'addSource' && !e.undone).length, 1, 'only m3\'s link is left');
+  } finally { await f.close(); }
+});
+
+test('rewritten notes: an item the user already linked to this meeting is not suggested again as the same', async () => {
+  const f = await fixture();
+  try {
+    f.notesBy.set('m1', notes('m1', 1, [note('actions', 'Count the wooden tokens.', 'a')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
+    await f.run('m1');
+    f.proposals.accept(P, f.proposals.list(P)[0].id, { requestId: randomUUID() });
+    f.notesBy.set('m1', notes('m1', 2, [note('actions', 'Count all the wooden tokens.', 'a')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }] });
+    const rerun = await f.run('m1');
+    assert.deepEqual([rerun.summary!.ok, rerun.summary!.skipped], [0, 1]);
+    assert.deepEqual(f.proposals.list(P), []);
   } finally { await f.close(); }
 });
 
@@ -312,7 +350,7 @@ test('notes rewritten during a run: nothing from the old notes is recorded, and 
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
     await f.proposals.start('m2');
     for (let i = 0; i < 200 && (f.proposals.busy('m2') || f.proposals.run('m2')?.state !== 'done'); i++) await new Promise(r => setTimeout(r, 5));
-    assert.deepEqual(f.memory.items(P).map(i => i.text), ['New note.']);
+    assert.deepEqual(f.proposals.list(P).map(p => p.sourceText), ['New note.']);
   } finally { await f.close(); }
 });
 
@@ -345,20 +383,40 @@ test('Accept all is all or nothing; a meeting\'s run is looked up per project; r
   } finally { await f.close(); }
 });
 
-test('a target changed during the run, or a duplicate recorded meanwhile, sends an automatic change to the user', async () => {
+test('a change withdraws the suggestions it made impossible or already true; Add all new adds only new items and skips stale ones', async () => {
   const f = await fixture();
   try {
-    seed(f.memory, [['todo', 'Ask Tamsin about spare padlocks']]);
-    const record = notes('m2', 1, [note('actions', 'Ask Tamsin about the spare cupboard padlocks.', 'a'), note('actions', 'Cut felt liners for the token trays.', 'b')]);
-    const sources = sourcesFromNotes(record);
-    const items = f.memory.items(P);
-    const { plans } = plan({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }, { source: 'S2', changes: [{ kind: 'new' }] }] }, sources, items);
-    assert.deepEqual(plans.map(p => p.lane), ['auto', 'auto']);
-    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'edit', item: 'T-1', text: 'Ask Tamsin about the padlock serial numbers', source: { kind: 'app' } },
-      { op: 'create', type: 'todo', text: 'Cut felt liners for token trays', source: { kind: 'app' } }] });
-    const outcome = f.proposals.publish(P, 'm2', 'run-1', plans, new Set(sources.map(s => s.key)));
-    assert.deepEqual([outcome.auto, outcome.ok], [0, 2]);
-    assert.deepEqual(f.proposals.list(P).map(p => p.flags.at(-1)), ['T-1 changed during the run', 'possible duplicate of T-2']);
+    seed(f.memory, [['todo', 'Ask Tamsin about spare padlocks'], ['question', 'Where do the padlocks live?']]);
+    f.notesBy.set('m2', notes('m2', 1, [note('actions', 'Buy two spare padlocks.', 'a'), note('actions', 'Tamsin was asked about the padlocks.', 'b'),
+      note('actions', 'Label the padlock keys.', 'c'), note('openQuestions', 'Padlocks live in the blue cupboard.', 'd')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }, { source: 'S2', changes: [{ kind: 'update', target: 'T-1', sure: true, status: 'done' }] },
+      { source: 'S3', changes: [{ kind: 'new' }] }, { source: 'S4', changes: [{ kind: 'update', target: 'Q-1', sure: true, answer: 'In the blue cupboard.' }] }] });
+    await f.run('m2');
+    const [buy, done, label, answer] = f.proposals.list(P);
+    assert.equal(f.proposals.withdrawStale(P), 0, 'nothing is stale yet');
+    // The user ticks T-1 and answers Q-1 themselves: both suggestions are now already true, so they go without a word.
+    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'status', item: 'T-1', to: 'done', source: { kind: 'app' } },
+      { op: 'answer', item: 'Q-1', text: 'Blue cupboard.', source: { kind: 'app' } }] });
+    assert.equal(f.proposals.withdrawStale(P), 2);
+    assert.deepEqual([f.proposals.get(P, done.id).status, f.proposals.get(P, answer.id).status], ['withdrawn', 'withdrawn']);
+    // Reopening T-1 does not bring a withdrawn suggestion back.
+    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'status', item: 'T-1', to: 'open', reason: 'reopened', source: { kind: 'app' } }] });
+    assert.equal(f.proposals.withdrawStale(P), 0);
+    assert.equal(f.proposals.get(P, done.id).status, 'withdrawn');
+    // Add all new: the two new items are added each on its own; the withdrawn one is skipped, not fatal.
+    const result = f.proposals.acceptEach(P, [buy.id, done.id, label.id], 'r1');
+    assert.deepEqual(Object.keys(result.batches), [buy.id, label.id]);
+    assert.deepEqual(result.skipped, [done.id]);
+    assert.deepEqual(Object.values(result.created), ['T-2', 'T-3'], 'each row can say which item it added');
+    assert.deepEqual(f.memory.items(P).filter(i => i.type === 'todo').map(i => [i.text, i.confirmed]),
+      [['Ask Tamsin about spare padlocks', true], ['Buy two spare padlocks.', true], ['Label the padlock keys.', true]]);
+    // A status change is never added in bulk.
+    f.notesBy.set('m3', notes('m3', 1, [note('actions', 'Tamsin has the padlocks now.', 'e')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'update', target: 'T-1', sure: true, status: 'done' }] }] });
+    await f.run('m3');
+    const [status] = f.proposals.list(P);
+    assert.deepEqual(f.proposals.acceptEach(P, [status.id], 'r2'), { batches: {}, created: {}, skipped: [status.id] });
+    assert.equal(f.memory.item(P, 'T-1')!.status, 'open');
   } finally { await f.close(); }
 });
 
@@ -392,8 +450,12 @@ test('server: notes for a meeting in a project start a memory run; Tell the proj
     const run = await settled();
     assert.equal(run.state, 'done', run.error ?? '');
     const memory = await (await call(`/api/projects/${project.id}/memory`)).json();
-    assert.deepEqual(memory.items.map((i: any) => [i.id, i.confirmed]), [['Q-1', false], ['T-1', false]]);
-    assert.equal(memory.brief.text, 'The club is locating spare card sleeves.');
+    assert.deepEqual(memory.items, [], 'nothing is recorded by itself');
+    assert.deepEqual(memory.proposals.map((p: any) => p.kind), ['new', 'new']);
+    // "Add all new": both new items are recorded as the user's own, confirmed.
+    const added = await (await call(`/api/projects/${project.id}/proposals/accept-each`, 'POST', { requestId: 'add-all', ids: memory.proposals.map((p: any) => p.id) })).json();
+    assert.equal(Object.keys(added.batches).length, 2);
+    assert.deepEqual((await (await call(`/api/projects/${project.id}/memory`)).json()).items.map((i: any) => [i.id, i.confirmed]), [['Q-1', true], ['T-1', true]]);
     // "Tell the project…": interpreted (nothing written), then applied as the user's own change with the sentence as source.
     const told = await (await call(`/api/projects/${project.id}/tell`, 'POST', { text: 'I found the sleeves in cupboard C.' })).json();
     assert.equal(told.plans[0].summary, 'T-1 done · Check which cupboard holds spare card sleeves.');
@@ -417,7 +479,7 @@ test('memory updates wait behind the shared quota cooldown, and a rate limit of 
   const record = notes('m1', 1, [note('actions', 'Pack 48 blank scorecards into each demo kit.', 'a')]);
   const proposals = new Proposals(store, new Memory(store, () => now), { directory, clock: () => now, notesFor: async () => record, projectOf: () => P, cooldowns,
     runner: async () => { calls.push('proposals'); return { text: JSON.stringify({ results: [{ source: 'S1', changes: [{ kind: 'new', sure: true }] }] }) }; },
-    briefRunner: async () => { calls.push('brief'); throw new Error('Pi task error: You have hit your usage limit (429).'); } });
+    briefRunner: async () => { calls.push('brief'); throw new Error('Pi task error: You have hit your usage limit (429).'); }, briefDelayMs: 0 });
   try {
     cooldowns.hit('model', 'actions');
     await proposals.start('m1');
@@ -426,10 +488,17 @@ test('memory updates wait behind the shared quota cooldown, and a rate limit of 
     assert.ok(proposals.busy('m1'), 'the update waits (a move waits for it)');
     now += 6 * 60_000;
     while (proposals.busy('m1')) await new Promise(r => setTimeout(r, 5));
+    assert.deepEqual(calls, ['proposals'], 'nothing was recorded, so the brief has nothing new');
+    assert.equal(proposals.run('m1')!.state, 'done');
+    // The user's Accept: the brief follows, and its rate limit reaches the shared cooldown.
+    proposals.accept(P, proposals.list(P)[0].id, { requestId: 'r1' });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      proposals.briefSoon(P, 'm1');
+      for (let i = 0; i < 200 && !cooldowns.pausedUntil('model'); i++) await new Promise(r => setTimeout(r, 5));
+    } finally { console.warn = warn; }
     assert.deepEqual(calls, ['proposals', 'brief']);
-    const run = proposals.run('m1')!;
-    assert.equal(run.state, 'done', 'the run goes on without a new brief');
-    assert.match(String(run.summary?.brief), /not updated: .*usage limit/);
     assert.ok(cooldowns.pausedUntil('model'), "the brief's rate limit started a new cooldown");
   } finally { QUOTA.pollMs = 1000; await proposals.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });

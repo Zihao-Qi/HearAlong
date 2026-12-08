@@ -15,22 +15,19 @@ function view(confirmed: boolean, unconfirmed: { meetingId: string | null; event
   return { item, run: (expression: string) => runInNewContext(`(() => { ${selection}\n${visibility}\nreturn (${expression}); })()`, context) };
 }
 
-test('deleted-meeting unconfirmed items remain open Changes and visible for confirmation', () => {
+test('deleted-meeting unconfirmed items stay in the Changes filter, visible for confirmation', () => {
   const f = view(false, []);
-  assert.equal(f.run('hasOpenChanges()'), true);
   assert.equal(f.run('visibleItems().length'), 1);
   assert.equal(f.run('unconfirmedOf(projectView.data.items[0]).item'), true);
 });
 
-test('deleted-meeting unconfirmed sources remain open Changes and included in confirmation', () => {
+test('deleted-meeting unconfirmed sources stay in the Changes filter and are included in confirmation', () => {
   const f = view(true, [{ meetingId: 'deleted', event: 'removed-link' }, { meetingId: 'earlier', event: 'other-live-link' }]);
-  assert.equal(f.run('hasOpenChanges()'), true);
   assert.equal(f.run('visibleItems().length'), 1);
   assert.equal(f.run('unconfirmedOf(projectView.data.items[0]).links.map(l => l.event).join()'), 'removed-link');
 });
 
-test('confirmed deleted-meeting history is not an open Change', () => {
+test('confirmed deleted-meeting history is not in the Changes filter', () => {
   const f = view(true, []);
-  assert.equal(f.run('hasOpenChanges()'), false);
   assert.equal(f.run('visibleItems().length'), 0);
 });

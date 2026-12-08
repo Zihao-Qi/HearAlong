@@ -437,7 +437,7 @@ export class MemoryFiles {
         // A note that names its commit has its source; only a note that cites none gets a guess (one quick call saved).
         if (!/\b[0-9a-f]{7,40}\b/.test(text)) await this.suggestSources(project, plans.filter(p => p.lane === 'ok'));
         transaction(this.store.db, () => {
-          const outcome = this.proposals.publish(project.id, run, run, plans, new Set(plans.map(p => p.key)), `agent:${name.replace(/\.md$/, '').slice(0, 60)}`);
+          const outcome = this.proposals.publish(project.id, run, run, plans, new Set(plans.map(p => p.key)));
           this.store.db.prepare('INSERT OR REPLACE INTO memory_inbox (project,name,hash,text,state,result,at) VALUES (?,?,?,?,?,?,?)')
             .run(project.id, name, h, text, outcome.auto + outcome.ok ? 'read' : 'empty', JSON.stringify(outcome), this.options.clock());
         });

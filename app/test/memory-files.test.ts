@@ -93,8 +93,8 @@ test('manual inbox retry resets nextAt and records the preserved edit exactly on
     assert.equal(f.calls.length, 2, 'manual retry runs without advancing the clock');
     assert.ok(f.calls.every(call => call.includes(note)));
     assert.equal(record().state, 'read');
-    assert.deepEqual(f.memory.items('p').map(i => i.text), [text]);
-    assert.equal(f.memory.events('p').length, 1);
+    assert.deepEqual(f.memory.items('p'), [], 'an agent note is a suggestion, not a change');
+    assert.deepEqual(f.proposals.list('p').map(p => p.summary), [`New to-do: ${text}`]);
     const archive = join(f.directory, 'projects', 'p', 'inbox-read');
     const [name] = await readdir(archive);
     assert.equal(await readFile(join(archive, name), 'utf8'), note);
@@ -103,9 +103,8 @@ test('manual inbox retry resets nextAt and records the preserved edit exactly on
     await f.files.sync('p');
     await f.files.sync('p');
     assert.equal(f.calls.length, 2);
-    assert.equal(f.memory.events('p').length, 1);
     assert.equal((await readdir(archive)).length, 1);
-    assert.equal(f.proposals.list('p').length, 0);
+    assert.equal(f.proposals.list('p').length, 1, 'recorded exactly once: the same suggestion, not a second one');
   } finally { await f.close(); }
 });
 
@@ -170,7 +169,7 @@ test('inbox notes longer than 2,000 characters are interpreted in full', async (
     await writeFile(join(inbox, 'long.md'), text);
     await f.files.sync('p');
     assert.ok(f.calls[0].includes(text), 'the interpreter receives the entire note, including its last change');
-    assert.equal((f.memory.timeline('p', 'T-1')[0].source as any).note, text);
+    assert.equal((f.proposals.list('p')[0].source as any).note, text);
     assert.deepEqual(await readdir(inbox), []);
   } finally { await f.close(); }
 });
@@ -350,15 +349,14 @@ test('agent notes in the inbox: unfinished .tmp ignored, each note read once, ar
     await writeFile(join(inbox, '2031-05-19-t1.md'), note);
     await f.files.sync('p');
     assert.equal(f.calls.length, 1);
-    assert.deepEqual(f.memory.items('p').map(i => [i.id, i.status, i.confirmed]), [['T-1', 'open', true], ['T-2', 'open', false]], 'the addition is recorded; the status change waits');
-    assert.equal(f.memory.timeline('p', 'T-2')[0].actor, 'agent:2031-05-19-t1');
-    assert.match(f.proposals.list('p')[0].summary, /^T-1 done/);
+    assert.deepEqual(f.memory.items('p').map(i => [i.id, i.status, i.confirmed]), [['T-1', 'open', true]], 'nothing is recorded by itself');
+    assert.deepEqual(f.proposals.list('p').map(p => p.summary), ['T-1 done · Install the feeder cutoff', 'New to-do: Label the feeder breaker'], 'both wait as suggestions');
     assert.deepEqual(await readdir(inbox), ['2031-05-19-t1.tmp'], 'the note left the repo');
     assert.equal((await readdir(join(f.directory, 'projects', 'p', 'inbox-read'))).length, 1);
     await writeFile(join(inbox, '2031-05-19-t1.md'), note); // restored by git
     await f.files.sync('p');
     assert.equal(f.calls.length, 1, 'a note already read is not read again');
-    assert.equal(f.memory.items('p').length, 2);
+    assert.equal(f.proposals.list('p').length, 2);
   } finally { await f.close(); }
 });
 

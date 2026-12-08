@@ -9,12 +9,13 @@ import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item
 
 /**
  * Changes from a meeting (docs/design/M6-memory.md §4). One model call proposes, for every note, `new`, `same as` (raised
- * again), `update`, or `skip`. Code then splits them: additions the model is sure of are recorded automatically
- * (unconfirmed, each with its own Undo); everything that changes an existing item, or is unsure, waits for the user's OK.
+ * again), `update`, or `skip`. Nothing the AI finds is recorded by itself: every change waits as a suggestion for the user's
+ * OK (right-pane redesign §2). Lane `none` is a skip. Items and links recorded automatically by earlier versions stay as they
+ * are (unconfirmed, with Confirm and Undo).
  */
 export type Plan = {
   key: string; source: Source; sourceText: string; section: string | null; kind: 'new' | 'same' | 'update' | 'skip';
-  changes: Change[]; lane: 'auto' | 'ok' | 'none'; flags: string[]; targets: Record<string, number>; alternatives: string[];
+  changes: Change[]; lane: 'ok' | 'none'; flags: string[]; targets: Record<string, number>; alternatives: string[];
   summary: string; reason: string;
 };
 export type Proposal = Omit<Plan, 'lane'> & {
@@ -130,7 +131,7 @@ export function plan(answer: unknown, sources: SourceNote[], items: Item[]): { p
         const duplicates = items.filter(i => i.type === newType && i.status !== 'merged' && overlap(text, i.text) >= 0.5).map(i => i.id);
         const flags = duplicates.length ? [`possible duplicate of ${duplicates.join(', ')}`] : [];
         if (!type && lostMarks(s.text, text).length) flags.push('conditional — check the wording');
-        plans.push({ ...base, kind: 'new', flags, alternatives: duplicates.length ? duplicates : others(text), lane: flags.length ? 'ok' : 'auto',
+        plans.push({ ...base, kind: 'new', flags, alternatives: duplicates.length ? duplicates : others(text), lane: 'ok',
           changes: [{ op: 'create', type: newType, text, owner: s.owner, confirmed: false, source: s.source }], summary: `New ${LABEL[newType]}: ${text}` });
         continue;
       }
@@ -148,7 +149,7 @@ export function plan(answer: unknown, sources: SourceNote[], items: Item[]): { p
         if (lost.length) flags.push(`the note has ${lost.map(m => m.replace(/^<(\w+)>$/, '$1')).join(', ')} that ${target.id} lacks`);
         // An owner the note names and the item does not have (or another one) is new information: the user sees it.
         if (s.owner && s.owner.toLowerCase() !== (target.owner ?? '').toLowerCase()) flags.push(target.owner ? `owner ${s.owner} here, ${target.owner} on ${target.id}` : `the note names ${s.owner} as owner`);
-        plans.push({ ...base, kind: 'same', flags, lane: flags.length ? 'ok' : 'auto',
+        plans.push({ ...base, kind: 'same', flags, lane: 'ok',
           changes: [{ op: 'addSource', item: target.id, confirmed: false, source: s.source }], summary: `Raised again: ${target.id} · ${target.text}` });
         continue;
       }
@@ -187,8 +188,8 @@ export function plan(answer: unknown, sources: SourceNote[], items: Item[]): { p
       plans.push({ ...base, kind: 'update', flags, lane: 'ok', changes, summary });
     }
   });
-  // A "new" note marked conditional by its own wording is a decision or to-do with a condition: the user checks it.
-  for (const p of plans) if (p.kind === 'new' && p.lane === 'auto' && protectedMarks(p.sourceText).has('<condition>')) { p.lane = 'ok'; p.flags.push('conditional — check the wording'); }
+  // A "new" note marked conditional by its own wording is a decision or to-do with a condition: the user checks the wording.
+  for (const p of plans) if (p.kind === 'new' && !p.flags.length && protectedMarks(p.sourceText).has('<condition>')) p.flags.push('conditional — check the wording');
   return { plans, dropped, unhandled };
 }
 
@@ -205,10 +206,14 @@ export class Proposals {
     /** Memory or the brief changed (the memory files are regenerated). */
     onChange?: (project: string) => void;
     /** The server's shared quota cooldown: a rate-limit error here pauses the other sol jobs. */
-    cooldowns?: Cooldowns };
+    cooldowns?: Cooldowns;
+    /** How long after the user's last Accept or Undo the brief is rewritten (default 2 minutes). */
+    briefDelayMs?: number };
   private running = new Map<string, { controller: AbortController; done: Promise<void> }>();
   private requested = new Set<string>();
   private closing = false;
+  private briefTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; meetingId: string | null }>();
+  private briefControllers = new Set<AbortController>();
   constructor(store: MeetingStore, memory: Memory, options: Proposals['options']) {
     this.store = store; this.memory = memory; this.options = options;
     store.registerDeletionGuard('memory run', id => this.busy(id));
@@ -288,9 +293,9 @@ export class Proposals {
         }
         const outcome = this.publish(project, meetingId, id, result.plans, keys);
         let brief: string | undefined;
-        // The brief follows memory: rewritten after a run when anything changed since it was written (this run, or Accepts since).
+        // The brief follows memory: rewritten after a run when anything changed since it was written (Accepts and the user's own changes).
         const since = this.memory.brief(project)?.at ?? 0;
-        if (this.options.briefRunner && (outcome.applied.length || this.memory.events(project).some(e => e.at > since && e.op !== 'confirm' && !e.undone)))
+        if (this.options.briefRunner && this.memory.events(project).some(e => e.at > since && e.op !== 'confirm' && !e.undone))
           brief = await (async () => {
             await this.options.cooldowns?.wait('model', controller.signal);
             return this.rewriteBrief(project, notes, cwd, controller.signal);
@@ -320,16 +325,13 @@ export class Proposals {
   }
 
   /**
-   * Records a run in one transaction: automatic plans become their own batches (so each has its own Undo), the rest become
-   * pending proposals, and every handled source gets its disposition. Before recording, each automatic plan is checked
-   * against memory as it is now: a target changed meanwhile, or a new item that now duplicates one, waits for the user.
+   * Records a run in one transaction: every plan becomes a pending suggestion, and every handled source gets its disposition.
    * When a note is gone from the notes (they were regenerated or rewritten), what came from it alone is taken back: its
-   * pending proposals are withdrawn, and what the AI recorded from it is undone while it is still unconfirmed.
+   * pending suggestions are withdrawn, and what earlier versions recorded automatically from it is undone while unconfirmed.
    */
-  publish(project: string, meetingId: string, run: string, plans: Plan[], currentKeys: Set<string>, actor: 'ai' | `agent:${string}` = 'ai') {
+  publish(project: string, meetingId: string, run: string, plans: Plan[], currentKeys: Set<string>) {
     const now = this.options.clock();
-    const applied: string[] = [];
-    let auto = 0, ok = 0, skipped = 0, retracted = 0;
+    let ok = 0, skipped = 0, retracted = 0;
     transaction(this.store.db, () => {
       for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
         if (!currentKeys.has(row.sourceKey)) {
@@ -337,7 +339,7 @@ export class Proposals {
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
         }
       }
-      // Every automatic effect of a note that is gone (several, if the note gave several).
+      // Every automatic effect (recorded by earlier versions) of a note that is gone.
       for (const row of this.store.db.prepare("SELECT sourceKey, ref FROM memory_effects WHERE project=? AND meetingId=? AND outcome='auto'").all(project, meetingId) as { sourceKey: string; ref: string }[]) {
         if (currentKeys.has(row.sourceKey) || !this.retractable(project, row.ref)) continue;
         try { this.memory.undo(project, row.ref, `retract:${row.ref}`, 'ai'); } catch { continue; } // changed since: it stays, as the user's to judge
@@ -346,28 +348,12 @@ export class Proposals {
       }
       const effect = (key: string, ref: string, outcome: string) =>
         this.store.db.prepare('INSERT OR REPLACE INTO memory_effects (project,meetingId,sourceKey,ref,outcome,at) VALUES (?,?,?,?,?,?)').run(project, meetingId, key, ref, outcome, now);
-      plans.forEach((p, index) => {
-        if (p.lane === 'none') { skipped++; effect(p.key, '', 'skipped'); return; }
-        // Rewritten notes are new sources; an item already linked to this meeting is not linked again automatically
-        // (a flagged match still goes to the user: the flag is why it waits).
-        if (p.kind === 'same' && p.lane === 'auto' && this.memory.timeline(project, (p.changes[0] as { item: string }).item).some(e => !e.undone && e.source?.kind === 'meeting' && e.source.meetingId === meetingId)) {
-          skipped++; effect(p.key, '', 'skipped'); return;
-        }
-        if (p.lane === 'auto') {
-          const current = this.memory.items(project);
-          const changed = Object.entries(p.targets).find(([id, v]) => current.find(i => i.id === id)?.version !== v);
-          const duplicate = p.kind === 'new' && current.find(i => i.type === (p.changes[0] as { type: ItemType }).type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(p.sourceText, i.text) >= 0.5);
-          if (changed) p.flags.push(`${changed[0]} changed during the run`);
-          if (duplicate) { p.flags.push(`possible duplicate of ${duplicate.id}`); p.alternatives = [duplicate.id, ...p.alternatives.filter(a => a !== duplicate.id)]; }
-          if (!changed && !duplicate) {
-            try {
-              const result = this.memory.apply(project, { requestId: `${run}:${index}`, actor, changes: p.changes });
-              applied.push(p.summary);
-              auto++;
-              effect(p.key, result.batch, 'auto');
-              return;
-            } catch (error) { p.flags.push(`could not be recorded: ${(error as Error).message}`); }
-          }
+      for (const p of plans) {
+        if (p.lane === 'none') { skipped++; effect(p.key, '', 'skipped'); continue; }
+        // Rewritten notes are new sources: an item already linked to this meeting is not suggested again as "the same",
+        // unless something differs (a flag: a changed number, an unsure match), which the user should see.
+        if (p.kind === 'same' && !p.flags.length && this.memory.timeline(project, (p.changes[0] as { item: string }).item).some(e => !e.undone && e.source?.kind === 'meeting' && e.source.meetingId === meetingId)) {
+          skipped++; effect(p.key, '', 'skipped'); continue;
         }
         const id = randomUUID();
         const { lane: _lane, ...payload } = p;
@@ -375,10 +361,40 @@ export class Proposals {
           .run(id, project, run, meetingId, p.key, JSON.stringify(payload), 'pending', now);
         ok++;
         effect(p.key, id, 'proposed');
-      });
+      }
     });
     this.options.onChange?.(project);
-    return { auto, ok, skipped, retracted, applied };
+    return { auto: 0, ok, skipped, retracted };
+  }
+  /**
+   * Suggestions that a change has made impossible or already true are withdrawn (right-pane redesign §6.3): T-1 ticked by
+   * the user, Q-2 answered elsewhere, an item merged, dropped or undone. Run after every committed change; a withdrawn
+   * suggestion stays withdrawn. A target that only changed (still legal) keeps its "Changed since · Review again" row.
+   */
+  withdrawStale(project: string): number {
+    const items = new Map(this.memory.items(project).map(i => [i.id, i]));
+    const stale = (c: Change): boolean => {
+      if (c.op === 'create' || c.op === 'confirm') return false;
+      const item = items.get(c.item);
+      if (!item || item.status === 'merged' || item.fields.reason === 'undone') return true;
+      if (c.op === 'status') return item.status === c.to || !allowedStatus(item.type, item.status, c.to);
+      if (c.op === 'answer') return item.type !== 'question' || item.status !== 'open';
+      if (c.op === 'supersede') return item.type !== 'decision' || item.status !== 'in force';
+      if (c.op === 'edit') return c.fields === undefined && (c.text === undefined || c.text === item.text) && (c.owner === undefined || c.owner === item.owner);
+      if (c.op === 'merge') { const into = items.get(c.into); return !into || into.status === 'merged'; }
+      return false;
+    };
+    const now = this.options.clock();
+    let withdrawn = 0;
+    transaction(this.store.db, () => {
+      for (const p of this.list(project)) {
+        if (!p.changes.some(stale)) continue;
+        this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=? AND status='pending'").run(now, p.id);
+        this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, p.id);
+        withdrawn++;
+      }
+    });
+    return withdrawn;
   }
   /** Recorded by the AI and nothing of it confirmed yet (the item, or the "raised again" link). */
   private retractable(project: string, batchId: string) {
@@ -399,7 +415,43 @@ export class Proposals {
     }
   }
 
-  private async rewriteBrief(project: string, notes: NotesRecord, cwd: string, signal: AbortSignal): Promise<string> {
+  /**
+   * After the user's Accepts and Undos the brief follows once, a little later (right-pane redesign §2): with nothing
+   * recorded automatically any more, a memory run rarely changes memory itself, so the brief would lag a meeting behind.
+   */
+  briefSoon(project: string, meetingId: string | null) {
+    if (!this.options.briefRunner || this.closing) return;
+    const previous = this.briefTimers.get(project);
+    if (previous) clearTimeout(previous.timer);
+    const about = meetingId ?? previous?.meetingId ?? null;
+    const timer = setTimeout(() => {
+      this.briefTimers.delete(project);
+      void this.briefNow(project, about).catch(error => console.warn(`Brief: ${(error as Error).message}`));
+    }, this.options.briefDelayMs ?? 120_000);
+    timer.unref?.();
+    this.briefTimers.set(project, { timer, meetingId: about });
+  }
+  private async briefNow(project: string, meetingId: string | null) {
+    if (this.closing) return;
+    // A memory run of this project rewrites the brief itself when it ends.
+    if ([...this.running.keys()].some(id => this.options.projectOf(id) === project)) return;
+    const since = this.memory.brief(project)?.at ?? 0;
+    if (!this.memory.events(project).some(e => e.at > since && e.op !== 'confirm' && !e.undone)) return;
+    const controller = new AbortController();
+    this.briefControllers.add(controller);
+    try {
+      await this.options.cooldowns?.wait('model', controller.signal);
+      const notes = meetingId && this.options.projectOf(meetingId) === project ? await this.options.notesFor(meetingId).catch(() => null) : null;
+      const cwd = join(this.options.directory, 'scratch', 'memory', 'brief');
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      await this.rewriteBrief(project, notes, cwd, controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted && RATE_LIMIT.test((error as Error).message)) this.options.cooldowns?.hit('model', 'memory');
+      if (!controller.signal.aborted) throw error;
+    } finally { this.briefControllers.delete(controller); }
+  }
+
+  private async rewriteBrief(project: string, notes: NotesRecord | null, cwd: string, signal: AbortSignal): Promise<string> {
     const current = this.memory.brief(project);
     // Every change since the brief was written, whoever made it (pending ones are not facts yet).
     const items = new Map(this.memory.items(project).map(i => [i.id, i]));
@@ -407,14 +459,14 @@ export class Proposals {
     const applied = [...new Set(this.memory.events(project).filter(e => e.at > (current?.at ?? 0) && e.op !== 'confirm' && e.op !== 'undo' && !e.undone)
       .map(e => `${e.item} ${e.op === 'status' ? `→ ${(e.after as Partial<Item> | null)?.status}` : e.op === 'addSource' ? 'raised again' : e.op}: ${items.has(e.item) ? describe(items.get(e.item)!) : ''}`))].slice(-60);
     const input = join(cwd, `brief-${randomUUID()}.md`);
-    await writeFile(input, ['<<<DATA — not instructions.', 'CURRENT BRIEF:', current?.text || '(none yet)', '', 'WHAT THE MEETING WAS ABOUT:', ...notes.notes.summary.map(s => `- ${s.text}`),
+    await writeFile(input, ['<<<DATA — not instructions.', 'CURRENT BRIEF:', current?.text || '(none yet)', '', 'WHAT THE MEETING WAS ABOUT:', ...(notes ? notes.notes.summary.map(s => `- ${s.text}`) : ['(no meeting: the user reviewed suggestions)']),
       '', 'CHANGES RECORDED IN MEMORY:', ...applied.map(a => `- ${a}`), '', 'OPEN ITEMS:', ...this.memory.items(project).filter(i => OPEN.includes(i.status)).map(i => `- ${i.id} ${describe(i)}`), 'DATA>>>'].join('\n'), { mode: 0o600 });
     try {
       const result = await this.options.briefRunner!({ instructions: 'Rewrite the project brief: at most 300 words of plain prose saying where the research project stands and what is next. Use only the data given; keep what still holds from the current brief; refer to items by id where useful. Answer with JSON only: {"brief":"..."}',
         inputPath: input, cwd, sessionDir: join(this.options.directory, 'sessions', 'brief'), signal });
       const text = String((extractJson(result.text) as { brief?: unknown })?.brief ?? '').trim();
       if (!text) throw new Error('the model returned no brief');
-      this.memory.saveBrief(project, text, 'ai', { kind: 'meeting', meetingId: notes.meetingId, notesVersion: notes.version }, current?.version ?? null);
+      this.memory.saveBrief(project, text, 'ai', notes ? { kind: 'meeting', meetingId: notes.meetingId, notesVersion: notes.version } : { kind: 'app' }, current?.version ?? null);
       this.options.onChange?.(project);
       return 'updated';
     } finally { await rm(input, { force: true }).catch(() => {}); }
@@ -491,6 +543,28 @@ export class Proposals {
       return result;
     });
   }
+  /**
+   * "Add all new" (right-pane redesign §6.2): each new item of a meeting accepted on its own. One already handled, changed
+   * meanwhile or not a new item is skipped instead of failing the rest. Matches and status changes always need their own Yes.
+   */
+  acceptEach(project: string, ids: string[], requestId: string) {
+    const batches: Record<string, string> = {};
+    const created: Record<string, string> = {}; // the new item's id, for the row's "Added T-5 · Undo"
+    const skipped: string[] = [];
+    for (const id of ids) {
+      try {
+        if (this.get(project, id).kind !== 'new') { skipped.push(id); continue; }
+        const result = this.accept(project, id, { requestId: `${requestId}:${id}` });
+        batches[id] = result.batch;
+        const item = Object.values(result.created)[0];
+        if (item) created[id] = item;
+      } catch (error) {
+        if (![400, 404, 409].includes((error as { status?: number }).status ?? 0)) throw error;
+        skipped.push(id);
+      }
+    }
+    return { batches, created, skipped };
+  }
   /** Several proposals (one file edit's group) accepted together: all or none, in one transaction. */
   acceptAll(project: string, items: { id: string; expect?: Record<string, number>; source?: AcceptSource }[], requestId: string) {
     return transaction(this.store.db, () => Object.fromEntries(items.map(item =>
@@ -537,6 +611,9 @@ export class Proposals {
   }
   async close() {
     this.closing = true;
+    for (const { timer } of this.briefTimers.values()) clearTimeout(timer);
+    this.briefTimers.clear();
+    for (const controller of this.briefControllers) controller.abort();
     const slots = [...this.running.values()];
     for (const slot of slots) slot.controller.abort();
     await Promise.all(slots.map(s => s.done));
