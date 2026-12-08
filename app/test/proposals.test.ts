@@ -362,19 +362,25 @@ test('a reworded note whose legacy item is taken back is offered as new, not los
     const [s1] = sourcesFromNotes(notes('m1', 1, [note('actions', 'Count the wooden tokens.', 'a')]));
     legacy(f, 'm1', s1.key, [{ op: 'create', type: 'todo', text: s1.text, confirmed: false, source: s1.source }]);
     f.notesBy.set('m1', notes('m1', 2, [note('actions', 'Count all the wooden tokens.', 'a'), note('actions', 'Label the drawers.', 'b')]));
-    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }, { source: 'S2', changes: [{ kind: 'new' }] }] });
+    seed(f.memory, [['todo', 'Wash the dice trays']]);
+    // The note also says T-2 is done: that sibling waits too, or it would mark the note handled before it is read again.
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }, { kind: 'update', target: 'T-2', sure: true, status: 'done' }] },
+      { source: 'S2', changes: [{ kind: 'new' }] }] });
     // Read again at once, without T-1: only the reworded note is asked about.
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
     await f.run('m1');
     assert.equal(f.calls.length, 2);
     assert.equal(f.memory.item(P, 'T-1')!.fields.reason, 'undone', 'the legacy item was taken back');
     const [label, counted] = f.proposals.list(P);
+    assert.deepEqual(f.proposals.list(P).map(p => p.kind), ['new', 'new']);
     assert.deepEqual([counted.kind, counted.sourceText], ['new', 'Count all the wooden tokens.']);
     // Another meeting's suggestion added "Label the drawers" meanwhile: the bulk add leaves this one for its own answer.
     f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Label the drawers', source: { kind: 'app' } }] });
     const result = f.proposals.acceptEach(P, [counted.id, label.id], 'r1');
     assert.deepEqual([Object.keys(result.batches), result.skipped], [[counted.id], [label.id]]);
-    assert.match(f.proposals.get(P, label.id).flags.join(), /possible duplicate of T-2/, 'the row says why it was left');
+    assert.match(f.proposals.get(P, label.id).flags.join(), /possible duplicate of T-3/, 'the row says why it was left');
+    f.proposals.acceptEach(P, [label.id], 'r2');
+    assert.equal(f.proposals.get(P, label.id).flags.filter(x => x.startsWith('possible duplicate')).length, 1, 'said once');
   } finally { await f.close(); }
 });
 

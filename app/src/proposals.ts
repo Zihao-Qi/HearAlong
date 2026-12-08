@@ -370,8 +370,10 @@ export class Proposals {
       // A legacy item taken back just now (its note was reworded) cannot be "the same": that note is left unhandled and read
       // again right away, against memory without the item.
       const retractedNow = [...undoneIds()].filter(id => !undoneBefore.has(id));
+      // Every plan of such a note waits: one recorded sibling would mark the note handled and it would not be read again.
+      const deferred = new Set(plans.filter(p => p.kind === 'same' && retractedNow.includes((p.changes[0] as { item: string }).item)).map(p => p.key));
       for (const p of plans) {
-        if (p.kind === 'same' && retractedNow.includes((p.changes[0] as { item: string }).item)) { replan++; continue; }
+        if (deferred.has(p.key)) { replan++; continue; }
         if (p.lane === 'none') { skipped++; effect(p.key, '', 'skipped'); continue; }
         // Rewritten notes are new sources: an item already linked to this meeting is not suggested again as "the same",
         // unless something new differs (a flag the user has not answered for this meeting and item: a changed number).
@@ -630,7 +632,7 @@ export class Proposals {
         // appeared after the suggestion was made (another meeting added the same item meanwhile).
         const create = p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
         const duplicate = create && this.memory.items(project).find(i => i.type === create.type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(create.text, i.text) >= 0.5);
-        if (duplicate && p.status === 'pending') {
+        if (duplicate && p.status === 'pending' && !p.flags.includes(`possible duplicate of ${duplicate.id}`)) {
           // The row says why it was left: the flag a duplicate found when planning would have shown.
           const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(id) as { payload: string }).payload));
           this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?')

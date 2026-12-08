@@ -411,7 +411,7 @@ export async function startServer(options: {
       const db = store!.db;
       const value = (sql: string) => Object.values(db.prepare(sql).get(projectId) as Record<string, unknown>).join('/');
       return [value('SELECT count(*), max(at) FROM memory_batches WHERE project=?'),
-        value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END) FROM memory_proposals WHERE project=?"),
+        value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END), sum(CASE WHEN status='pending' THEN length(payload) END) FROM memory_proposals WHERE project=?"),
         value('SELECT max(version) FROM memory_brief WHERE project=?'), value("SELECT count(*), max(at) FROM memory_captures WHERE project=?"),
         value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state].join(':');
     };

@@ -3830,9 +3830,15 @@ function editBlock(block) {
   if (together) {
     row.append(resolvedActions({ id: key, summary: `${together.ids?.length ?? block.entries.length} changes in ${first.source.file}` }, together, async () => {
       // Only what this "to all" answered: a change answered on its own before keeps its own Undo.
-      for (const { p } of block.entries.filter(e => together.ids?.includes(e.p.id))) { const r = projectView.resolved.get(p.id); if (r) await undoResolution(p, r); }
-      projectView.resolvedEdits.delete(block.capture);
-      await refreshProject();
+      // One by one: what was undone leaves the group, so after a failure the group counts only what is left.
+      try {
+        for (const { p } of block.entries.filter(e => together.ids?.includes(e.p.id))) {
+          const r = projectView.resolved.get(p.id);
+          if (r) await undoResolution(p, r);
+          together.ids = together.ids.filter(id => id !== p.id);
+        }
+        projectView.resolvedEdits.delete(block.capture);
+      } finally { await refreshProject(); }
     }));
   } else if (!single && pending.length > 1) {
     const actions = el('div', undefined, 'ok-actions');
