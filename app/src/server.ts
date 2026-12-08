@@ -416,6 +416,8 @@ export async function startServer(options: {
     };
     /** After any change to a project's memory: edits read back can resolve, and the files are regenerated. */
     // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).
+    /** The meeting a suggestion came from, for the brief's summary; agent notes and files have none. */
+    const meetingOfProposal = (projectId: string, id: string) => { const p = proposals.get(projectId, id); return p.source.kind === 'meeting' ? p.meetingId : null; };
     const changed = (projectId: string) => { proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId); };
     // Only notes written after the meeting update memory by themselves; drafts written while it is still being recorded,
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
@@ -1161,7 +1163,8 @@ export async function startServer(options: {
             const ids = value.ids.map(String);
             const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''));
             changed(projectId);
-            proposals.briefSoon(projectId, proposals.get(projectId, ids[0]).meetingId);
+            const first = Object.keys(result.batches)[0];
+            if (first) proposals.briefSoon(projectId, meetingOfProposal(projectId, first));
             send(res, 200, result); return;
           }
           if (req.method === 'POST' && part === 'proposals/reject-all') {
@@ -1176,7 +1179,7 @@ export async function startServer(options: {
             if (verb === 'accept') {
               const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source: await acceptSource(projectId, value.source) });
               changed(projectId);
-              proposals.briefSoon(projectId, proposals.get(projectId, proposalId).meetingId);
+              proposals.briefSoon(projectId, meetingOfProposal(projectId, proposalId));
               send(res, 200, result); return;
             }
             if (verb === 'reject') proposals.reject(projectId, proposalId); else proposals.reopen(projectId, proposalId);

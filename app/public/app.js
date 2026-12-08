@@ -3259,10 +3259,10 @@ const fromThisMeeting = item => Boolean(projectView.data?.info[item.id]?.meeting
 function updateProjectBadge() {
   const d = projectView.data;
   // What needs a decision; an agent's note that led to nothing does not.
-  const count = projectView.project && d ? d.proposals.length + d.captures.filter(c => c.problems).length + (d.inbox ?? []).filter(n => n.state === 'failed').length : 0;
-  for (const badge of [$('project-badge'), $('cproject-badge')]) { badge.hidden = !count; badge.textContent = String(count); badge.title = `${count} change(s) need your OK`; }
-  $('ctab-project').setAttribute('aria-label', count ? `Project, ${count} change(s) need your OK` : 'Project');
-  $('tab-project').setAttribute('aria-label', count ? `Project, ${count} change(s) need your OK` : 'Project');
+  const count = projectView.project && d ? pendingCount(d) : 0;
+  for (const badge of [$('project-badge'), $('cproject-badge')]) { badge.hidden = !count; badge.textContent = String(count); badge.title = `${count} suggestion(s)`; }
+  $('ctab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
+  $('tab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
 }
 $('project-filter').onchange = () => { projectView.filter = $('project-filter').value; renderProject(); };
 
@@ -3377,7 +3377,7 @@ function renderNeedsOk() {
     const m = meetingOf(entry.p);
     const g = m ? meetingGroup(m) : files();
     g.rows.push(() => okRow(entry.p, entry.resolved));
-    if (m && !entry.resolved && entry.p.kind === 'new' && !isStale(entry.p) && !projectView.menu?.choices?.has(entry.p.id) && !projectView.wordings.has(entry.p.id)) g.fresh.push(entry.p);
+    if (m && !entry.resolved && entry.p.kind === 'new' && !entry.p.flags.length && !isStale(entry.p) && !projectView.menu?.choices?.has(entry.p.id) && !projectView.wordings.has(entry.p.id)) g.fresh.push(entry.p);
   }
   const notes = d.inbox ?? [];
   const problems = [...d.captures.filter(c => c.problems).map(c => () => captureRow(c)), ...notes.filter(n => n.state === 'failed').map(n => () => inboxRow(n))];
@@ -3387,11 +3387,16 @@ function renderNeedsOk() {
   if (quiet.length) files().rows.push(() => quietNotes(quiet));
   const count = pendingCount(d);
   const shown = groups.size > 0;
+  // Folded again once nothing is left, so the next suggestions arrive folded too.
+  if (!shown) {
+    projectView.suggOpen = false;
+    if ($('needs-ok').contains(document.activeElement)) $('project-filter').focus();
+  }
   const open = Boolean(projectView.suggOpen) && shown;
   $('needs-ok').hidden = !shown;
   const toggle = $('sugg-toggle');
-  toggle.hidden = !count && !open;
-  toggle.textContent = open ? 'Hide suggestions' : `${count} suggestion${count === 1 ? '' : 's'} ›`;
+  // With nothing to decide (only answered rows in their Undo time, or agent notes that led to nothing) the line has no count.
+  toggle.textContent = open ? 'Hide suggestions' : count ? `${count} suggestion${count === 1 ? '' : 's'} ›` : 'Suggestions ›';
   toggle.setAttribute('aria-expanded', String(open));
   toggle.onclick = () => { projectView.suggOpen = !open; renderNeedsOk(); };
   $('ok-rows').hidden = !open;
@@ -3421,6 +3426,9 @@ async function addAllNew(list) {
   const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id) });
   for (const p of list) if (result.batches[p.id]) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], item: result.created[p.id], at: Date.now() });
   await refreshProject();
+  // The button is gone: focus moves to the first row still waiting, else to the suggestions line.
+  const next = $('ok-rows').querySelector('[data-row] .button.primary');
+  (next ?? $('sugg-toggle')).focus();
 }
 /** After a row is resolved: focus goes to the next row still waiting (below it, else above), else to the lists. */
 function focusNextRow(rowKey) {
@@ -3595,8 +3603,8 @@ function resolvedWord(p, resolved) {
   if (resolved.state !== 'accepted') return 'Skipped';
   if (!p.changes) return 'Done'; // a file edit's changes, answered together
   const target = chosenTarget(p);
-  if (p.kind === 'new' || target === 'new') return resolved.item ? `Added ${resolved.item}` : 'Added';
-  return p.kind === 'same' ? `Linked to ${target}` : 'Done';
+  if (target === 'new') return resolved.item ? `Added ${resolved.item}` : 'Added';
+  return p.kind === 'update' ? 'Done' : `Linked to ${target}`;
 }
 function resolvedActions(p, resolved, onUndo) {
   const actions = el('div', undefined, 'ok-actions');
@@ -3652,16 +3660,20 @@ function okRow(p, resolved) {
   // First line: the question. Second line, grey: the evidence (the words said and their time, or the note or file).
   const head = el('span', undefined, 'ok-head');
   head.append(textEl('span', questionFor(p), 'ok-question'));
-  const flags = p.flags.filter(f => f !== 'AI unsure' || p.kind !== 'same');
+  // Flags say what to check; how sure the AI was is not shown (right-pane redesign §6.1).
+  const flags = p.flags.filter(f => f !== 'AI unsure');
   if (flags.length) head.append(' · ', textEl('span', flags.join('; '), 'ok-flag'));
   row.append(head);
+  // The words said (the note's quote of the transcript), else the note or file line itself.
   const evidence = el('span', undefined, 'ok-evidence');
-  if (p.source.kind !== 'commit') evidence.append(textEl('span', `“${p.sourceText}”`, 'ok-said'), ' · ');
+  const said = p.source.kind === 'meeting' && p.source.quote ? p.source.quote : p.sourceText;
+  if (p.source.kind !== 'commit') evidence.append(textEl('span', `“${said}”`, 'ok-said'), ' · ');
   evidence.append(sourceLine(p));
   row.append(evidence);
-  // Only once the user has reshaped it (another item, their own wording) does the row say what will be recorded.
+  // What Yes will record, when the question does not say it already: a new wording, owner or answer, or the user's reshaping.
   const proposed = proposedText(p);
-  if (projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id)) row.append(textEl('span', proposed, 'ok-proposed'));
+  const told = p.kind !== 'update' || p.changes.every(c => c.op === 'status' || c.op === 'addSource');
+  if (!told || projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id)) row.append(textEl('span', proposed, 'ok-proposed'));
   const stale = !resolved && isStale(p);
   if (stale) row.append(staleLine(p));
   if (!resolved && p.source.kind === 'agent') row.append(sourcePicker(p.id, 'The note itself', p.suggested));
@@ -4443,7 +4455,7 @@ $('copy-agents-line').onclick = guarded(async () => { await navigator.clipboard.
 $('check-repo').onclick = guarded(async () => {
   const { projectBase, post } = projectAccess();
   const result = await post(`${projectBase()}/repo/check`, {});
-  log(result.proposed ? `${result.proposed} to-do(s) may be done; see Needs your OK in the Project tab.` : `Checked ${result.commits} commit(s); nothing looks finished${result.more ? ' (older commits were not read)' : ''}.`);
+  log(result.proposed ? `${result.proposed} to-do(s) may be done; see the suggestions in the Project tab.` : `Checked ${result.commits} commit(s); nothing looks finished${result.more ? ' (older commits were not read)' : ''}.`);
   await refreshProject();
 });
 const seenSkippedFiles = new Set();
