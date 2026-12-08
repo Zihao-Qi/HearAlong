@@ -254,7 +254,7 @@ export class MemoryFiles {
     // An edit the app read and resolved (waiting to be rewritten) is still the app's file.
     return todos !== null && (this.known(project.id, 'todos.md', hash(todos))
       || (() => { // only the latest edit counts, as when the file is written
-        const latest = this.store.db.prepare("SELECT hash, status FROM memory_captures WHERE project=? AND file='todos.md' ORDER BY at DESC, rowid DESC LIMIT 1").get(project.id) as { hash: string; status: string } | undefined;
+        const latest = this.store.db.prepare("SELECT hash, status FROM memory_captures WHERE project=? AND file='todos.md' ORDER BY rowid DESC LIMIT 1").get(project.id) as { hash: string; status: string } | undefined;
         return latest?.status === 'regenerating' && latest.hash === hash(todos);
       })());
   }
