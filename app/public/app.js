@@ -3843,14 +3843,9 @@ function editBlock(block) {
             together.ids = together.ids.filter(id => id !== p.id);
           } catch (error) { problem ??= error; }
         }
-        // The row is rebuilt by the refresh, so the problem is kept with the group and shown there.
+        // The row is rebuilt by the refresh, so the problem is kept with the group and shown there while it is shown;
+        // it is also in Activity. (Nothing is put back into the view: the user may have switched project meanwhile.)
         together.error = problem?.message ?? null;
-        if (problem) {
-          // A fresh 15 s, so the explanation is seen, even if the window closed while the requests ran.
-          together.at = Date.now();
-          projectView.resolvedEdits.set(block.capture, together);
-          for (const [p, r] of answered) if (together.ids.includes(p.id)) projectView.resolved.set(p.id, { ...r, at: together.at });
-        }
         if (!problem) projectView.resolvedEdits.delete(block.capture);
       } finally { await refreshProject(); }
       if (problem) throw problem;
