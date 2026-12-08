@@ -43,7 +43,7 @@ This folder is written by the Meeting Research Assistant from its database. It s
   2. rename it to \`.md\` when it is complete.
 - One note per file, in plain words, and always say what it is based on (a commit, a file, a link, or "the user said so"). For example:
   \`T-5 done — implemented in commit abc123 (src/plug.py)\`
-- The app reads the note, records what it can, and asks the user about anything that changes an existing item.
+- The app reads the note and shows the user what it suggests; nothing changes until the user says yes.
 `;
 
 export type Line = { id: string | null; checked: boolean | null; text: string; dropped: boolean; raw: string };
@@ -397,6 +397,8 @@ export class MemoryFiles {
         .run(plans.length || problems.length ? 'pending' : 'regenerating', problems.length ? JSON.stringify(problems) : null, id);
       this.proposals.propose(project.id, `capture:${id}`, plans, { capture: id });
     });
+    // Memory may have changed while the model read the edit (the user ticked the item meanwhile).
+    if (this.proposals.withdrawStale(project.id)) { this.resolveCaptures(project.id); this.touch(project.id); }
   }
 
   /**

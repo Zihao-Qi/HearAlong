@@ -140,6 +140,27 @@ test('the brief follows the user\'s Accepts once, a little later, and not while 
   } finally { await proposals.close(); await f.close(); }
 });
 
+test('an answer given while the brief is being rewritten gets its own rewrite', async () => {
+  const f = await fixture();
+  const briefs: string[] = [];
+  let during: (() => void) | null = null;
+  const proposals = new Proposals(f.store, f.memory, { directory: f.store.directory, clock: () => (f.memory as unknown as { clock: () => number }).clock(), projectOf: () => P, briefDelayMs: 10,
+    notesFor: async () => null, runner: null as any,
+    briefRunner: async ({ inputPath }) => { briefs.push(await readFile(inputPath, 'utf8')); during?.(); during = null; return { text: `{"brief":"Brief ${briefs.length}."}` } as any; } });
+  try {
+    seed(f.memory, [['todo', 'Label the drawers']]);
+    during = () => seed(f.memory, [['todo', 'Count the tokens']]); // the user's next answer, mid-rewrite
+    proposals.briefSoon(P, null);
+    for (let i = 0; i < 200 && briefs.length < 1; i++) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 20));
+    proposals.briefSoon(P, null);
+    for (let i = 0; i < 200 && briefs.length < 2; i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(briefs.length, 2);
+    assert.doesNotMatch(briefs[0], /Count the tokens/);
+    assert.match(briefs[1], /T-2 create: Count the tokens/);
+  } finally { await proposals.close(); await f.close(); }
+});
+
 test('every change waits as a suggestion; flags still say what to check (unsure, closed, duplicate, conditional, changed meaning)', async () => {
   const f = await fixture();
   try {
@@ -393,8 +414,14 @@ test('a withdrawn suggestion stays withdrawn on a rerun; one change already done
       targets: { 'T-1': f.memory.item(P, 'T-1')!.version }, summary: 'T-1 done, reworded' }] as any, { capture: 'c1' });
     f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'status', item: 'T-1', to: 'done', source: { kind: 'app' } }] });
     assert.equal(f.proposals.withdrawStale(P), 0, 'the rewording still waits');
-    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'edit', item: 'T-1', text: 'Ask Tamsin for the padlock serial numbers', source: { kind: 'app' } }] });
-    assert.equal(f.proposals.withdrawStale(P), 1, 'all of it done by hand: withdrawn');
+    const [edit] = f.proposals.list(P);
+    // Yes records the rewording; the tick the user already made is left out.
+    f.proposals.accept(P, edit.id, { requestId: randomUUID(), expect: { 'T-1': f.memory.item(P, 'T-1')!.version } });
+    assert.deepEqual([f.memory.item(P, 'T-1')!.status, f.memory.item(P, 'T-1')!.text], ['done', 'Ask Tamsin for the padlock serial numbers']);
+    // All of it done by hand: withdrawn.
+    f.proposals.propose(P, 'capture:c2', [{ key: 'k2', source, sourceText: 'x', section: null, kind: 'update', lane: 'ok', flags: [], alternatives: [], reason: '',
+      changes: [{ op: 'edit', item: 'T-1', text: 'Ask Tamsin  for the padlock serial numbers ', source }], targets: { 'T-1': f.memory.item(P, 'T-1')!.version }, summary: 'reworded' }] as any, { capture: 'c2' });
+    assert.equal(f.proposals.withdrawStale(P), 1, 'the same words, spacing aside');
   } finally { await f.close(); }
 });
 
@@ -415,6 +442,12 @@ test('a flagged "same" the user already answered for this meeting is not asked a
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }] });
     const rerun = await f.run('m2');
     assert.deepEqual([rerun.summary!.ok, rerun.summary!.skipped], [0, 1], 'the same difference was already answered');
+    // The user closes T-1 themselves: "T-1 is done" is not news either.
+    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'status', item: 'T-1', to: 'done', source: { kind: 'app' } }] });
+    f.notesBy.set('m2', notes('m2', 3, [note('actions', 'Pack 48 blank scorecards into all demo kits.', 'a')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }] });
+    const third = await f.run('m2');
+    assert.deepEqual([third.summary!.ok, third.summary!.skipped], [0, 1]);
   } finally { await f.close(); }
 });
 

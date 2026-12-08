@@ -3390,7 +3390,7 @@ function renderNeedsOk() {
   // Folded again once nothing is left, so the next suggestions arrive folded too.
   if (!shown) {
     projectView.suggOpen = false;
-    if ($('needs-ok').contains(document.activeElement)) $('project-filter').focus();
+    if ($('needs-ok').contains(document.activeElement)) ($('lists-bar').hidden ? $('tell-input') : $('project-filter')).focus();
   }
   const open = Boolean(projectView.suggOpen) && shown;
   $('needs-ok').hidden = !shown;
@@ -3428,7 +3428,7 @@ async function addAllNew(list) {
   await refreshProject();
   // The button is gone: focus moves to the first row still waiting, else to the suggestions line.
   const next = $('ok-rows').querySelector('[data-row] .button.primary');
-  (next ?? $('sugg-toggle')).focus();
+  (next ?? (!$('needs-ok').hidden ? $('sugg-toggle') : !$('lists-bar').hidden ? $('project-filter') : $('tell-input'))).focus();
 }
 /** After a row is resolved: focus goes to the next row still waiting (below it, else above), else to the lists. */
 function focusNextRow(rowKey) {
@@ -3437,7 +3437,7 @@ function focusNextRow(rowKey) {
     const at = rows.findIndex(r => r.dataset.row === rowKey);
     const waiting = r => r.querySelector('.button.primary');
     const next = rows.slice(at + 1).find(waiting) ?? rows.slice(0, Math.max(0, at)).reverse().find(waiting);
-    (next ? waiting(next) : !$('sugg-toggle').hidden ? $('sugg-toggle') : $('project-filter')).focus();
+    (next ? waiting(next) : !$('needs-ok').hidden ? $('sugg-toggle') : !$('lists-bar').hidden ? $('project-filter') : $('tell-input')).focus();
   });
 }
 const textAction = (label, key) => focusKey(el('button', label, 'text-action'), key);
