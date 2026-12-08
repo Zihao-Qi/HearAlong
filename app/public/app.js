@@ -3845,6 +3845,7 @@ function editBlock(block) {
         }
         // The row is rebuilt by the refresh, so the problem is kept with the group and shown there.
         together.error = problem?.message ?? null;
+        if (problem) together.at = Date.now(); // a fresh 15 s, so the explanation is seen
         if (!problem) projectView.resolvedEdits.delete(block.capture);
       } finally { await refreshProject(); }
       if (problem) throw problem;
