@@ -53,13 +53,26 @@ function joined(left: Pass, right: Pass, offsetMs: number): Pass {
 }
 
 /** A pass that stopped at its output limit, usually a repetition loop. */
-export class Truncated extends Error {}
+export class Truncated extends Error {
+  readonly partial?: Pass;
+  constructor(message: string, partial?: Pass) { super(message); this.partial = partial; }
+}
+
+/** A word repeated more than twice in a row is a loop: keep the first two. */
+export function dropLoops(pass: Pass): Pass {
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+  const words = pass.words.filter((w, i, all) => !(i >= 2 && key(w.text) && key(w.text) === key(all[i - 1].text) && key(w.text) === key(all[i - 2].text)));
+  if (words.length === pass.words.length) return pass;
+  return { ...pass, words, text: words.map(w => w.text.trim()).join(' '), segments: [] };
+}
 
 /** A truncated pass is retried as two halves cut at a quiet frame, down to pieces of `minSeconds`. */
 export async function untruncated(pcm: Float32Array, run: (pcm: Float32Array) => Promise<Pass>, minSeconds = 4): Promise<Pass> {
   try { return await run(pcm); }
   catch (error) {
-    if (!(error instanceof Truncated) || pcm.length < 2 * minSeconds * RATE) throw error;
+    if (!(error instanceof Truncated)) throw error;
+    // Too short to split again: keep what was heard before the loop, rather than losing the whole window.
+    if (pcm.length < 2 * minSeconds * RATE) { if (error.partial) return dropLoops(error.partial); throw error; }
     const cut = splitPoint(pcm);
     const left = await untruncated(pcm.slice(0, cut), run, minSeconds);
     return joined(left, await untruncated(pcm.slice(cut), run, minSeconds), (cut / RATE) * 1000);

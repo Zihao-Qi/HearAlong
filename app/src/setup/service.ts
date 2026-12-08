@@ -99,7 +99,8 @@ export class SpeechSetup {
       if (id !== 'parakeet' && await stat(join(this.directory, 'models', `${SPEECH_DOWNLOADS[id].file}.part`)).catch(() => null)) this.downloadFor(id);
     }
     await Promise.all([...[...this.downloads.values()].map(d => d.ready), this.recheck()]);
-    if (this.downloadFor('parakeet').state.state === 'idle') this.downloadId = [...this.downloads.keys()].find(id => this.downloads.get(id)!.state.state !== 'idle') ?? 'parakeet';
+    // Only when no model is ready: a Parakeet user who tried Cohere keeps a calm "ready" row (the picker can resume it).
+    if (!this.scan.config.available && this.downloadFor('parakeet').state.state === 'idle') this.downloadId = [...this.downloads.keys()].find(id => this.downloads.get(id)!.state.state !== 'idle') ?? 'parakeet';
     this.runningPath = this.scan.config.available ? this.scan.config.path : null;
     this.runningStreaming = this.scan.config.streaming;
     this.runningConfig = { ...this.scan.config };
@@ -329,9 +330,11 @@ export class SpeechSetup {
   async startDownload(use = false, id: DownloadId = 'parakeet') {
     if (this.closed) return this.status();
     if (id !== this.downloadId) {
-      // One download at a time: the other pauses (its part file stays, so it can resume later).
-      await this.pauseDownloads(id);
+      // One download at a time: the other pauses (its part file stays, so it can resume later). Claim the slot before
+      // waiting, so a second request for another model pauses this one instead of starting beside it.
       this.downloadId = id;
+      await this.pauseDownloads(id);
+      if (this.downloadId !== id || this.closed) return this.status();
     }
     if (use) this.intent = { seq: ++this.intentSeq, kind: 'download', id };
     if (this.download.state.state === 'done' && use) {

@@ -337,6 +337,7 @@ async function refreshSegments() {
     $('connection').textContent = 'Server unavailable';
     if (/local session/.test(error.message)) $('connection').textContent = 'Server restarted — reload this page';
     renderLive(lastSnapshot);
+    markSpeaking({}); // an old "speaking" must not keep pulsing while the server cannot be reached
   } finally { segmentsBusy = false; }
 }
 

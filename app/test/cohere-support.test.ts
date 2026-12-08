@@ -10,7 +10,7 @@ import { type SetupOptions } from '../src/setup/service.ts';
 import { SPEECH_DOWNLOADS } from '../src/setup/model-download.ts';
 import { SpeechModels } from '../src/setup/speech-models.ts';
 import { passOptions } from '../src/pass-options.ts';
-import { Truncated, untruncated, transcribeRecovering } from '../src/recovery.ts';
+import { Truncated, untruncated, transcribeRecovering, dropLoops } from '../src/recovery.ts';
 import { gguf, model } from './helpers/gguf.ts';
 
 async function fixture(t: any, setup: SetupOptions = {}, prepare?: (directory: string) => Promise<void>) {
@@ -108,10 +108,11 @@ test('after a restart, a Cohere download left part-way is shown paused', async t
 
 test('pass options: a multilingual model that detects language runs without one and in clean style; an English model stays English', () => {
   const fake = (languages: string[], detect: boolean, style: boolean) => ({ capabilities: { languages, supportsLanguageDetect: detect } as any, supports: (f: string) => style && f === 'transcript_style' });
-  assert.deepEqual(passOptions(fake(['en', 'fr', 'de'], true, true)), { timestamps: 'auto', transcriptStyle: 'clean' });
-  assert.deepEqual(passOptions(fake(['en'], false, false)), { language: 'en', timestamps: 'auto' });
-  assert.deepEqual(passOptions(fake(['en', 'fr'], false, false)), { language: 'en', timestamps: 'auto' });
-  assert.deepEqual(passOptions(fake(['ja'], false, false)), { language: 'ja', timestamps: 'auto' });
+  assert.deepEqual(passOptions(fake(['en', 'fr', 'de'], true, true), 'cohere_v2'), { timestamps: 'auto', transcriptStyle: 'clean' });
+  assert.deepEqual(passOptions(fake(['en', 'fr', 'de'], true, true), 'whisper'), { language: 'en', timestamps: 'auto' }, 'other families keep English');
+  assert.deepEqual(passOptions(fake(['en'], false, false), 'parakeet'), { language: 'en', timestamps: 'auto' });
+  assert.deepEqual(passOptions(fake(['en', 'fr'], false, false), 'cohere_v2'), { language: 'en', timestamps: 'auto' });
+  assert.deepEqual(passOptions(fake(['ja'], false, false), 'whisper'), { language: 'ja', timestamps: 'auto' });
 });
 
 test('a truncated pass (a repetition loop) is retried as halves down to 4 s pieces, with word times shifted', async () => {
@@ -127,6 +128,10 @@ test('a truncated pass (a repetition loop) is retried as halves down to 4 s piec
   assert.equal(pass.text, 'piece2 piece3');
   assert.equal(pass.words[1].t0Ms, calls[1] * 1000, 'the second half starts where the first ended');
   await assert.rejects(untruncated(new Float32Array(16_000 * 6), async () => { throw new Truncated('loop'); }), Truncated, 'too short to split');
+  const words = ['so', 'we', 'F.', 'F.', 'F.', 'F.', 'f'].map((text, i) => ({ text, t0Ms: i * 100, t1Ms: i * 100 + 90 }));
+  const partial = await untruncated(new Float32Array(16_000 * 6), async () => { throw new Truncated('loop', { text: 'x', words }); });
+  assert.equal(partial.text, 'so we F. F.', 'too short to split: the partial text, loop dropped');
+  assert.equal(dropLoops({ text: 'a b', words: words.slice(0, 2) }).text, 'a b', 'no loop: unchanged');
   await assert.rejects(untruncated(pcm, async () => { throw new Error('other'); }), /other/, 'other errors pass through');
   const recovered = await transcribeRecovering(pcm, part => untruncated(part, run));
   assert.equal(recovered.retries, 0); assert.match(recovered.text, /piece\d piece\d/);

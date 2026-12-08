@@ -303,7 +303,8 @@ export async function speechDialog(changed, speech, selected = () => {}) {
       const detail = node('span'); detail.append(`${t.why} · `, link('Licence', t.licence));
       const action = t.local?.inUse ? inUseMark()
         : t.local ? button('Use', () => use('use', { id: t.local.id }, t.name))
-        : button('Download', () => use('download', { use: true, model: t.id }, t.name), false, !anyInUse && i === 0);
+        : button(speech?.downloadId === t.id && ['paused', 'interrupted'].includes(speech?.download?.state) ? 'Resume' : 'Download',
+          () => use('download', { use: true, model: t.id }, t.name), false, !anyInUse && i === 0);
       if (action.tagName === 'BUTTON') action.setAttribute('aria-label', `${action.textContent} ${t.name}`);
       const r = card(t.name, detail, [action], false);
       r.querySelector('.su-title').append(node('span', t.tag, 'su-tag'));

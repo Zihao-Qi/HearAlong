@@ -1,5 +1,6 @@
 import { OutputTruncated, TranscribeModel, setLogHandler } from 'transcribe-cpp';
 import { passOptions } from './pass-options.ts';
+import { readGguf } from './setup/gguf.ts';
 import { decodeChunk, readRecordingChunk, SAMPLE_RATE } from './audio.ts';
 import { transcribeRecovering, Truncated, untruncated } from './recovery.ts';
 import { capPass } from './word-ends.ts';
@@ -8,8 +9,12 @@ setLogHandler(() => {});
 let stopping = false;
 let busy = false;
 let model: TranscribeModel | undefined;
+let family = '';
 let controller: AbortController | undefined;
 let disconnectTimer: NodeJS.Timeout | undefined;
+type Result = { text: string; words: { text: string; t0Ms: number; t1Ms: number }[]; segments: { text: string; t0Ms: number; t1Ms: number }[] };
+const toPass = (pass: Result, part: Float32Array) => capPass({ text: pass.text.trim(), words: pass.words.map(w => ({ text: w.text, t0Ms: w.t0Ms, t1Ms: w.t1Ms })),
+  segments: pass.segments.map(s => ({ text: s.text, t0Ms: s.t0Ms, t1Ms: s.t1Ms })) }, (part.length / SAMPLE_RATE) * 1000);
 const send = (message: unknown) => { if (process.connected) process.send?.(message); };
 async function shutdown() {
   if (busy) return;
@@ -41,17 +46,20 @@ async function handleMessage(job: any) {
     const start = performance.now();
     const loaded = model;
     const signal = controller.signal;
-    const options = passOptions(loaded);
+    const options = passOptions(loaded, family);
     let timestampKind = 'none';
     const once = async (part: Float32Array) => {
       let pass;
       try { pass = await loaded.transcribe(part, { ...options, signal }); }
-      catch (error) { throw error instanceof OutputTruncated && !signal.aborted ? new Truncated(error.message) : error; }
+      catch (error) {
+        if (!(error instanceof OutputTruncated) || signal.aborted) throw error;
+        const partial = (error as { partialResult?: typeof pass }).partialResult;
+        throw new Truncated(error.message, partial ? toPass(partial, part) : undefined);
+      }
       if (pass.truncated && !pass.aborted) throw new Truncated('The recognizer stopped at its output limit.');
       if (pass.aborted || pass.truncated) throw new Error('The recognizer returned incomplete audio processing.');
       timestampKind = pass.timestampKind;
-      return capPass({ text: pass.text.trim(), words: pass.words.map(w => ({ text: w.text, t0Ms: w.t0Ms, t1Ms: w.t1Ms })),
-        segments: pass.segments.map(s => ({ text: s.text, t0Ms: s.t0Ms, t1Ms: s.t1Ms })) }, (part.length / SAMPLE_RATE) * 1000);
+      return toPass(pass, part);
     };
     const result = await transcribeRecovering(pcm, part => untruncated(part, once));
     send({ kind: 'result', id: job.id, result: {
@@ -81,6 +89,7 @@ process.on('disconnect', () => {
   // The parent has gone; idle shutdown runs now, or the active job's finally drains it.
   shutdown().catch(fail);
 });
+family = await readGguf(process.argv[2]).then(header => header.architecture, () => '');
 model = await TranscribeModel.load(process.argv[2]);
 if (stopping) await shutdown();
 else send({ kind: 'ready', backend: model.backend, capabilities: model.capabilities });

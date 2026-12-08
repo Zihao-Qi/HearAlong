@@ -1,9 +1,13 @@
 import type { TranscribeModel, TranscribeOptions } from 'transcribe-cpp';
 
-/** Per model: a multilingual model that detects language runs without one (auto); a model with a clean style drops fillers. */
-export function passOptions(model: Pick<TranscribeModel, 'capabilities' | 'supports'>): TranscribeOptions {
+/** Families run with auto language and a clean transcript (user decision 2026-12-07); every other model keeps a fixed language. */
+const AUTO_CLEAN_FAMILIES = new Set(['cohere_v2']);
+
+/** Per model: a chosen multilingual family that detects language runs without one (auto) and drops fillers (clean style). */
+export function passOptions(model: Pick<TranscribeModel, 'capabilities' | 'supports'>, family: string): TranscribeOptions {
   const { languages, supportsLanguageDetect } = model.capabilities;
-  const auto = languages.length > 1 && supportsLanguageDetect;
+  const chosen = AUTO_CLEAN_FAMILIES.has(family);
+  const auto = chosen && languages.length > 1 && supportsLanguageDetect;
   return { ...(auto ? {} : { language: languages.includes('en') || !languages.length ? 'en' : languages[0] }), timestamps: 'auto',
-    ...(model.supports('transcript_style') ? { transcriptStyle: 'clean' as const } : {}) };
+    ...(chosen && model.supports('transcript_style') ? { transcriptStyle: 'clean' as const } : {}) };
 }
