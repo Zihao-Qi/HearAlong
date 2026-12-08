@@ -3657,6 +3657,12 @@ function rejectButton(p, rowKey) {
 function okRow(p, resolved) {
   const row = el('div', undefined, `ok-row${resolved ? ' resolved' : ''}${resolved?.state === 'rejected' ? ' rejected' : ''}`);
   row.dataset.row = `proposal:${p.id}`;
+  // Answered: the row shrinks to its result and Undo for 15 s ("Added T-5 · Undo").
+  if (resolved) {
+    row.title = questionFor(p);
+    row.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); requestAnimationFrame(() => $('ok-rows').querySelector(`[data-focus="accept:${p.id}"], [data-focus="review:${p.id}"]`)?.focus()); }));
+    return row;
+  }
   // First line: the question. Second line, grey: the evidence (the words said and their time, or the note or file).
   const head = el('span', undefined, 'ok-head');
   head.append(textEl('span', questionFor(p), 'ok-question'));
@@ -3674,10 +3680,9 @@ function okRow(p, resolved) {
   const proposed = proposedText(p);
   const told = p.kind !== 'update' || p.changes.every(c => c.op === 'status' || c.op === 'addSource');
   if (!told || projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id)) row.append(textEl('span', proposed, 'ok-proposed'));
-  const stale = !resolved && isStale(p);
+  const stale = isStale(p);
   if (stale) row.append(staleLine(p));
-  if (!resolved && p.source.kind === 'agent') row.append(sourcePicker(p.id, 'The note itself', p.suggested));
-  if (resolved) { row.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); requestAnimationFrame(() => $('ok-rows').querySelector(`[data-focus="accept:${p.id}"], [data-focus="review:${p.id}"]`)?.focus()); })); return row; }
+  if (p.source.kind === 'agent') row.append(sourcePicker(p.id, 'The note itself', p.suggested));
   if (projectView.wordingOpen === p.id) row.append(wordingForm(p));
   const actions = el('div', undefined, 'ok-actions');
   if (stale) {
@@ -3821,7 +3826,8 @@ function editBlock(block) {
   }
   if (together) {
     row.append(resolvedActions({ id: key, summary: `${block.entries.length} changes in ${first.source.file}` }, together, async () => {
-      for (const { p } of block.entries) { const r = projectView.resolved.get(p.id); if (r) await undoResolution(p, r); }
+      // Only what this "to all" answered: a change answered on its own before keeps its own Undo.
+      for (const { p } of block.entries.filter(e => together.ids?.includes(e.p.id))) { const r = projectView.resolved.get(p.id); if (r) await undoResolution(p, r); }
       projectView.resolvedEdits.delete(block.capture);
       await refreshProject();
     }));
@@ -3837,7 +3843,7 @@ function editBlock(block) {
         try {
           const result = await post(`${projectBase()}/proposals/accept-all`, { requestId: requestId(), items });
           for (const p of pending) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], at: Date.now() });
-          projectView.resolvedEdits.set(block.capture, { state: 'accepted', at: Date.now() });
+          projectView.resolvedEdits.set(block.capture, { state: 'accepted', at: Date.now(), ids: pending.map(p => p.id) });
         } finally { await refreshProject(); }
         focusNextRow(key);
       });
@@ -3849,7 +3855,7 @@ function editBlock(block) {
       try {
         await post(`${projectBase()}/proposals/reject-all`, { ids: pending.map(p => p.id) });
         for (const p of pending) projectView.resolved.set(p.id, { proposal: p, state: 'rejected', at: Date.now() });
-        projectView.resolvedEdits.set(block.capture, { state: 'rejected', at: Date.now() });
+        projectView.resolvedEdits.set(block.capture, { state: 'rejected', at: Date.now(), ids: pending.map(p => p.id) });
       } finally { await refreshProject(); }
       focusNextRow(key);
     });

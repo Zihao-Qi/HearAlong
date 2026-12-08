@@ -198,6 +198,18 @@ export type AcceptSource = 'suggested' | 'original' | Extract<Source, { kind: 'c
 export type ProposalRunState = { id: string; project: string; meetingId: string; notesVersion: number | null; state: 'running' | 'done' | 'failed'; startedAt: number; finishedAt: number | null; error: string | null;
   summary: { auto: number; ok: number; skipped: number; retracted?: number; unhandled: number; dropped: string[]; brief?: string } | null };
 
+/** A change the user already made themselves (T-1 ticked, Q-2 answered, the same wording). */
+function alreadyDone(c: Change, items: Map<string, Item>): boolean {
+  if (c.op === 'create' || c.op === 'confirm' || c.op === 'addSource' || c.op === 'merge') return false;
+  const item = items.get(c.item);
+  if (!item) return false;
+  if (c.op === 'status') return item.status === c.to;
+  if (c.op === 'answer') return item.status === 'answered';
+  const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').replace(/\s+/g, ' ').trim() === (b ?? '').replace(/\s+/g, ' ').trim();
+  if (c.op === 'edit') return c.fields === undefined && (c.text === undefined || same(c.text, item.text)) && (c.owner === undefined || same(c.owner, item.owner));
+  return false;
+}
+
 export class Proposals {
   private store: MeetingStore;
   private memory: Memory;
@@ -225,7 +237,7 @@ export class Proposals {
         payload TEXT NOT NULL, status TEXT NOT NULL, createdAt INTEGER NOT NULL, resolvedAt INTEGER, batch TEXT);
       CREATE INDEX IF NOT EXISTS memory_proposals_project ON memory_proposals(project, status);
       -- What each source item led to, one row per effect (a note can give an automatic link and a change waiting for an OK):
-      -- ref is the batch (auto, undone), the proposal (proposed, accepted, rejected), or '' (skipped). A source with any row is handled.
+      -- ref is the batch (auto, undone), the proposal (proposed, accepted, rejected, withdrawn), or '' (skipped). A source with any row is handled.
       CREATE TABLE IF NOT EXISTS memory_effects (project TEXT NOT NULL, meetingId TEXT NOT NULL, sourceKey TEXT NOT NULL, ref TEXT NOT NULL, outcome TEXT NOT NULL,
         at INTEGER NOT NULL, PRIMARY KEY (project, meetingId, sourceKey, ref));
       CREATE INDEX IF NOT EXISTS memory_effects_ref ON memory_effects(project, ref);
@@ -352,6 +364,16 @@ export class Proposals {
       const answered = [...this.list(project, 'accepted'), ...this.list(project, 'rejected')].filter(a => a.meetingId === meetingId);
       const effect = (key: string, ref: string, outcome: string) =>
         this.store.db.prepare('INSERT OR REPLACE INTO memory_effects (project,meetingId,sourceKey,ref,outcome,at) VALUES (?,?,?,?,?,?)').run(project, meetingId, key, ref, outcome, now);
+      // A legacy item taken back just now (its note was reworded) cannot be "the same": the note is offered as new instead.
+      const gone = new Set(this.memory.items(project).filter(i => i.fields.reason === 'undone').map(i => i.id));
+      for (const [index, p] of plans.entries()) {
+        const target = p.kind === 'same' ? (p.changes[0] as { item: string }).item : null;
+        if (target && gone.has(target)) {
+          const type = this.memory.item(project, target)!.type;
+          plans[index] = { ...p, kind: 'new', flags: [], targets: {}, alternatives: [], summary: `New ${LABEL[type]}: ${p.sourceText}`,
+            changes: [{ op: 'create', type, text: p.sourceText, confirmed: false, source: p.source }] };
+        }
+      }
       for (const p of plans) {
         if (p.lane === 'none') { skipped++; effect(p.key, '', 'skipped'); continue; }
         // Rewritten notes are new sources: an item already linked to this meeting is not suggested again as "the same",
@@ -359,9 +381,8 @@ export class Proposals {
         if (p.kind === 'same') {
           const item = (p.changes[0] as { item: string }).item;
           const linked = this.memory.timeline(project, item).some(e => !e.undone && e.source?.kind === 'meeting' && e.source.meetingId === meetingId);
-          const target = this.memory.item(project, item);
           // Not news: how sure the model was, or the item's own status (the user closed it themselves).
-          const news = p.flags.filter(f => f !== 'AI unsure' && f !== `${item} is ${target?.status}`);
+          const news = p.flags.filter(f => f !== 'AI unsure' && !f.startsWith(`${item} is `));
           if (linked && (!news.length || answered.some(a => a.kind === 'same' && a.targets[item] !== undefined && news.every(f => a.flags.includes(f))))) {
             skipped++; effect(p.key, '', 'skipped'); continue;
           }
@@ -398,16 +419,7 @@ export class Proposals {
       if (c.op === 'merge') { const into = items.get(c.into); return !into || into.status === 'merged' || into.status === 'dropped' || into.fields.reason === 'undone'; }
       return false;
     };
-    // Already true: the user did it themselves.
-    const done = (c: Change): boolean => {
-      if (c.op === 'create' || c.op === 'confirm' || c.op === 'addSource' || c.op === 'merge') return false;
-      const item = items.get(c.item)!;
-      if (c.op === 'status') return item.status === c.to;
-      if (c.op === 'answer') return item.status === 'answered';
-      const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').replace(/\s+/g, ' ').trim() === (b ?? '').replace(/\s+/g, ' ').trim();
-      if (c.op === 'edit') return c.fields === undefined && (c.text === undefined || same(c.text, item.text)) && (c.owner === undefined || same(c.owner, item.owner));
-      return false;
-    };
+    const done = (c: Change) => alreadyDone(c, items);
     const now = this.options.clock();
     let withdrawn = 0;
     transaction(this.store.db, () => {
@@ -462,14 +474,16 @@ export class Proposals {
     if (this.closing) return;
     // One rewrite per project at a time: a later answer waits for the next one.
     if (this.briefBusy.has(project)) { this.briefSoon(project, meetingId); return; }
-    // A memory run of this project rewrites the brief itself when it ends.
+    // A memory run of this project rewrites the brief itself when it ends; if it fails, this rewrite is still owed.
     const runGoing = () => [...this.running.keys()].some(id => { try { return this.options.projectOf(id) === project; } catch { return false; } });
-    if (runGoing() || !this.briefDue(project)) return;
+    if (runGoing()) { this.briefSoon(project, meetingId); return; }
+    if (!this.briefDue(project)) return;
     const controller = new AbortController();
     this.briefControllers.add(controller);
     const work = this.briefLocked(project, async () => {
       await this.options.cooldowns?.wait('model', controller.signal);
-      if (runGoing() || this.closing) return;
+      if (this.closing) return;
+      if (runGoing()) { this.briefSoon(project, meetingId); return; }
       const ofProject = (() => { try { return meetingId !== null && this.options.projectOf(meetingId) === project; } catch { return false; } })(); // a deleted meeting
       const notes = ofProject ? await this.options.notesFor(meetingId!).catch(() => null) : null;
       const cwd = join(this.options.directory, 'scratch', 'memory', 'brief');
@@ -481,6 +495,8 @@ export class Proposals {
       if (!controller.signal.aborted) throw error;
     } finally { this.briefControllers.delete(controller); }
   }
+  /** A brief rewrite is scheduled or running: the installed app's server waits for it before stopping. */
+  briefPending() { return this.briefTimers.size > 0 || this.briefBusy.size > 0; }
   /** Runs one brief rewrite for the project, marked busy until it ends (call only when none is busy). */
   private briefLocked<T>(project: string, fn: () => Promise<T>): Promise<T> {
     const work = fn();
@@ -500,7 +516,8 @@ export class Proposals {
   }
 
   private async rewriteBrief(project: string, notes: NotesRecord | null, cwd: string, signal: AbortSignal): Promise<string> {
-    const asOf = this.options.clock();
+    // A millisecond early: a change in the same millisecond as this snapshot is not missed (at worst it is told twice).
+    const asOf = this.options.clock() - 1;
     const current = this.memory.brief(project);
     // Every change since the brief was written, whoever made it (pending ones are not facts yet).
     const items = new Map(this.memory.items(project).map(i => [i.id, i]));
@@ -589,9 +606,8 @@ export class Proposals {
       const picked = typeof options.source === 'object' ? options.source : options.source === 'suggested' && p.suggested?.kind === 'commit' ? p.suggested : null;
       const source: Source = picked ? { ...picked, from: p.source } : p.source;
       // A part the user already did by hand (T-1 ticked) is left out; the rest (a file edit's rewording) is recorded.
-      const now0 = new Map(this.memory.items(project).map(i => [i.id, i]));
-      const already = (c: Change) => (c.op === 'status' && now0.get(c.item)?.status === c.to) || (c.op === 'answer' && now0.get(c.item)?.status === 'answered');
-      const wanted = (options.changes ?? p.changes).filter(c => !already(c));
+      const current = new Map(this.memory.items(project).map(i => [i.id, i]));
+      const wanted = (options.changes ?? p.changes).filter(c => !alreadyDone(c, current));
       if (!wanted.length) throw fail(409, 'This was already done.');
       const changes = wanted.map(c => c.op === 'confirm' ? c : { ...c, ...(c.op === 'create' || c.op === 'addSource' ? { confirmed: true } : {}), source }) as Change[];
       const result = this.memory.apply(project, { requestId: options.requestId, actor: 'user', changes, expect: options.expect ?? p.targets });
@@ -613,8 +629,11 @@ export class Proposals {
     for (const id of ids) {
       try {
         const p = this.get(project, id);
-        // A flag (possible duplicate, a condition to check) is why a row waits for its own answer.
-        if (p.kind !== 'new' || p.flags.length) { skipped.push(id); continue; }
+        // A flag (possible duplicate, a condition to check) is why a row waits for its own answer; so is a duplicate that
+        // appeared after the suggestion was made (another meeting added the same item meanwhile).
+        const create = p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
+        const duplicate = create && this.memory.items(project).some(i => i.type === create.type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(create.text, i.text) >= 0.5);
+        if (p.kind !== 'new' || p.flags.length || duplicate) { skipped.push(id); continue; }
         const result = this.accept(project, id, { requestId: `${requestId}:${id}` });
         batches[id] = result.batch;
         const item = Object.values(result.created)[0];

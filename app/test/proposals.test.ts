@@ -356,6 +356,24 @@ test('regenerated notes: legacy automatic records of a gone note are taken back 
   } finally { await f.close(); }
 });
 
+test('a reworded note whose legacy item is taken back is offered as new, not lost; Add all new skips a duplicate added meanwhile', async () => {
+  const f = await fixture();
+  try {
+    const [s1] = sourcesFromNotes(notes('m1', 1, [note('actions', 'Count the wooden tokens.', 'a')]));
+    legacy(f, 'm1', s1.key, [{ op: 'create', type: 'todo', text: s1.text, confirmed: false, source: s1.source }]);
+    f.notesBy.set('m1', notes('m1', 2, [note('actions', 'Count all the wooden tokens.', 'a'), note('actions', 'Label the drawers.', 'b')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }, { source: 'S2', changes: [{ kind: 'new' }] }] });
+    const rerun = await f.run('m1');
+    assert.equal(rerun.summary!.retracted, 1);
+    const [counted, label] = f.proposals.list(P);
+    assert.deepEqual([counted.kind, counted.sourceText], ['new', 'Count all the wooden tokens.']);
+    // Another meeting's suggestion added "Label the drawers" meanwhile: the bulk add leaves this one for its own answer.
+    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Label the drawers', source: { kind: 'app' } }] });
+    const result = f.proposals.acceptEach(P, [counted.id, label.id], 'r1');
+    assert.deepEqual([Object.keys(result.batches), result.skipped], [[counted.id], [label.id]]);
+  } finally { await f.close(); }
+});
+
 test('rewritten notes: an item the user already linked to this meeting is not suggested again as the same', async () => {
   const f = await fixture();
   try {
@@ -418,6 +436,7 @@ test('a withdrawn suggestion stays withdrawn on a rerun; one change already done
     // Yes records the rewording; the tick the user already made is left out.
     f.proposals.accept(P, edit.id, { requestId: randomUUID(), expect: { 'T-1': f.memory.item(P, 'T-1')!.version } });
     assert.deepEqual([f.memory.item(P, 'T-1')!.status, f.memory.item(P, 'T-1')!.text], ['done', 'Ask Tamsin for the padlock serial numbers']);
+    assert.ok(!f.memory.timeline(P, 'T-1').some(e => e.op === 'status' && e.source?.kind === 'file'), 'the tick the user made is not recorded again');
     // All of it done by hand: withdrawn.
     f.proposals.propose(P, 'capture:c2', [{ key: 'k2', source, sourceText: 'x', section: null, kind: 'update', lane: 'ok', flags: [], alternatives: [], reason: '',
       changes: [{ op: 'edit', item: 'T-1', text: 'Ask Tamsin  for the padlock serial numbers ', source }], targets: { 'T-1': f.memory.item(P, 'T-1')!.version }, summary: 'reworded' }] as any, { capture: 'c2' });
@@ -436,7 +455,7 @@ test('a flagged "same" the user already answered for this meeting is not asked a
     assert.match(same.flags.join(), /48/, 'the number differs');
     f.proposals.accept(P, same.id, { requestId: randomUUID() });
     const result = f.proposals.acceptEach(P, fresh.map(p => p.id), 'r1');
-    assert.deepEqual(result.skipped, fresh.filter(p => p.flags.length).map(p => p.id));
+    assert.deepEqual(result.skipped, [fresh[1].id], 'once "Count the wooden tokens" is added, "…again" is a possible duplicate: its own answer');
     assert.throws(() => f.proposals.acceptEach(P, [fresh[0].id], ''), /request id/);
     f.notesBy.set('m2', notes('m2', 2, [note('actions', 'Pack 48 blank scorecards into every demo kit.', 'a')]));
     f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'same', target: 'T-1', sure: true }] }] });

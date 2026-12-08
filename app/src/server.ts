@@ -388,12 +388,13 @@ export async function startServer(options: {
     const notesJobs = startup.notes = new NotesJobs({ store, directory, runner: notesRunner, clock, glossaryFor, onSaved: id => afterNotes(id), cooldowns });
     // Memory proposals use sol with no tools (as notes); "Tell the project…" uses the quick model for a sentence.
     const proposals = startup.proposals = new Proposals(store, memory, { runner: notesRunner, briefRunner: notesRunner, directory, clock,
-      notesFor: id => notesJobs.forPrompt(id), projectOf: id => projects.projectOf(id), onChange: id => files.touch(id), cooldowns });
+      notesFor: id => notesJobs.forPrompt(id), projectOf: id => projects.projectOf(id), onChange: id => { files.resolveCaptures(id); files.touch(id); }, cooldowns });
     const tellRunner: NotesRunner | null = cloud && options.heavy !== null ? piNotesRunner(() => ai.require('quick')) : options.notes ?? null;
     // The memory files in each project's repo (§3.3, §6); the quick model reads agents' notes and guesses sources.
     const files: MemoryFiles = startup.files = new MemoryFiles(store, memory, proposals, { directory, clock, project: id => projects.get(id), projects: () => projects.list(),
       meetingTitle: id => { try { return store!.meeting(id).title; } catch { return 'a meeting'; } }, interpreter: tellRunner, guesser: tellRunner, log: message => console.warn(message) });
-    for (const project of projects.list()) files.touch(project.id, 0);
+    // Suggestions an earlier version left that are no longer possible or already done go before the first look.
+    for (const project of projects.list()) { proposals.withdrawStale(project.id); files.resolveCaptures(project.id); files.touch(project.id, 0); }
     const lastOpened = new Map<string, number>();
     /** The source an Accept records: 'suggested' (the guess), a commit the user picked from the repo (checked to exist), or the original. */
     const acceptSource = async (projectId: string, value: unknown): Promise<import('./proposals.ts').AcceptSource> => {
@@ -642,7 +643,7 @@ export async function startServer(options: {
     let seenPage = false;
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0);
+    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0) || Boolean(startup.proposals?.briefPending());
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
