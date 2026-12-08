@@ -251,7 +251,9 @@ export class MemoryFiles {
     if (!names || !names.length) return true;
     if ((await readMemoryFile(folder, 'README.md') ?? '').startsWith('# Project memory\n\nThis folder is written by the Meeting Research Assistant')) return true;
     const todos = await readMemoryFile(folder, 'todos.md');
-    return todos !== null && this.known(project.id, 'todos.md', hash(todos));
+    // An edit the app read and resolved (waiting to be rewritten) is still the app's file.
+    return todos !== null && (this.known(project.id, 'todos.md', hash(todos))
+      || Boolean(this.store.db.prepare("SELECT 1 FROM memory_captures WHERE project=? AND file='todos.md' AND hash=? AND status='regenerating'").get(project.id, hash(todos))));
   }
   private published(projectId: string, file: string) {
     return this.store.db.prepare('SELECT hash, content FROM memory_files WHERE project=? AND file=? AND current=1').get(projectId, file) as { hash: string; content: string } | undefined;

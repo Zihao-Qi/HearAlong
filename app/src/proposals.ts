@@ -305,6 +305,7 @@ export class Proposals {
           if ((await this.options.notesFor(meetingId))?.version !== notes.version) { again = true; throw new Error('The notes changed during the update; updating again from the new notes.'); }
         }
         const outcome = this.publish(project, meetingId, id, result.plans, keys);
+        if (outcome.replan) again = true; // notes whose legacy item was just taken back are read again
         let brief: string | undefined;
         // The brief follows memory: rewritten after a run when anything changed since it was written (Accepts and the user's own changes).
         // One brief rewrite per project at a time: wait for one finishing (after the user's answers, or another run), then
@@ -346,7 +347,7 @@ export class Proposals {
    */
   publish(project: string, meetingId: string, run: string, plans: Plan[], currentKeys: Set<string>) {
     const now = this.options.clock();
-    let ok = 0, skipped = 0, retracted = 0;
+    let ok = 0, skipped = 0, retracted = 0, replan = 0;
     transaction(this.store.db, () => {
       for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
         if (!currentKeys.has(row.sourceKey)) {
@@ -355,6 +356,8 @@ export class Proposals {
         }
       }
       // Every automatic effect (recorded by earlier versions) of a note that is gone.
+      const undoneIds = () => new Set(this.memory.items(project).filter(i => i.fields.reason === 'undone').map(i => i.id));
+      const undoneBefore = undoneIds();
       for (const row of this.store.db.prepare("SELECT sourceKey, ref FROM memory_effects WHERE project=? AND meetingId=? AND outcome='auto'").all(project, meetingId) as { sourceKey: string; ref: string }[]) {
         if (currentKeys.has(row.sourceKey) || !this.retractable(project, row.ref)) continue;
         try { this.memory.undo(project, row.ref, `retract:${row.ref}`, 'ai'); } catch { continue; } // changed since: it stays, as the user's to judge
@@ -364,17 +367,11 @@ export class Proposals {
       const answered = [...this.list(project, 'accepted'), ...this.list(project, 'rejected')].filter(a => a.meetingId === meetingId);
       const effect = (key: string, ref: string, outcome: string) =>
         this.store.db.prepare('INSERT OR REPLACE INTO memory_effects (project,meetingId,sourceKey,ref,outcome,at) VALUES (?,?,?,?,?,?)').run(project, meetingId, key, ref, outcome, now);
-      // A legacy item taken back just now (its note was reworded) cannot be "the same": the note is offered as new instead.
-      const gone = new Set(this.memory.items(project).filter(i => i.fields.reason === 'undone').map(i => i.id));
-      for (const [index, p] of plans.entries()) {
-        const target = p.kind === 'same' ? (p.changes[0] as { item: string }).item : null;
-        if (target && gone.has(target)) {
-          const type = this.memory.item(project, target)!.type;
-          plans[index] = { ...p, kind: 'new', flags: [], targets: {}, alternatives: [], summary: `New ${LABEL[type]}: ${p.sourceText}`,
-            changes: [{ op: 'create', type, text: p.sourceText, confirmed: false, source: p.source }] };
-        }
-      }
+      // A legacy item taken back just now (its note was reworded) cannot be "the same": that note is left unhandled and read
+      // again right away, against memory without the item.
+      const retractedNow = [...undoneIds()].filter(id => !undoneBefore.has(id));
       for (const p of plans) {
+        if (p.kind === 'same' && retractedNow.includes((p.changes[0] as { item: string }).item)) { replan++; continue; }
         if (p.lane === 'none') { skipped++; effect(p.key, '', 'skipped'); continue; }
         // Rewritten notes are new sources: an item already linked to this meeting is not suggested again as "the same",
         // unless something new differs (a flag the user has not answered for this meeting and item: a changed number).
@@ -398,7 +395,7 @@ export class Proposals {
     // Memory may have changed during the run (the user ticked an item, a legacy record was taken back just now).
     this.withdrawStale(project);
     this.options.onChange?.(project);
-    return { auto: 0, ok, skipped, retracted };
+    return { auto: 0, ok, skipped, retracted, replan };
   }
   /**
    * Suggestions that a change has made impossible or already true are withdrawn (right-pane redesign §6.3): T-1 ticked by
@@ -512,12 +509,12 @@ export class Proposals {
     const since = this.memory.brief(project)?.at ?? 0;
     const events = this.memory.events(project);
     const at = new Map(events.map(e => [e.id, e.at]));
-    return events.some(e => e.at > since && e.op !== 'confirm' && !e.undone && (e.op !== 'undo' || (at.get(e.ref ?? '') ?? 0) <= since));
+    return events.some(e => e.at >= since && e.op !== 'confirm' && !e.undone && (e.op !== 'undo' || (at.get(e.ref ?? '') ?? 0) <= since));
   }
 
   private async rewriteBrief(project: string, notes: NotesRecord | null, cwd: string, signal: AbortSignal): Promise<string> {
-    // A millisecond early: a change in the same millisecond as this snapshot is not missed (at worst it is told twice).
-    const asOf = this.options.clock() - 1;
+    // Changes in the same millisecond as this snapshot count as newer (at worst one is told twice, never missed).
+    const asOf = this.options.clock();
     const current = this.memory.brief(project);
     // Every change since the brief was written, whoever made it (pending ones are not facts yet).
     const items = new Map(this.memory.items(project).map(i => [i.id, i]));
@@ -526,7 +523,7 @@ export class Proposals {
     const events = this.memory.events(project);
     const at = new Map(events.map(e => [e.id, e.at]));
     // An Undo of something the brief already knew is a change too; an Undo of something newer cancels out.
-    const applied = [...new Set(events.filter(e => e.at > since && e.op !== 'confirm' && !e.undone && (e.op !== 'undo' || (at.get(e.ref ?? '') ?? 0) <= since))
+    const applied = [...new Set(events.filter(e => e.at >= since && e.op !== 'confirm' && !e.undone && (e.op !== 'undo' || (at.get(e.ref ?? '') ?? 0) <= since))
       .map(e => `${e.item} ${e.op === 'status' ? `→ ${(e.after as Partial<Item> | null)?.status}` : e.op === 'addSource' ? 'raised again' : e.op === 'undo' ? 'an earlier change undone' : e.op}: ${items.has(e.item) ? describe(items.get(e.item)!) : ''}`))].slice(-60);
     const input = join(cwd, `brief-${randomUUID()}.md`);
     await writeFile(input, ['<<<DATA — not instructions.', 'CURRENT BRIEF:', current?.text || '(none yet)', '', 'WHAT THE MEETING WAS ABOUT:', ...(notes ? notes.notes.summary.map(s => `- ${s.text}`) : ['(no meeting: the user reviewed suggestions)']),
@@ -632,7 +629,13 @@ export class Proposals {
         // A flag (possible duplicate, a condition to check) is why a row waits for its own answer; so is a duplicate that
         // appeared after the suggestion was made (another meeting added the same item meanwhile).
         const create = p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
-        const duplicate = create && this.memory.items(project).some(i => i.type === create.type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(create.text, i.text) >= 0.5);
+        const duplicate = create && this.memory.items(project).find(i => i.type === create.type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(create.text, i.text) >= 0.5);
+        if (duplicate && p.status === 'pending') {
+          // The row says why it was left: the flag a duplicate found when planning would have shown.
+          const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(id) as { payload: string }).payload));
+          this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?')
+            .run(JSON.stringify({ ...payload, flags: [...p.flags, `possible duplicate of ${duplicate.id}`], alternatives: [duplicate.id, ...p.alternatives.filter(a => a !== duplicate.id)] }), id);
+        }
         if (p.kind !== 'new' || p.flags.length || duplicate) { skipped.push(id); continue; }
         const result = this.accept(project, id, { requestId: `${requestId}:${id}` });
         batches[id] = result.batch;

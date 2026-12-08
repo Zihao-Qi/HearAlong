@@ -3418,7 +3418,10 @@ function renderNeedsOk() {
     section.append(head, list);
     return section;
   });
+  const hadFocus = $('ok-rows').contains(document.activeElement);
   keepFocus($('ok-rows'), () => $('ok-rows').replaceChildren(...sections));
+  // The focused Undo expired: focus goes to a row still waiting, else to the suggestions line.
+  if (hadFocus && open && !$('ok-rows').contains(document.activeElement)) ($('ok-rows').querySelector('[data-row] .button.primary') ?? toggle).focus();
   if (projectView.resolved.size || projectView.resolvedEdits.size) setTimeout(() => { if (projectView.data === d) renderNeedsOk(); }, RESOLVED_MS + 100);
 }
 async function addAllNew(list) {
@@ -3806,7 +3809,7 @@ function editBlock(block) {
     const stale = !resolved && isStale(p);
     if (stale) change.append(staleLine(p));
     // Resolved together: the block shows the result once, below.
-    if (resolved && !together) change.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); }));
+    if (resolved && !together?.ids?.includes(p.id)) change.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); }));
     else if (!resolved) {
       const actions = el('div', undefined, 'ok-actions');
       if (stale) {
@@ -3825,7 +3828,7 @@ function editBlock(block) {
     row.append(change);
   }
   if (together) {
-    row.append(resolvedActions({ id: key, summary: `${block.entries.length} changes in ${first.source.file}` }, together, async () => {
+    row.append(resolvedActions({ id: key, summary: `${together.ids?.length ?? block.entries.length} changes in ${first.source.file}` }, together, async () => {
       // Only what this "to all" answered: a change answered on its own before keeps its own Undo.
       for (const { p } of block.entries.filter(e => together.ids?.includes(e.p.id))) { const r = projectView.resolved.get(p.id); if (r) await undoResolution(p, r); }
       projectView.resolvedEdits.delete(block.capture);
