@@ -109,10 +109,10 @@ try {
     assert.deepEqual(seen, [], 'the empty text was on screen');
   });
 
-  await check('Investigate and Check claim without materials: the reason shows on the card, naming Add materials', async () => {
+  await check('Investigate and Check without materials: the reason shows on the card, naming Add materials', async () => {
     await card('question').getByRole('button', { name: 'Investigate' }).click();
     await card('question').locator('.inline-error').filter({ hasText: 'use Add materials next to the meeting name' }).waitFor();
-    await card('claim').getByRole('button', { name: 'Check claim' }).click();
+    await card('claim').getByRole('button', { name: 'Check', exact: true }).click();
     await card('claim').locator('.inline-error').filter({ hasText: 'use Add materials' }).waitFor();
   });
 

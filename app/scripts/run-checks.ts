@@ -147,7 +147,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'progress-fix2': 8, 'echo-page': 7, 'app-check': 7, 'audio-retention': 5,
   'transcript-resize': 8, // added later: about 3 s locally, not yet a CI mean
   'sidebar-fixes': 20, // added later: about 15 s locally, not yet a CI mean
-  'item-links': 30, // added later: about 15 s locally, not yet a CI mean
+  'item-links': 45, // added later: about 25 s locally (cards, checklist), not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
 export const expectedSeconds = (name: string) => Object.hasOwn(EXPECTED_SECONDS, name) ? EXPECTED_SECONDS[name] : DEFAULT_SECONDS;

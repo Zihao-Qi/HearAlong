@@ -2,7 +2,8 @@
 // meeting's Board cards (scripted), a confirmed project item linked to a bullet and its card, and a waiting suggestion whose
 // bullet is a Board card. Checked at 1280 and 390 px: the card and the bullet carry the item's tag; a tag opens Project with the
 // item outlined and focused; the suggestion names its Board card, and that time opens the Board at the card; every tag and time
-// is a 44 px target; no console errors.
+// is a 44 px target; small Board cards (no quote; the text jumps to its line); the after-meeting checklist (where it sits, its
+// lines, "N to review" opening the suggestions, folding when all is done); no count on the Project tab; no console errors.
 // Usage: node --experimental-strip-types scripts/item-links-check.ts [outDir]
 import './check-env.ts';
 import { randomUUID } from 'node:crypto';
@@ -175,10 +176,66 @@ try {
       await page.locator('#ok-rows [data-row^="proposal:"] [data-focus^="accept:"]').first().waitFor({ timeout: 10_000 });
       await tab('board').click();
       check(`${t}: after Undo the tag is gone`, await actionTag.waitFor({ state: 'detached', timeout: 10_000 }).then(() => true, () => false));
+      // Small cards (§7): no quote; the text is a 44 px button that jumps to its line in the transcript.
+      await tab('board').click();
+      const jump = page.locator('[data-card="card-action"] .card-jump');
+      await sized(page, `${t}: card text`, jump);
+      check(`${t}: Board cards show no quote and no stage label`, await page.locator('#board-cards .board-card .note-quote, #board-cards .board-card .action-state').count() === 0);
+      await page.screenshot({ path: join(out, `cards-${size.name}.png`) });
+      await jump.click();
+      check(`${t}: the card text jumps to its line`, await page.locator('#transcript span.cited', { hasText: 'order two spare sensors' }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+        && (!compact || await page.locator('#ctab-live[aria-selected="true"]').count() === 1));
+      // The checklist (§7): above the tabs, or at the top of the Board tab when compact; Notes done, Project counting what waits.
+      await tab('board').click();
+      const list = page.locator('#after-meeting');
+      await list.waitFor({ timeout: 10_000 });
+      const placed = await page.evaluate(narrow => {
+        const box = document.getElementById('after-meeting')!;
+        return narrow ? box.parentElement?.id === 'board-panel' && box.parentElement.firstElementChild === box
+          : box.parentElement?.id === 'board-pane' && box.nextElementSibling?.classList.contains('pane-head') === true;
+      }, compact);
+      const rows = await list.locator('.checklist-row').evaluateAll(nodes => nodes.map(n => `${(n as HTMLElement).dataset.step}:${n.querySelector('.checklist-note, .button')?.textContent}`));
+      check(`${t}: the checklist sits ${compact ? 'at the top of the Board tab' : 'above the tabs'} with Notes done and Project to review`, placed
+        && JSON.stringify(rows) === JSON.stringify(['notes:done', 'project:1 to review']), JSON.stringify([placed, rows]));
+      check(`${t}: the Project tab shows no count`, await page.locator('#project-badge:not([hidden]), #cproject-badge:not([hidden])').count() === 0);
+      const edges = await page.evaluate(() => {
+        const box = document.getElementById('after-meeting')!.getBoundingClientRect(), card = document.querySelector('#board-cards .board-card')!.getBoundingClientRect();
+        return [Math.round(box.left - card.left), Math.round(box.right - card.right)];
+      });
+      check(`${t}: the checklist lines up with the cards`, edges.every(d => Math.abs(d) <= 1), JSON.stringify(edges));
+      await page.screenshot({ path: join(out, `checklist-${size.name}.png`) });
+      await sized(page, `${t}: checklist label`, list.locator('.checklist-label').first());
+      await list.locator('[data-step="project"] .button').click();
+      check(`${t}: "to review" opens the suggestions in Project`, await page.locator(compact ? '#ctab-project[aria-selected="true"]' : '#tab-project[aria-selected="true"]').count() === 1
+        && await page.locator('#ok-rows').isVisible());
+      if (!compact) {
+        await page.locator('#after-meeting [data-step="notes"] .checklist-label').click();
+        check(`${t}: a checklist label opens its tab`, await page.locator('#tab-notes[aria-selected="true"]').count() === 1);
+      }
       check(`${t}: no console errors`, errors.length === 0, errors.join(' | '));
     } catch (error) {
       check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
       await page.screenshot({ path: join(out, `error-${size.name}.png`) }).catch(() => {});
+    } finally { await context.close(); }
+  }
+  // All done: the checklist folds to one grey line, which unfolds.
+  for (const p of (await call(`/api/projects/${project.id}/proposals`)).proposals) await call(`/api/projects/${project.id}/proposals/${p.id}/reject`, 'POST', {});
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); }, meetingId);
+    const page = await context.newPage();
+    try {
+      await page.goto(app.url);
+      const folded = page.locator('#after-meeting .checklist-folded');
+      const ok = await folded.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check('all done: the checklist folds to "After the meeting · all done ›"', ok && (await folded.innerText()).trim() === 'After the meeting · all done ›');
+      if (ok) {
+        await sized(page, 'the folded checklist', folded);
+        await page.screenshot({ path: join(out, 'checklist-folded.png') });
+        await folded.click();
+        const rows = await page.locator('#after-meeting .checklist-row').evaluateAll(nodes => nodes.map(n => `${(n as HTMLElement).dataset.step}:${n.querySelector('.checklist-note, .button')?.textContent}`));
+        check('all done: unfolded, every line is done or reviewed', JSON.stringify(rows) === JSON.stringify(['notes:done', 'project:reviewed']), JSON.stringify(rows));
+      }
     } finally { await context.close(); }
   }
 } finally {

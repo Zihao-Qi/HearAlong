@@ -442,6 +442,7 @@ async function refreshDetail() {
     }
     renderMeetingChip();
     renderStatusDot();
+    renderChecklist();
     $('query').closest('.row').hidden = !data.materials.length;
     $('search-results').hidden = !data.materials.length;
     $('material-scope').hidden = !data.project;
@@ -676,6 +677,7 @@ function applyLayout() {
   if (compact && sort.parentElement !== document.querySelector('.board-bar')) document.querySelector('.board-bar').prepend(sort);
   if (!compact && sort.parentElement === document.querySelector('.board-bar')) document.querySelector('.board-pane .pane-head').append(sort);
   syncPaneTools();
+  placeChecklist();
   if (changed) { closeNotesMenu(notesHadFocus); plansView?.closeMenu(); plansView?.render(); }
   if (!compact) clampBoard();
   if (compact) {
@@ -1140,6 +1142,7 @@ async function refreshNotes() {
     const unchanged = notesView.owner === owner && notesView.signature === signature;
     notesView.owner = owner;
     notesView.data = data; // always the latest answer, even when nothing needs redrawing
+    renderChecklist();
     if (unchanged) { applyNoteTags(data.tags); return; }
     notesView.signature = signature;
     renderNotes(data, owner);
@@ -1714,29 +1717,22 @@ function boardCard(card, owner) {
   const node = el('article', undefined, `note board-card type-${card.type}${card.dismissed ? ' dismissed' : ''}${boardView.unread.has(card.id) ? ' unread' : ''}`);
   node.dataset.card = card.id;
   node.tabIndex = -1;
+  // Small cards (right-pane redesign §7): type and time, tags on the right; then the text, which jumps to the moment, and one action.
   const head = el('div', undefined, 'action-head');
   const meeting = ['decision', 'action', 'other'].includes(card.type);
   // The type says where it comes from (decisions, actions and other matters were said; questions and claims are suggested).
   const tag = el('span', TYPE_LABELS[card.type], 'tag');
-  tag.title = (meeting ? 'Something the participants said or settled.' : 'The quick model thinks this is worth a look.') + ' The card text is an AI summary; the quote is what was said.';
-  head.append(tag);
-  const stage = stageOf(card);
-  if (!meeting) head.append(el('span', STAGE_LABELS[stage], 'muted small action-state'));
-  else head.append(el('span', '', 'action-state'));
+  tag.title = (meeting ? 'Something the participants said or settled.' : 'The quick model thinks this is worth a look.') + ' The card text is an AI summary; it jumps to what was said.';
+  head.append(tag, el('span', stamp(card.firstMs), 'card-when'));
   if (card.confidence === 'low') head.append(el('span', 'low confidence', 'badge warn'));
   if (card.auto) head.append(el('span', { reserved: 'Auto · starting', submitted: 'Auto', uncertain: 'Auto attempt interrupted', refused: 'Auto not run' }[card.auto.state], 'badge auto'));
   const latest = cardJobs(card).at(-1);
   if (latest?.state === 'done' && latest.result) head.append(checkPill(latest.result));
   // The project items a confirmed link recorded this card with ("T-2", "Q-1 answered"); they open the item in Project.
   const tags = boardTagsShown() ? boardView.data?.tags?.[card.id] ?? [] : [];
-  if (tags.length) {
-    const box = el('span', undefined, 'card-tags');
-    for (const t of tags) box.append(itemTag(t, `card-tag:${card.id}:${t.id}`, '', boardView.data.tagsProject ?? null));
-    head.append(box);
-  }
-  const chip = el('button', stamp(card.firstMs), 'cite card-time');
-  chip.setAttribute('aria-label', `Go to ${stamp(card.firstMs)} in the transcript`);
-  chip.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, card.occurrences[0].lines[0].id); };
+  const box = el('span', undefined, 'card-tags'); // also the spacer that puts the tags and ✕ on the right
+  for (const t of tags) box.append(itemTag(t, `card-tag:${card.id}:${t.id}`, '', boardView.data.tagsProject ?? null));
+  head.append(box);
   const dismiss = el('button', card.dismissed ? 'Restore' : '✕', card.dismissed ? 'link-button' : 'dismiss');
   dismiss.title = card.dismissed ? 'Show this card again' : 'Dismiss this card (you can undo)';
   if (!card.dismissed) dismiss.setAttribute('aria-label', 'Dismiss this card');
@@ -1746,7 +1742,7 @@ function boardCard(card, owner) {
     if (!card.dismissed) boardView.undo.set(card.id, Date.now() + 15000);
     await refreshBoard();
   });
-  head.append(chip, dismiss);
+  head.append(dismiss);
   node.append(head);
   if (boardView.undo.has(card.id) && card.dismissed) {
     const bar = el('div', undefined, 'undo-bar');
@@ -1756,15 +1752,19 @@ function boardCard(card, owner) {
     node.append(bar);
     return node;
   }
-  node.append(el('p', card.text, 'card-text'));
   const occ = card.occurrences[0];
-  const quote = el('blockquote', `“${occ.quote}”`, 'note-quote selection-quote');
-  if (occ.matched === 'original') quote.append(el('span', ' as originally heard', 'muted'));
-  node.append(quote);
-  if (card.occurrences.length > 1) node.append(el('p', `Raised again ${card.occurrences.length - 1}× (${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')})`, 'muted small'));
-  const controls = el('div', undefined, 'row action-controls');
+  const line = el('div', undefined, 'card-line');
+  const jump = el('button', card.text, 'card-jump');
+  jump.type = 'button';
+  jump.setAttribute('aria-label', `${card.text} — go to ${stamp(card.firstMs)} in the transcript`);
+  // What was said is in the transcript the text jumps to; a card raised again says when, on hover.
+  jump.title = card.occurrences.length > 1 ? `Raised again at ${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')}` : '';
+  jump.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, occ.lines[0].id); };
+  line.append(jump);
+  node.append(line);
+  const controls = line; // the one action sits beside the text
   // A non-project question runs a web lookup: no button while web lookups are off (the selection menu hides Look up too).
-  const plan = card.type === 'question' ? (card.nonProject ? (actionsView.web === true ? 'Look up' : null) : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check claim' : null;
+  const plan = card.type === 'question' ? (card.nonProject ? (actionsView.web === true ? 'Look up' : null) : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check' : null;
   if (plan && !(latest && (latest.state === 'queued' || latest.state === 'running'))) {
     const go = el('button', latest ? `${plan} again` : plan, 'button small-button primary-light');
     go.onclick = guarded(async () => {
@@ -1791,10 +1791,10 @@ function boardCard(card, owner) {
     input.dataset.key = `ask-${card.id}`;
     form.onsubmit = guarded(async event => { event.preventDefault(); await startAction('other', cardSelection(card, owner), input.value, card.id); resetSent(input, prompt, card.id); await refreshBoard(); });
     controls.append(ask);
-    node.append(controls, form);
+    node.append(form);
   } else if (card.type === 'other') {
     node.append(lookIntoIt({ text: card.text, quote: occ.quote, cites: occ.lines.map(l => l.id) }, owner, card.id));
-  } else node.append(controls);
+  }
   if (card.auto?.state === 'uncertain') node.append(el('p', 'The automatic answer was interrupted (server restart); use Investigate to run it again.', 'muted small'));
   if (latest) {
     const holder = el('div', undefined, 'card-answer');
@@ -3378,13 +3378,12 @@ function deletedMeetingChanges(item) {
     || info?.unconfirmed.some(u => deletedMeeting(u.meetingId)));
 }
 const fromThisMeeting = item => Boolean(projectView.data?.info[item.id]?.meetings.includes(changesMeeting()) || deletedMeetingChanges(item));
+/**
+ * The Project tab has no count (right-pane redesign §7): the after-meeting checklist's "N to review" points at this meeting's
+ * suggestions, and the grey line inside Project counts them all.
+ */
 function updateProjectBadge() {
-  const d = projectView.data;
-  // What needs a decision; an agent's note that led to nothing does not.
-  const count = projectView.project && d ? pendingCount(d) : 0;
-  for (const badge of [$('project-badge'), $('cproject-badge')]) { badge.hidden = !count; badge.textContent = String(count); badge.title = `${count} suggestion(s)`; }
-  $('ctab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
-  $('tab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
+  for (const badge of [$('project-badge'), $('cproject-badge')]) badge.hidden = true;
 }
 $('project-filter').onchange = () => { projectView.filter = $('project-filter').value; renderProject(); };
 
@@ -3418,6 +3417,98 @@ function renderProject() {
   renderNeedsOk();
   renderBrief();
   renderMemoryLists();
+  renderChecklist();
+}
+
+// ---------- After the meeting (right-pane redesign §7) ----------
+/** Unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
+const checklistView = { unfolded: new Set(), signature: null };
+/** Only once nothing is recording, for a meeting with audio. */
+function checklistShown() {
+  return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length) && !(capture || requestingMic || status?.recordingAnywhere);
+}
+/** Wide: above the tabs; compact (< 900 px): at the top of the Board tab. */
+function placeChecklist() {
+  const box = $('after-meeting');
+  const host = layoutView.compact ? $('board-panel') : $('board-pane');
+  if (box.parentElement !== host) host.insertBefore(box, layoutView.compact ? host.firstElementChild : document.querySelector('#board-pane > .pane-head'));
+}
+/** Notes, then Project (project meetings), then Plans: what is done, running, or one button to do next. */
+function checklistSteps() {
+  const notes = notesView.owner === meetingId ? notesView.data : null;
+  const written = Boolean(notes?.notes);
+  const steps = [];
+  const writing = notes?.job?.state === 'running' || notes?.job?.state === 'queued';
+  steps.push({ id: 'notes', label: 'Notes', ...(writing ? { note: 'writing…' } : written ? { note: 'done', done: true }
+    : notes ? { button: 'Write', primary: true, disabled: $('write-notes').disabled, run: async () => $('write-notes').click() } : { note: '' }) });
+  if (projectView.project) {
+    const d = projectView.data, run = projectView.run;
+    const waiting = d ? d.proposals.filter(p => meetingOf(p) === meetingId).length : 0;
+    // Notes that have not been read for this project yet (moved in after them, or written while recording): today's
+    // "Update memory from this meeting's notes", offered here.
+    const unread = written && run?.state !== 'running' && (!run || run.state === 'failed' || (run.notesVersion ?? 0) < notes.notes.version);
+    // What waits for an answer comes first; then notes not yet read for this project.
+    steps.push({ id: 'project', label: 'Project', ...(!written ? { note: 'after notes' } : !d ? { note: '' } : run?.state === 'running' ? { note: 'reviewing…' }
+      : waiting ? { button: `${waiting} to review`, run: async () => { projectView.suggOpen = true; openPane('project'); renderNeedsOk(); } }
+      : unread ? { button: 'Review for this project', run: async () => { await post(`${base()}/memory/update`, {}); await refreshProject(); } }
+      : { note: 'reviewed', done: true }) });
+  }
+  const plans = plansView?.owner === meetingId ? plansView.data : null;
+  // Plans off (no AI models): no line, as there is nothing to start.
+  if (!plans || plans.enabled) {
+    const active = plans?.run?.state === 'waiting' || plans?.run?.state === 'running';
+    steps.push({ id: 'plans', label: 'Plans', ...(!written ? { note: 'after notes' } : active ? { note: 'planning…' } : plans?.current ? { note: 'done', done: true }
+      : plans ? { button: 'Start', run: async () => { await plansView.start(); renderChecklist(); } } : { note: '' }) });
+  }
+  return steps;
+}
+function renderChecklist() {
+  const box = $('after-meeting');
+  const shown = checklistShown();
+  const steps = shown ? checklistSteps() : [];
+  const allDone = steps.length > 0 && steps.every(s => s.done);
+  const open = !allDone || checklistView.unfolded.has(meetingId);
+  const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary])]);
+  if (signature === checklistView.signature) return;
+  checklistView.signature = signature;
+  box.hidden = !shown;
+  box.classList.toggle('folded', shown && !open);
+  keepFocus(box, () => {
+    box.replaceChildren();
+    if (!shown) return;
+    if (!open) {
+      const unfold = focusKey(el('button', 'After the meeting · all done ›', 'link-button checklist-folded'), 'checklist:unfold');
+      unfold.setAttribute('aria-expanded', 'false');
+      unfold.onclick = () => { checklistView.unfolded.add(meetingId); renderChecklist(); };
+      box.append(unfold);
+      return;
+    }
+    const head = el('div', undefined, 'checklist-head');
+    head.append(el('h3', 'After the meeting', 'checklist-title'));
+    if (allDone) {
+      const fold = focusKey(el('button', 'Fold', 'link-button'), 'checklist:fold');
+      fold.setAttribute('aria-expanded', 'true');
+      fold.onclick = () => { checklistView.unfolded.delete(meetingId); renderChecklist(); };
+      head.append(fold);
+    }
+    box.append(head);
+    for (const step of steps) {
+      const row = el('div', undefined, 'checklist-row');
+      row.dataset.step = step.id;
+      // The label opens its tab.
+      const label = focusKey(el('button', step.label, 'checklist-label'), `checklist:${step.id}`);
+      label.setAttribute('aria-label', `Open ${step.label}`);
+      label.onclick = () => openPane(step.id);
+      row.append(label);
+      if (step.button) {
+        const act = focusKey(el('button', step.button, `button small-button${step.primary ? ' primary' : ''}`), `checklist:${step.id}:act`);
+        act.disabled = Boolean(step.disabled);
+        act.onclick = guarded(step.run);
+        row.append(act);
+      } else if (step.note) row.append(el('span', step.note, 'muted small checklist-note'));
+      box.append(row);
+    }
+  });
 }
 
 /** Capture before any synchronous rebuild (including card replacements), then restore only focus lost by that rebuild. */
@@ -4786,6 +4877,7 @@ try {
       openSettings: name => openSettings(name),
       openItem: (id, project) => void openItem(id, project),
       onPublished: () => { if (projectView.project) void refreshProject(); },
+      onData: () => renderChecklist(),
       log,
     },
   });
@@ -4823,8 +4915,11 @@ startPageSession(refreshStatus);
 setInterval(refreshDetail, 3000);
 // Notes poll while the tab is open, or while a job runs (so the button state is right when the tab opens).
 setInterval(() => {
-  if (['notes', 'plans'].includes(notesView.tab) || notesView.data?.job?.state === 'running') void refreshNotes();
-  if (notesView.tab === 'plans') void plansView?.refresh();
+  const after = checklistShown();
+  // The checklist needs this meeting's notes and plans even with their tabs closed; while either runs it follows it.
+  if (['notes', 'plans'].includes(notesView.tab) || notesView.data?.job?.state === 'running' || (after && notesView.owner !== meetingId)) void refreshNotes();
+  if (notesView.tab === 'plans' || (after && (plansView?.owner !== meetingId || ['waiting', 'running'].includes(plansView?.data?.run?.state)))) void plansView?.refresh();
+  renderChecklist();
 }, 3000);
 // The board polls every 3 s (a local read; the quick model runs on the server's own schedule).
 setInterval(() => { void refreshBoard(); }, 3000);
