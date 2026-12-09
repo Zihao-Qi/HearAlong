@@ -3836,6 +3836,7 @@ function editBlock(block) {
       // A change edited since cannot be undone; the others still are, and the first problem is shown afterwards.
       // What to undo is taken at the click: the 15 s window may close while the requests run.
       const answered = block.entries.filter(e => together.ids?.includes(e.p.id)).map(e => [e.p, projectView.resolved.get(e.p.id)]).filter(([, r]) => r);
+      const { check } = projectAccess(first);
       let problem = null;
       try {
         for (const [p, r] of answered) {
@@ -3847,8 +3848,14 @@ function editBlock(block) {
         // The row is rebuilt by the refresh, so the problem is kept with the group and shown there while it is shown;
         // it is also in Activity. (Nothing is put back into the view: the user may have switched project meanwhile.)
         together.error = problem?.message ?? null;
-        if (!problem) projectView.resolvedEdits.delete(block.capture);
-      } finally { await refreshProject(); }
+        // Only this group's entry: a newer answer to the same edit keeps its own Undo.
+        if (!problem && projectView.resolvedEdits.get(block.capture) === together) projectView.resolvedEdits.delete(block.capture);
+      } finally {
+        // The project changed meanwhile: its view is not this one's to refresh.
+        let current = true;
+        try { check(); } catch { current = false; }
+        if (current) await refreshProject();
+      }
       if (problem) throw problem;
     }));
   } else if (!single && pending.length > 1) {
