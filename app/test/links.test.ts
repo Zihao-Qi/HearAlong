@@ -140,3 +140,14 @@ test('a plan from earlier notes never takes a tag another old bullet carried to 
     assert.deepEqual(planTags(v3, 1, [cable], f.context(v3)).map(t => t.id), ['T-1', 'T-2']);
   } finally { await f.close(); }
 });
+
+test('two separate bullets that share a line never lend each other their links', async () => {
+  const f = await fixture();
+  try {
+    // v1 and v2 both keep "Order the cable" and "Book the room" apart, each citing the same line; only the cable is linked, on v2.
+    f.apply([{ op: 'create', type: 'todo', text: 'Order the cable', confirmed: true, source: from(2, 'actions', 0, ['s1']) }]);
+    const v2 = notes(2, [{ text: 'Order the cable.', cites: ['s1'] }, { text: 'Book the room.', cites: ['s1'] }]);
+    assert.deepEqual(f.tags(v2), { 'actions:0': [{ id: 'T-1', label: 'T-1' }] });
+    assert.deepEqual(planTags(v2, 1, [{ section: 'actions', text: 'Book the room.', index: 1, cites: ['s1'] }], f.context(v2)), []);
+  } finally { await f.close(); }
+});

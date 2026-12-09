@@ -116,8 +116,9 @@ export function planBullet(record: Pick<NotesRecord, 'version' | 'notes'>, planN
 /**
  * "For T-3 · Q-2": the items a plan's source bullets are linked to, in the plan's order, each once. Made from the notes shown,
  * a plan reads its bullets' tags as Notes shows them. Made from earlier notes, it reads its own bullet's links in that version,
- * and links made on any other version to a bullet whose cited lines overlap its own by at least half (the same bullet,
- * rewritten): never the link of another bullet of its own version, even when a rewrite merged the two.
+ * and links made on any other version when both that link's bullet and the plan's bullet clearly became the same bullet of the
+ * notes shown (carriedTo, one candidate each): never the link of another bullet of its own version, nor of a separate bullet
+ * that only shares a line with it.
  */
 export function planTags(record: Pick<NotesRecord, 'version' | 'notes'> | null, planNotesVersion: number, from: PlanSource[],
   context: { tags: Record<string, Tag[]>; links: BulletLink[]; items: Map<string, Item> }): Tag[] {
@@ -126,10 +127,12 @@ export function planTags(record: Pick<NotesRecord, 'version' | 'notes'> | null, 
   const add = (tag: Tag | null) => { if (tag && !out.some(t => t.id === tag.id)) out.push(tag); };
   for (const f of from) {
     if (!(LINKED_SECTIONS as readonly string[]).includes(f.section)) continue;
-    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, planBullet(record, planNotesVersion, f))] ?? []) add(tag); continue; }
+    const now = planBullet(record, planNotesVersion, f);
+    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, now)] ?? []) add(tag); continue; }
     for (const l of context.links) {
       if (l.section !== f.section) continue;
-      const own = l.version === planNotesVersion ? l.index === f.index : Boolean(f.cites?.length) && lineOverlap(l.cites, f.cites!) >= 0.5;
+      const own = l.version === planNotesVersion ? l.index === f.index
+        : now >= 0 && (l.version === record.version ? l.index : carriedTo(record, l.section, l.cites)) === now;
       if (!own) continue;
       const item = resolve(context.items, l.item);
       add(item ? tagOf(item) : null);

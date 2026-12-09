@@ -906,10 +906,12 @@ async function openItem(id, project) {
     projectView.filter = OPEN_STATUSES.includes(item.status) ? 'all' : 'closed';
     $('project-filter').value = projectView.filter;
   }
+  const epoch = projectEpoch;
   projectView.outlined = { id, until: Date.now() + OUTLINE_MS };
   if (layoutView.compact) showCompactTab('project', true); else showTab('project');
   if (projectView.data) renderMemoryLists();
   requestAnimationFrame(() => {
+    if (epoch !== projectEpoch || !here()) return; // another project since: its item of the same id is not this one
     const text = $('memory-lists').querySelector(`[data-focus="text:${id}"]`);
     text?.scrollIntoView?.({ block: 'center' });
     text?.focus({ preventScroll: true });
@@ -3256,7 +3258,7 @@ function resetProjectView() {
   projectView.sequence++;
   Object.assign(projectView, { recent: null, drafts: null, versions: null, versionsOf: undefined, commits: null, commitsFor: null, focusEditor: null });
   briefEditing(false); closeVersions();
-  Object.assign(projectView, { owner: null, data: null, run: null, filter: null, editing: null, answering: null, tell: null, menu: null, stamp: null });
+  Object.assign(projectView, { owner: null, data: null, run: null, filter: null, editing: null, answering: null, tell: null, menu: null, stamp: null, outlined: null });
   projectView.expanded.clear();
   projectView.resolved.clear();
   projectView.resolvedEdits.clear();

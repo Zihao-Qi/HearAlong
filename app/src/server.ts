@@ -1237,7 +1237,8 @@ export async function startServer(options: {
           send(res, 200, { meeting: appStore.meeting(meetingId), chunks, audioEndMs: appStore.audioEndMs(meetingId), sourceSettings: appStore.sourceSettings(meetingId),
             project: projectId ? projects.get(projectId) : null, materials: rootsFor(meetingId),
             // Changes whenever the project's memory or what waits for an OK does, so the badge and pills update without the tab open.
-            memoryStamp: projectId ? `${memoryStamp(projectId)}:${proposals.run(meetingId)?.id ?? ''}:${proposals.run(meetingId)?.state ?? ''}` : null }); return;
+            // Plans published anywhere count too: Project's "plan ›" links may point at a newer plan.
+            memoryStamp: projectId ? `${memoryStamp(projectId)}:${proposals.run(meetingId)?.id ?? ''}:${proposals.run(meetingId)?.state ?? ''}:${planJobs.publications}` : null }); return;
         }
         if (req.method === 'POST' && action === 'memory/update') { send(res, 202, await proposals.start(meetingId)); return; }
         if (req.method === 'GET' && action === 'memory/run') { send(res, 200, { run: proposals.run(meetingId), enabled: proposals.enabled }); return; }

@@ -991,6 +991,9 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     v.outlined = { id: planId, run, owner, until: Date.now() + ms };
     render();
     requestAnimationFrame(() => {
+      // Still that plan of that run in that meeting (a refresh may have rendered a replacement with the same id).
+      const now = v.data?.current?.plans.find(p => p.id === planId);
+      if (owner !== hooks.meetingId() || v.owner !== owner || v.showKept || now?.origin.run !== run) return;
       const target = content.querySelector(`[data-focus="text:${CSS.escape(planId)}"]`);
       target?.scrollIntoView?.({ block: 'center' });
       target?.focus({ preventScroll: true });

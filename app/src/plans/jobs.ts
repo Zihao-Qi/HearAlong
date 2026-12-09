@@ -69,6 +69,8 @@ export class PlanJobs {
     models?: { plan: string; explore: string } | ((kind: ExplorationKind) => Promise<string>);
   };
   private cache = new Map<string, PublishedVersion>();
+  /** Versions published since start, in any meeting: part of a meeting's memory stamp, so "plan ›" links are read again. */
+  publications = 0;
   private manifests = new Map<string, { at: number; key: string; digest: Promise<string> }>();
   private progress = new Map<string, PlanProgress>();
   private submitting = new Map<string, Promise<unknown>>();
@@ -436,7 +438,7 @@ export class PlanJobs {
         ctx.signal.throwIfAborted();
         const published = await o.versions.publish(meetingId, doc, ctx.commit);
         if (kind === 'plan' && ('published' in published || 'conflict' in published)) await history.record('plans', o.clock() - progress.startedAt).catch(error => console.warn('Plans duration:', error));
-        if ('published' in published) return { outcome: 'published', version: published.published.version };
+        if ('published' in published) { this.publications++; return { outcome: 'published', version: published.published.version }; }
         if ('conflict' in published) return { outcome: 'kept', newest: published.conflict.newest };
         return { outcome: 'refused', message: published.refused };
       } finally { await rm(view, { recursive: true, force: true }).catch(() => {}); }
