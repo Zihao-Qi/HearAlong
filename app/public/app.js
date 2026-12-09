@@ -4934,7 +4934,7 @@ setInterval(() => {
   // The checklist's own reads: at once for a meeting it newly shows for, then every 12 s (a running notes job or plan run is
   // followed every 3 s by its own polls below).
   const shown = checklistShown(), first = shown && checklistView.read !== meetingId;
-  if (first) { checklistView.read = meetingId; checklistTick = 0; }
+  if (first) { checklistView.read = meetingId; checklistTick = 1; } // the next read 12 s later
   const after = shown && (first || checklistTick++ % 4 === 0);
   // The checklist needs this meeting's notes and plans even with their tabs closed; while either runs it follows it.
   // Until a line is done its state is read again (it may change in another window): local reads, only while unfinished.
