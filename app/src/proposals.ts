@@ -437,17 +437,33 @@ export class Proposals {
   }
   /**
    * A waiting new item that now matches an item in memory (the user just added the same thing from another row or meeting)
-   * says so, as a duplicate found when planning would have. Add still works for an intended duplicate.
+   * says so, as a duplicate found when planning would have; the warning follows memory (gone again after an Undo), while
+   * the flags from planning stay. Add still works for an intended duplicate. `only`: just that suggestion.
    */
-  private flagDuplicates(project: string) {
+  private flagDuplicates(project: string, only?: string) {
     const items = this.memory.items(project).filter(i => i.status !== 'merged' && i.fields.reason !== 'undone');
+    const flag = (id: string) => `possible duplicate of ${id}`;
     for (const p of this.list(project)) {
-      const create = p.kind === 'new' ? p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined : undefined;
-      const duplicate = create && items.find(i => i.type === create.type && overlap(create.text, i.text) >= 0.5);
-      if (!duplicate || p.flags.includes(`possible duplicate of ${duplicate.id}`)) continue;
-      const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload));
-      this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'")
-        .run(JSON.stringify({ ...payload, flags: [...p.flags, `possible duplicate of ${duplicate.id}`], alternatives: [duplicate.id, ...p.alternatives.filter(a => a !== duplicate.id)] }), p.id);
+      if (p.kind !== 'new' || (only && p.id !== only)) continue;
+      const raw = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload)) as
+        Plan & { live?: { item: string; alternative: boolean } };
+      const create = raw.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
+      const found = create && items.find(i => i.type === create.type && overlap(create.text, i.text) >= 0.5)?.id;
+      // Planning already warned about this one: nothing to add.
+      const now = found && !(raw.flags.includes(flag(found)) && raw.live?.item !== found) ? found : undefined;
+      if (now === raw.live?.item) continue;
+      let flags = raw.flags, alternatives = raw.alternatives;
+      if (raw.live) {
+        flags = flags.filter(f => f !== flag(raw.live!.item));
+        if (raw.live.alternative) alternatives = alternatives.filter(a => a !== raw.live!.item);
+      }
+      let live: { item: string; alternative: boolean } | undefined;
+      if (now) {
+        flags = [...flags, flag(now)];
+        live = { item: now, alternative: !alternatives.includes(now) };
+        if (live.alternative) alternatives = [now, ...alternatives];
+      }
+      this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'").run(JSON.stringify({ ...raw, flags, alternatives, live }), p.id);
     }
   }
   /** Recorded by the AI and nothing of it confirmed yet (the item, or the "raised again" link). */
@@ -645,7 +661,7 @@ export class Proposals {
       try {
         // A flag (possible duplicate, a condition to check) is why a row waits for its own answer; so is a duplicate that
         // appeared after the suggestion was made (one just added in this loop, or by another meeting meanwhile).
-        this.flagDuplicates(project);
+        this.flagDuplicates(project, id);
         const p = this.get(project, id);
         if (p.kind !== 'new' || p.flags.length) { skipped.push(id); continue; }
         const result = this.accept(project, id, { requestId: `${requestId}:${id}` });

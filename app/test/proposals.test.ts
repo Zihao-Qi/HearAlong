@@ -388,6 +388,12 @@ test('a reworded note whose legacy item is taken back is offered as new, not los
     const added = f.proposals.accept(P, first.id, { requestId: randomUUID() });
     f.proposals.withdrawStale(P);
     assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${Object.values(added.created)[0]}`]);
+    // Undo the first: the warning goes with it, and both rows can be added together again.
+    f.memory.undo(P, added.batch, randomUUID());
+    f.proposals.undone(P, added.batch);
+    f.proposals.withdrawStale(P);
+    assert.deepEqual(f.proposals.get(P, second.id).flags, []);
+    assert.deepEqual(f.proposals.get(P, second.id).alternatives.filter(a => a === Object.values(added.created)[0]), []);
     f.proposals.acceptEach(P, [label.id], 'r2');
     assert.equal(f.proposals.get(P, label.id).flags.filter(x => x.startsWith('possible duplicate')).length, 1, 'said once');
   } finally { await f.close(); }
