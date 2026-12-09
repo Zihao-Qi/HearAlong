@@ -888,11 +888,11 @@ function itemTag(tag, key, prefix, project) {
  * the run that made it: Plan again reuses plan ids, so a replaced plan is not shown in its place.
  */
 /**
- * Whether the user does anything (types, clicks, presses a key) while a link waits on the server: then its late switch would
+ * Whether the user does anything (types, clicks, scrolls, presses a key) while a link waits on the server: then its late switch would
  * discard what they started, so it is dropped. Not focus itself: a redraw restoring focus to the link is the app, not the user.
  */
 function userActs() {
-  const events = ['input', 'pointerdown', 'keydown'];
+  const events = ['input', 'pointerdown', 'keydown', 'click', 'wheel']; // click without a pointer: voice control, assistive tech
   const watch = { acted: false, stop: () => { for (const name of events) document.removeEventListener(name, touch, true); } };
   const touch = () => { watch.acted = true; };
   for (const name of events) document.addEventListener(name, touch, true);
