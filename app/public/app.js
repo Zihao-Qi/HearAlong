@@ -896,9 +896,10 @@ async function openPlan(owner, planId, run) {
 }
 /** Opens an item in Project, outlined. `project`: the project the tag was read in; a tag of another one does nothing. */
 async function openItem(id, project) {
-  if (!projectView.project || (project && project !== projectView.project.id)) return;
+  const here = () => Boolean(projectView.project) && (!project || project === projectView.project.id);
+  if (!here()) return;
   const owner = meetingId;
-  if (!projectView.data?.items.some(i => i.id === id)) { await refreshProject(); if (owner !== meetingId) return; }
+  if (!projectView.data?.items.some(i => i.id === id)) { await refreshProject(); if (owner !== meetingId || !here()) return; }
   const item = projectView.data?.items.find(i => i.id === id);
   // The filter shows it: everything open, or closed and old.
   if (item && !visibleItems().some(i => i.id === id)) {
@@ -4693,6 +4694,7 @@ try {
       } : null,
       openSettings: name => openSettings(name),
       openItem: (id, project) => void openItem(id, project),
+      onPublished: () => { if (projectView.project) void refreshProject(); },
       log,
     },
   });

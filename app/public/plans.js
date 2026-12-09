@@ -315,6 +315,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     if (v.busy && !force) return;
     v.busy = true;
     const sequence = ++v.sequence;
+    let ok = false;
     try {
       const data = await api.getPlans(owner);
       const submissions = await Promise.all([...v.ops].filter(([key]) => key.startsWith('plan:') || key.startsWith('explore:'))
@@ -323,11 +324,15 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       const signature = JSON.stringify(data);
       // Compare with what is actually shown, including authoritative mutation replies applied locally.
       const changed = v.owner !== owner || signature !== JSON.stringify(v.data);
+      const previousVersion = v.owner === owner ? v.data?.current?.version ?? null : undefined;
       const withoutProgress = value => JSON.stringify(value ? { ...value, run: value.run ? { ...value.run, progress: null } : null } : null);
       const progressOnly = changed && v.owner === owner && withoutProgress(data) === withoutProgress(v.data);
       // Equal snapshots retain the objects captured by the existing controls' handlers.
       if (changed) v.data = data;
       v.owner = owner; v.signature = signature; v.lastError = null;
+      ok = true;
+      // New plans published: the project's "plan ›" links may point elsewhere now.
+      if (changed && data.current?.version !== undefined && previousVersion !== undefined && data.current.version !== previousVersion) hooks.onPublished?.();
       // A Plan or Explore further whose reply was lost: once its run has ended, the next click is a new attempt.
       for (const { key, o, run } of submissions) {
         if (v.ops.get(key) === o && run && !ACTIVE.has(run.state)) v.ops.delete(key);
@@ -350,6 +355,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
         if (ACTIVE.has(v.data?.run?.state) && hooks.visible()) v.timer = setTimeout(() => void refresh(), 1500);
       }
     }
+    return ok;
   }
 
   /** Runs an action from a control: one at a time per control; an error is announced, logged and shown above the plans. */
@@ -803,7 +809,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   }
 
   function planRow(doc, plan, kept) {
-    const outlined = v.outlined?.id === plan.id && v.outlined.until > Date.now();
+    // Only that plan of that run in that meeting: a replacement that reuses its id is never outlined.
+    const outlined = !kept && v.outlined?.id === plan.id && v.outlined.run === plan.origin.run && v.outlined.owner === v.owner && v.outlined.until > Date.now();
     const section = el('section', undefined, `plan${outlined ? ' outlined' : ''}`);
     section.dataset.plan = plan.id;
     section.setAttribute('aria-label', plan.label);
@@ -974,13 +981,14 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
    * plans' view and the "more" fold. False when the current plans have no such plan from that run (replaced since).
    */
   async function outline(planId, run, ms = 4000) {
-    await refresh(true);
+    const owner = hooks.meetingId();
+    if (!(await refresh(true)) || owner !== hooks.meetingId() || v.owner !== owner) return false;
     const plans = v.data?.current?.plans ?? [];
     const index = plans.findIndex(p => p.id === planId && p.origin.run === run);
     if (index < 0) return false;
     v.showKept = null;
     if (index >= SHOWN) v.more = true;
-    v.outlined = { id: planId, until: Date.now() + ms };
+    v.outlined = { id: planId, run, owner, until: Date.now() + ms };
     render();
     requestAnimationFrame(() => {
       const target = content.querySelector(`[data-focus="text:${CSS.escape(planId)}"]`);

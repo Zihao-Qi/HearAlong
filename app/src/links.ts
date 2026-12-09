@@ -54,12 +54,12 @@ function confirmed(memory: Memory, project: string, items: Map<string, Item>, e:
 }
 
 /** Every confirmed link from a meeting's bullets to the project's items, by meeting, oldest first: one read of the history. */
-export function projectLinks(memory: Memory, project: string, items = itemsById(memory, project)): Map<string, BulletLink[]> {
+export function projectLinks(memory: Memory, project: string, items = itemsById(memory, project), only?: string): Map<string, BulletLink[]> {
   const out = new Map<string, BulletLink[]>();
   for (const e of memory.events(project)) {
     if (e.undone) continue;
     const s = meetingSource(e.source);
-    if (!s || typeof s.notesVersion !== 'number' || typeof s.index !== 'number') continue;
+    if (!s || typeof s.notesVersion !== 'number' || typeof s.index !== 'number' || (only && s.meetingId !== only)) continue;
     if (!(LINKED_SECTIONS as readonly string[]).includes(s.section ?? '')) continue;
     if (!confirmed(memory, project, items, e)) continue;
     const cites = Array.isArray(s.lines) ? s.lines.map(l => (l as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string') : [];
@@ -71,7 +71,7 @@ export function projectLinks(memory: Memory, project: string, items = itemsById(
 }
 /** The confirmed links from one meeting's bullets. */
 export const meetingLinks = (memory: Memory, project: string, meetingId: string, items = itemsById(memory, project)) =>
-  projectLinks(memory, project, items).get(meetingId) ?? [];
+  projectLinks(memory, project, items, meetingId).get(meetingId) ?? [];
 
 /**
  * The bullet of `record` a bullet of another version is, or -1: the one bullet in the same section whose cited lines overlap
@@ -115,23 +115,25 @@ export function planBullet(record: Pick<NotesRecord, 'version' | 'notes'>, planN
 
 /**
  * "For T-3 · Q-2": the items a plan's source bullets are linked to, in the plan's order, each once. Made from the notes shown,
- * a plan reads its bullets' tags as Notes shows them. Made from earlier notes, it reads only its own bullets' links in that
- * version, and the links made since to the bullet each one became: never a link another old bullet carried to the same place.
+ * a plan reads its bullets' tags as Notes shows them. Made from earlier notes, it reads its own bullet's links in that version,
+ * and links made on any other version to a bullet whose cited lines overlap its own by at least half (the same bullet,
+ * rewritten): never the link of another bullet of its own version, even when a rewrite merged the two.
  */
 export function planTags(record: Pick<NotesRecord, 'version' | 'notes'> | null, planNotesVersion: number, from: PlanSource[],
   context: { tags: Record<string, Tag[]>; links: BulletLink[]; items: Map<string, Item> }): Tag[] {
   if (!record) return [];
   const out: Tag[] = [];
   const add = (tag: Tag | null) => { if (tag && !out.some(t => t.id === tag.id)) out.push(tag); };
-  const linked = (section: string, version: number, index: number) => context.links
-    .filter(l => l.section === section && l.version === version && l.index === index)
-    .forEach(l => { const item = resolve(context.items, l.item); add(item ? tagOf(item) : null); });
   for (const f of from) {
     if (!(LINKED_SECTIONS as readonly string[]).includes(f.section)) continue;
-    const index = planBullet(record, planNotesVersion, f);
-    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, index)] ?? []) add(tag); continue; }
-    if (typeof f.index === 'number') linked(f.section, planNotesVersion, f.index);
-    if (index >= 0) linked(f.section, record.version, index);
+    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, planBullet(record, planNotesVersion, f))] ?? []) add(tag); continue; }
+    for (const l of context.links) {
+      if (l.section !== f.section) continue;
+      const own = l.version === planNotesVersion ? l.index === f.index : Boolean(f.cites?.length) && lineOverlap(l.cites, f.cites!) >= 0.5;
+      if (!own) continue;
+      const item = resolve(context.items, l.item);
+      add(item ? tagOf(item) : null);
+    }
   }
   return out;
 }

@@ -133,5 +133,10 @@ test('a plan from earlier notes never takes a tag another old bullet carried to 
     // A link made on v2 to the bullet the room bullet became counts for the room plan too.
     f.apply([{ op: 'create', type: 'todo', text: 'Book the room', confirmed: true, source: from(2, 'actions', 0, ['s1', 's2']) }]);
     assert.deepEqual(planTags(v2, 1, [room], f.context(v2)).map(t => t.id), ['T-2']);
+    // A third version with the same lines: the link made on v2 (neither the plan's version nor the shown one) still counts.
+    const v3 = notes(3, [{ text: 'Order the cable; book the room.', cites: ['s1', 's2'] }]);
+    assert.deepEqual(planTags(v3, 1, [room], f.context(v3)).map(t => t.id), ['T-2']);
+    // The user's link on the merged bullet covers both bullets it merged, as Notes carries a tag onto a merged bullet.
+    assert.deepEqual(planTags(v3, 1, [cable], f.context(v3)).map(t => t.id), ['T-1', 'T-2']);
   } finally { await f.close(); }
 });
