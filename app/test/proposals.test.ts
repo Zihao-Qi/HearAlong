@@ -394,14 +394,16 @@ test('a reworded note whose legacy item is taken back is offered as new, not los
     f.proposals.withdrawStale(P);
     assert.deepEqual(f.proposals.get(P, second.id).flags, []);
     assert.deepEqual(f.proposals.get(P, second.id).alternatives.filter(a => a === Object.values(added.created)[0]), []);
-    // The match shown stays while it still qualifies: a weaker one appearing later does not replace it.
-    const exact = f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Sort the dice by colour again.', source: { kind: 'app' } }] });
-    const exactId = Object.values(exact.created)[0];
+    // Every match is shown, closest first, in the warning and in "Belongs to another item…": a weaker match never hides an
+    // exact one, whichever appears first.
+    const make = (text: string) => Object.values(f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text, source: { kind: 'app' } }] }).created)[0];
+    const weaker = make('Sort the dice by size again.');
     f.proposals.withdrawStale(P);
-    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${exactId}`]);
-    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Sort the dice by size again.', source: { kind: 'app' } }] });
+    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${weaker}`]);
+    const exactId = make('Sort the dice by colour again.');
     f.proposals.withdrawStale(P);
-    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${exactId}`]);
+    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${exactId}, ${weaker}`]);
+    assert.deepEqual(f.proposals.get(P, second.id).alternatives.slice(0, 2), [exactId, weaker]);
     f.proposals.acceptEach(P, [label.id], 'r2');
     assert.equal(f.proposals.get(P, label.id).flags.filter(x => x.startsWith('possible duplicate')).length, 1, 'said once');
   } finally { await f.close(); }

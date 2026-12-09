@@ -442,28 +442,25 @@ export class Proposals {
    */
   private flagDuplicates(project: string, only?: string) {
     const items = this.memory.items(project).filter(i => i.status !== 'merged' && i.fields.reason !== 'undone');
-    const flag = (id: string) => `possible duplicate of ${id}`;
     for (const p of only ? [this.get(project, only)].filter(p => p.status === 'pending') : this.list(project)) {
       if (p.kind !== 'new') continue;
       const raw = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload)) as
-        Plan & { live?: { item: string; alternative: boolean } };
+        Plan & { live?: { flag: string; added: string[] } };
       const create = raw.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
-      // The match shown so far while it still qualifies, else the closest one.
-      const matches = create ? items.filter(i => i.type === create.type).map(i => ({ id: i.id, score: overlap(create.text, i.text) })).filter(m => m.score >= 0.5) : [];
-      const found = matches.find(m => m.id === raw.live?.item)?.id ?? matches.sort((a, b) => b.score - a.score)[0]?.id;
-      // Planning already warned about this one: nothing to add.
-      const now = found && !(raw.flags.includes(flag(found)) && raw.live?.item !== found) ? found : undefined;
-      if (now === raw.live?.item) continue;
-      let flags = raw.flags, alternatives = raw.alternatives;
-      if (raw.live) {
-        flags = flags.filter(f => f !== flag(raw.live!.item));
-        if (raw.live.alternative) alternatives = alternatives.filter(a => a !== raw.live!.item);
-      }
-      let live: { item: string; alternative: boolean } | undefined;
-      if (now) {
-        flags = [...flags, flag(now)];
-        live = { item: now, alternative: !alternatives.includes(now) };
-        if (live.alternative) alternatives = [now, ...alternatives];
+      // Every item it now matches, closest first: no single pick can hide an exact match behind a weaker one.
+      const ids = create ? items.filter(i => i.type === create.type).map(i => ({ id: i.id, score: overlap(create.text, i.text) }))
+        .filter(m => m.score >= 0.5).sort((a, b) => b.score - a.score).map(m => m.id) : [];
+      const flag = ids.length ? `possible duplicate of ${ids.join(', ')}` : null;
+      if (flag === (raw.live?.flag ?? null)) continue;
+      // Take back the previous live warning (the flags from planning stay), then add the current one.
+      let flags = raw.live ? raw.flags.filter(f => f !== raw.live!.flag) : raw.flags;
+      let alternatives = raw.live ? raw.alternatives.filter(a => !raw.live!.added.includes(a)) : raw.alternatives;
+      let live: { flag: string; added: string[] } | undefined;
+      if (flag && !flags.includes(flag)) {
+        const added = ids.filter(id => !alternatives.includes(id));
+        flags = [...flags, flag];
+        alternatives = [...ids, ...alternatives.filter(a => !ids.includes(a))];
+        live = { flag, added };
       }
       this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'").run(JSON.stringify({ ...raw, flags, alternatives, live }), p.id);
     }
