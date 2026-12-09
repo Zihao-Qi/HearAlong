@@ -101,6 +101,9 @@ export async function runSetupFix1Checks(check: Check) {
       const headers = request.headers();
       if (headers['x-page'] || new URL(request.url()).pathname === '/api/bye') afterGoodbye.push(`${request.method()} ${new URL(request.url()).pathname}${new URL(request.url()).search} seq=${headers['x-page-seq'] ?? '-'}`);
     });
+    // The page's first requests must be out before its goodbye: sent after it (a busy runner can be that slow), they carry
+    // a later sequence number and register the page again, so the server never goes idle.
+    await page.waitForLoadState('networkidle');
     const pageId = await page.evaluate(async () => { const path = '/page-session.js'; return (await import(path)).pageId; });
     // CDP tab-close can destroy the target without running pagehide. Deliver that lifecycle event while the target is
     // alive, then acknowledge its real beacon before closing. A missing/wrong goodbye still fails the idle assertions.
