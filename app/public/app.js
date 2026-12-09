@@ -44,7 +44,7 @@ const actionsView = { owner: null, jobs: [], materials: false, web: null, enable
 let plansApi = null;
 let plansView = null;
 /** The after-meeting checklist: unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
-const checklistView = { unfolded: new Set(), signature: null };
+const checklistView = { unfolded: new Set(), signature: null, read: null };
 const notesView = { tab: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board', data: null, owner: null, busy: false, sequence: 0 };
 // Project memory (M6): the project of the shown meeting, what the Project tab shows, and rows resolved in the last 15 s.
 const projectView = { owner: null, project: null, data: null, run: null, filter: null, expanded: new Map(), editing: null, resolved: new Map(), resolvedEdits: new Map(), sources: new Map(), wordings: new Map(), commits: null, commitsFor: null, menu: null, sequence: 0, tell: null, menuProject: undefined, projects: [] };
@@ -532,6 +532,7 @@ function selectMeeting(id) {
   updateBoardBadge();
   void refreshBoard();
   resetProjectView();
+  checklistView.read = null; // the next tick reads the new meeting's notes and plans for its list
   renderChecklist(); // the old meeting's list goes at once (its detail is not loaded yet)
   void refreshSegments();
   void refreshDetail();
@@ -4930,8 +4931,11 @@ setInterval(refreshDetail, 3000);
 // Notes poll while the tab is open, or while a job runs (so the button state is right when the tab opens).
 let checklistTick = 0;
 setInterval(() => {
-  // The checklist's own reads every 12 s (a running notes job or plan run is followed every 3 s by its own polls below).
-  const after = checklistShown() && checklistTick++ % 4 === 0;
+  // The checklist's own reads: at once for a meeting it newly shows for, then every 12 s (a running notes job or plan run is
+  // followed every 3 s by its own polls below).
+  const shown = checklistShown(), first = shown && checklistView.read !== meetingId;
+  if (first) { checklistView.read = meetingId; checklistTick = 0; }
+  const after = shown && (first || checklistTick++ % 4 === 0);
   // The checklist needs this meeting's notes and plans even with their tabs closed; while either runs it follows it.
   // Until a line is done its state is read again (it may change in another window): local reads, only while unfinished.
   const notesDone = notesView.owner === meetingId && Boolean(notesView.data?.notes);
