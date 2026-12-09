@@ -398,6 +398,7 @@ async function refreshStatus() {
     renderOlderAudio(fresh.audioRetentionNotice);
     renderAudioRemoved(fresh.meetings.find(m => m.id === meetingId));
     listen.recording(fresh.recordingAnywhere || capture || requestingMic);
+    renderChecklist(); // a recording started or ended
     listen.meeting(fresh.meetings.find(m => m.id === meetingId));
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
@@ -528,6 +529,7 @@ function selectMeeting(id) {
   updateBoardBadge();
   void refreshBoard();
   resetProjectView();
+  renderChecklist(); // the old meeting's list goes at once (its detail is not loaded yet)
   void refreshSegments();
   void refreshDetail();
 }
@@ -1216,11 +1218,14 @@ document.addEventListener('focusin', event => {
   if (!event.target.closest?.('.notes-options-wrap, #notes-stale')) closeNotesMenu(true);
 });
 
+/** Writes (or rewrites) a meeting's notes; a refusal (no transcript yet, AI off) is thrown for the caller to show. */
+async function writeNotesFor(owner) {
+  await post(`/api/meetings/${owner}/notes`, {});
+  if (owner === meetingId) { notesView.signature = null; await refreshNotes(); }
+}
 $('write-notes').onclick = $('rewrite-notes').onclick = guarded(async () => {
   if ($('write-notes').disabled) return;
-  const owner = meetingId;
-  await post(`${base()}/notes`, {});
-  if (owner === meetingId) { notesView.signature = null; await refreshNotes(); }
+  await writeNotesFor(meetingId);
 });
 $('copy-notes').onclick = guarded(async () => {
   // Copy exactly the notes on screen: same meeting, same version, checked again after each wait.
@@ -1756,9 +1761,10 @@ function boardCard(card, owner) {
   const line = el('div', undefined, 'card-line');
   const jump = el('button', card.text, 'card-jump');
   jump.type = 'button';
-  jump.setAttribute('aria-label', `${card.text} — go to ${stamp(card.firstMs)} in the transcript`);
-  // What was said is in the transcript the text jumps to; a card raised again says when, on hover.
-  jump.title = card.occurrences.length > 1 ? `Raised again at ${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')}` : '';
+  // What was said is in the transcript the text jumps to; a card raised again says when, on hover and to screen readers.
+  const again = card.occurrences.length > 1 ? `Raised again at ${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')}` : '';
+  jump.setAttribute('aria-label', `${card.text} — go to ${stamp(card.firstMs)} in the transcript${again ? `. ${again}` : ''}`);
+  jump.title = again;
   jump.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, occ.lines[0].id); };
   line.append(jump);
   node.append(line);
@@ -3423,9 +3429,11 @@ function renderProject() {
 // ---------- After the meeting (right-pane redesign §7) ----------
 /** Unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
 const checklistView = { unfolded: new Set(), signature: null };
-/** Only once nothing is recording, for a meeting with audio. */
+/** Only once nothing is recording, for a meeting with audio that is not being replayed. */
 function checklistShown() {
-  return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length) && !(capture || requestingMic || status?.recordingAnywhere);
+  const replay = lastSnapshot?.meetingId === meetingId ? lastSnapshot.replay : null;
+  return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length) && !(capture || requestingMic || status?.recordingAnywhere)
+    && !(replay && replay.positionMs < replay.durationMs);
 }
 /** Wide: above the tabs; compact (< 900 px): at the top of the Board tab. */
 function placeChecklist() {
@@ -3435,12 +3443,14 @@ function placeChecklist() {
 }
 /** Notes, then Project (project meetings), then Plans: what is done, running, or one button to do next. */
 function checklistSteps() {
+  // Each action is bound to the meeting it was drawn for: after a switch it does nothing (the list is redrawn at once anyway).
+  const owner = meetingId, here = () => owner === meetingId;
   const notes = notesView.owner === meetingId ? notesView.data : null;
   const written = Boolean(notes?.notes);
   const steps = [];
   const writing = notes?.job?.state === 'running' || notes?.job?.state === 'queued';
   steps.push({ id: 'notes', label: 'Notes', ...(writing ? { note: 'writing…' } : written ? { note: 'done', done: true }
-    : notes ? { button: 'Write', primary: true, disabled: $('write-notes').disabled, run: async () => $('write-notes').click() } : { note: '' }) });
+    : notes ? { button: 'Write', primary: true, disabled: $('write-notes').disabled, run: async () => { if (here()) await writeNotesFor(owner); } } : { note: '' }) });
   if (projectView.project) {
     const d = projectView.data, run = projectView.run;
     const waiting = d ? d.proposals.filter(p => meetingOf(p) === meetingId).length : 0;
@@ -3449,8 +3459,8 @@ function checklistSteps() {
     const unread = written && run?.state !== 'running' && (!run || run.state === 'failed' || (run.notesVersion ?? 0) < notes.notes.version);
     // What waits for an answer comes first; then notes not yet read for this project.
     steps.push({ id: 'project', label: 'Project', ...(!written ? { note: 'after notes' } : !d ? { note: '' } : run?.state === 'running' ? { note: 'reviewing…' }
-      : waiting ? { button: `${waiting} to review`, run: async () => { projectView.suggOpen = true; openPane('project'); renderNeedsOk(); } }
-      : unread ? { button: 'Review for this project', run: async () => { await post(`${base()}/memory/update`, {}); await refreshProject(); } }
+      : waiting ? { button: `${waiting} to review`, run: async () => { if (!here()) return; projectView.suggOpen = true; openPane('project'); renderNeedsOk(); } }
+      : unread ? { button: 'Review for this project', run: async () => { if (!here()) return; await post(`/api/meetings/${owner}/memory/update`, {}); if (here()) await refreshProject(); } }
       : { note: 'reviewed', done: true }) });
   }
   const plans = plansView?.owner === meetingId ? plansView.data : null;
@@ -3458,7 +3468,7 @@ function checklistSteps() {
   if (!plans || plans.enabled) {
     const active = plans?.run?.state === 'waiting' || plans?.run?.state === 'running';
     steps.push({ id: 'plans', label: 'Plans', ...(!written ? { note: 'after notes' } : active ? { note: 'planning…' } : plans?.current ? { note: 'done', done: true }
-      : plans ? { button: 'Start', run: async () => { await plansView.start(); renderChecklist(); } } : { note: '' }) });
+      : plans ? { button: 'Start', run: async () => { if (here() && plansView.owner === owner) await plansView.start(); renderChecklist(); } } : { note: '' }) });
   }
   return steps;
 }
@@ -3477,7 +3487,7 @@ function renderChecklist() {
     box.replaceChildren();
     if (!shown) return;
     if (!open) {
-      const unfold = focusKey(el('button', 'After the meeting · all done ›', 'link-button checklist-folded'), 'checklist:unfold');
+      const unfold = focusKey(el('button', 'After the meeting · all done ›', 'link-button checklist-folded'), 'checklist:fold'); // one key: focus stays on the toggle
       unfold.setAttribute('aria-expanded', 'false');
       unfold.onclick = () => { checklistView.unfolded.add(meetingId); renderChecklist(); };
       box.append(unfold);
@@ -4917,8 +4927,11 @@ setInterval(refreshDetail, 3000);
 setInterval(() => {
   const after = checklistShown();
   // The checklist needs this meeting's notes and plans even with their tabs closed; while either runs it follows it.
-  if (['notes', 'plans'].includes(notesView.tab) || notesView.data?.job?.state === 'running' || (after && notesView.owner !== meetingId)) void refreshNotes();
-  if (notesView.tab === 'plans' || (after && (plansView?.owner !== meetingId || ['waiting', 'running'].includes(plansView?.data?.run?.state)))) void plansView?.refresh();
+  // Until a line is done its state is read again (it may change in another window): local reads, only while unfinished.
+  const notesDone = notesView.owner === meetingId && Boolean(notesView.data?.notes);
+  const plansDone = plansView?.owner === meetingId && (Boolean(plansView.data?.current) || plansView.data?.enabled === false);
+  if (['notes', 'plans'].includes(notesView.tab) || notesView.data?.job?.state === 'running' || (after && !notesDone)) void refreshNotes();
+  if (notesView.tab === 'plans' || (after && !plansDone)) void plansView?.refresh();
   renderChecklist();
 }, 3000);
 // The board polls every 3 s (a local read; the quick model runs on the server's own schedule).

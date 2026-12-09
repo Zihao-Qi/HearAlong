@@ -1018,7 +1018,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   /** Plan, as the Plans tab's own button does (the after-meeting checklist's Start). */
   async function start() {
     const epoch = v.epoch;
-    if (!(await refresh(true)) || epoch !== v.epoch || !v.data?.enabled || ACTIVE.has(v.data.run?.state)) return;
+    // Plans made meanwhile (here or in another window), or a run already going: nothing to start.
+    if (!(await refresh(true)) || epoch !== v.epoch || !v.data?.enabled || ACTIVE.has(v.data.run?.state) || v.data.current) return;
     await startPlan(epoch);
   }
   return { refresh, reset, render, closeMenu, outline, start, get data() { return v.data; }, get owner() { return v.owner; } };
