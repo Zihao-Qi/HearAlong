@@ -1249,6 +1249,7 @@ export async function startServer(options: {
           const projectId = value.projectId === null ? null : typeof value.projectId === 'string' ? value.projectId : undefined;
           if (projectId === undefined) throw new HttpError(400, 'Give a projectId, or null for no project.');
           projects.move(meetingId, projectId, busy(meetingId), { useMeetingGlossary: value.useMeetingGlossary === true, also: () => proposals.withdrawMeeting(meetingId) });
+          planJobs.publications++; // a meeting moved in or out changes which plans "plan ›" can open
           if (projectId) files.touch(projectId);
           send(res, 200, { project: projectId ? projects.get(projectId) : null }); return;
         }
