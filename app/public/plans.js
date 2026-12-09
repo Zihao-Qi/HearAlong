@@ -439,7 +439,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       const { result, todo } = await api.addTodo(v.owner, doc.version, step.id, { expect, opId: opId(op) });
       if (epoch !== v.epoch) return;
       v.ops.delete(op);
-      step.todo = todo; // shown at once; the next load confirms it
+      step.todo = todo; // shown at once; the next load confirms it (and brings the tag of a to-do made now)
+      if (step.todoTag?.id !== todo.todo) step.todoTag = null;
       if (todo.state === 'in to-dos' && result.created && !result.replayed) v.undo.set(key, { until: Date.now() + UNDO_MS, generation: todo.generation });
       announce(todo.state === 'in to-dos' ? `Added to the project’s to-dos${plan.owner ? `, for ${plan.owner}` : ''}.`
         : todo.state === 'already in to-dos' ? `Already in to-dos (${todo.todo}).` : 'It was added and then undone; it is not in the to-dos now.');
@@ -448,7 +449,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       if (epoch !== v.epoch) return;
       if (answered(error)) v.ops.delete(op);
       // A refusal is shown by the step's state (the next load); a stale page gets the state now at once.
-      if (error.code === 'generation' && error.current) step.todo = error.current;
+      if (error.code === 'generation' && error.current) { step.todo = error.current; if (step.todoTag?.id !== error.current.todo) step.todoTag = null; }
       if (!answered(error)) v.failed.set(key, error.message);
       else v.notice = { kind: 'warn', text: error.message, at: Date.now(), refusal: PROJECT_CODES.has(error.code) || Boolean(FLAG[error.code]) };
       announce(`Not added: ${error.message}`);
@@ -472,6 +473,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       v.ops.delete(op);
       v.undo.delete(key);
       step.todo = todo;
+      if (step.todoTag?.id !== todo.todo) step.todoTag = null; // removed, or another to-do since: the next load brings its tag
       render();
       await refresh(true);
       if (epoch !== v.epoch) return;
@@ -520,7 +522,9 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     // The focus stays where it was; when that control is gone (a step that can no longer be added), on its plan's chevron.
     if (before) {
       const plan = /(?:^|[:.])(p\d+)(?=[.:]|$)/.exec(before)?.[1];
-      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (plan ? content.querySelector(`[data-focus="chev:${plan}"]`) : null))?.focus();
+      // A "→ T-n" tag is keyed apart from the slot only while its Undo shows: once Undo goes, the focus stays on the tag.
+      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (before.endsWith(':tag') ? findControl(`[data-focus="${CSS.escape(before.slice(0, -4))}"]`) : null)
+        ?? (plan ? content.querySelector(`[data-focus="chev:${plan}"]`) : null))?.focus();
     }
   }
 

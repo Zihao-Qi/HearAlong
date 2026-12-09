@@ -886,12 +886,17 @@ function itemTag(tag, key, prefix, project) {
  * the run that made it: Plan again reuses plan ids, so a replaced plan is not shown in its place.
  */
 async function openPlan(owner, planId, run, item) {
+  // A link from a read older than the memory seen since (a plan published, a meeting moved) is read again first.
+  if (projectView.dataStamp !== projectView.stamp) { await refreshProject(); return; }
   if (owner !== meetingId) {
     const locked = () => $('new-meeting').disabled; // a recording (or its start) keeps this meeting
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
     const project = projectView.project?.id, from = meetingId, generation = selectionGeneration, stamp = projectView.stamp;
-    const same = () => from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
+    // Anything the user started meanwhile (an edit, another control) wins over this switch, which would discard it.
+    const focus = document.activeElement?.dataset?.focus ?? null;
+    const same = () => from === meetingId && generation === selectionGeneration && projectView.project?.id === project
+      && (document.activeElement?.dataset?.focus ?? null) === focus;
     let detail;
     try { detail = await api(`/api/meetings/${owner}`); }
     catch (error) { log(`Could not open that plan: ${error.message}`, true); if (same()) void refreshProject(); return; }
@@ -3291,9 +3296,11 @@ async function refreshProject() {
   if (!project || !meetingId) return;
   const sequence = ++projectView.sequence;
   const owner = meetingId;
+  const stamp = projectView.stamp; // what this read is as new as: "plan ›" refuses links older than the stamp seen since
   try {
     const [data, run] = await Promise.all([api(`/api/projects/${project.id}/memory`), api(`/api/meetings/${owner}/memory/run`)]);
     if (sequence !== projectView.sequence || owner !== meetingId || projectView.project?.id !== project.id) return;
+    projectView.dataStamp = stamp;
     // Open timelines show what just happened; the user's changes of the last 15 s keep their Undo after a reload.
     await Promise.all([...projectView.expanded.keys()].map(async id => {
       try {
