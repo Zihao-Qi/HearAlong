@@ -22,7 +22,8 @@ const LINES = [
 ];
 async function fixture(t: any, runner: NotesRunner | null = null, cards: NotesCard[] = []) {
   const directory = await mkdtemp(join(tmpdir(), 'notes-cards-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  // A notes job's last writes (durations, its session folder) can land while the folder is removed: retry.
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = new MeetingStore(directory); t.after(() => store.close());
   const meeting = store.createMeeting('Fictional lantern rehearsal');
   for (const [i, line] of LINES.entries()) {

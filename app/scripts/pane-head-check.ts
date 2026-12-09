@@ -43,8 +43,9 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
     // measures the tab row itself, so the list is left out of the layout.
+    // (An inline style set from script: the page's content security policy refuses added style elements.)
     await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
-      document.head.append(Object.assign(document.createElement('style'), { textContent: '#after-meeting { display: none !important; }' }));
+      document.getElementById('after-meeting')?.style.setProperty('display', 'none', 'important');
     }));
     try {
       await context.addInitScript(({ id, kind }) => {
@@ -70,6 +71,7 @@ try {
         if (target) { targetPolls++; for (const done of pollWaiters) done(); }
       });
       await page.goto(`${app.url}/?plans-fixture=plans`);
+      assert.equal(await page.locator('#after-meeting').evaluate(node => getComputedStyle(node).display), 'none', 'the checklist is out of the measured layout');
       const prefix = width < 900 ? 'ctab' : 'tab';
       const badge = width < 900 ? 'compact-badge' : 'board-badge';
       await page.locator(`#${prefix}-${kind}`).click();
@@ -97,8 +99,9 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
     // measures the tab row itself, so the list is left out of the layout.
+    // (An inline style set from script: the page's content security policy refuses added style elements.)
     await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
-      document.head.append(Object.assign(document.createElement('style'), { textContent: '#after-meeting { display: none !important; }' }));
+      document.getElementById('after-meeting')?.style.setProperty('display', 'none', 'important');
     }));
     try {
       await context.addInitScript(({ id }) => {
@@ -117,6 +120,7 @@ try {
         await route.fulfill({ json: { ...data, cards } });
       });
       await page.goto(`${app.url}/?plans-fixture=plans`);
+      assert.equal(await page.locator('#after-meeting').evaluate(node => getComputedStyle(node).display), 'none', 'the checklist is out of the measured layout');
       const prefix = width < 900 ? 'ctab' : 'tab';
       const badge = width < 900 ? 'compact-badge' : 'board-badge';
       const tab = (id: string) => page.locator(`#${prefix}-${id}`);
