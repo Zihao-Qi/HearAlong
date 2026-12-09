@@ -893,10 +893,11 @@ async function openPlan(owner, planId, run, item) {
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
     const project = projectView.project?.id, from = meetingId, generation = selectionGeneration, stamp = projectView.stamp;
-    // Anything the user does meanwhile (focus moved, typing, a click) wins over this switch, which would discard it.
+    // Anything the user does meanwhile (typing, a click, a key) wins over this switch, which would discard it. Not focus
+    // itself: a redraw restoring focus to this link is the app, not the user.
     let touched = false;
     const touch = () => { touched = true; };
-    const events = ['focusin', 'input', 'pointerdown', 'keydown'];
+    const events = ['input', 'pointerdown', 'keydown'];
     for (const name of events) document.addEventListener(name, touch, true);
     const same = () => !touched && from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
     let detail;

@@ -475,6 +475,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       // The step as captured and as shown now (a poll may have replaced the data meanwhile).
       const shown = v.data?.current?.version === doc.version ? v.data.current.plans.flatMap(p => p.steps).find(s => s.id === step.id) : null;
       for (const s of new Set([step, shown].filter(Boolean))) {
+        if ((s.todo?.generation ?? 0) > todo.generation) continue; // added again since: that state is newer than this reply
         s.todo = todo;
         if (s.todoTag?.id !== todo.todo) s.todoTag = null; // removed, or another to-do since: the next load brings its tag
       }
