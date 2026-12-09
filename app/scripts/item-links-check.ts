@@ -1,0 +1,173 @@
+// Item links in the real page (right-pane redesign §4–§5), with fictional data and no model calls: a notes run that is given the
+// meeting's Board cards (scripted), a confirmed project item linked to a bullet and its card, and a waiting suggestion whose
+// bullet is a Board card. Checked at 1280 and 390 px: the card and the bullet carry the item's tag; a tag opens Project with the
+// item outlined and focused; the suggestion names its Board card, and that time opens the Board at the card; every tag and time
+// is a 44 px target; no console errors.
+// Usage: node --experimental-strip-types scripts/item-links-check.ts [outDir]
+import './check-env.ts';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright-core';
+import { startServer } from '../src/server.ts';
+import { dashboardSetup } from '../test/helpers/dashboard-setup.ts';
+import { MeetingStore } from '../src/store.ts';
+import { Memory } from '../src/memory.ts';
+import { Proposals, sourcesFromNotes } from '../src/proposals.ts';
+import type { NotesRecord } from '../src/notes.ts';
+import type { Recognition } from '../src/recognizer.ts';
+import { testBrowser } from './test-browser.ts';
+
+const out = resolve(process.argv[2] ?? 'artifacts/item-links');
+await mkdir(out, { recursive: true });
+const LINES = [
+  'Let us look at the greenhouse sensors first, two of them stopped reporting on Monday.',
+  'The humidity readings from bench four look far too high to me.',
+  'Is the humidity sensor on bench four miscalibrated, or is the bench really that wet?',
+  'We agreed to water the seedlings only in the morning from now on.',
+  'Somebody should order two spare sensors before the end of the month.',
+  'Priya will order the spare sensors this week.',
+];
+const recognition = (text: string): Recognition => ({ text, words: [], backend: 't', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, timestampKind: 'none', retries: 0 });
+const directory = await mkdtemp(join(tmpdir(), 'item-links-'));
+let meetingId = '';
+{
+  const store = new MeetingStore(directory);
+  const meeting = store.createMeeting('Greenhouse check-in');
+  meetingId = meeting.id;
+  for (const [i, line] of LINES.entries()) {
+    const chunk = await store.addPcm(meeting.id, 'mic:t', i, i * 30_000, 16000, Buffer.alloc(16000 * 4, i + 1));
+    store.completeChunk(chunk.id, recognition(line));
+  }
+  // The live Board's cards: a question on line 3 and an action on lines 5–6.
+  const segments = store.visibleSegments(meeting.id, Date.now());
+  const line = (n: number) => ({ id: segments[n - 1].id, revision: segments[n - 1].revision, startMs: segments[n - 1].startMs, endMs: segments[n - 1].endMs, text: LINES[n - 1], originalText: LINES[n - 1] });
+  const card = (id: string, type: string, text: string, lines: number[]) => ({ id, type, text, confidence: 'high', materials: false, nonProject: false,
+    firstMs: line(lines[0]).startMs, createdAt: 0, dismissed: false, attempts: [],
+    occurrences: [{ scanId: 's1', lines: lines.map(line), quote: LINES[lines[0] - 1], matched: 'corrected', publishedAt: 0, glossaryVersion: null }] });
+  await mkdir(join(directory, 'board'), { recursive: true });
+  await writeFile(join(directory, 'board', `${meeting.id}.json`), JSON.stringify({ version: 1, meetingId: meeting.id, covered: {}, autoUsed: 0, scans: [], lastScanAt: null, preset: 'discussion',
+    cards: [card('card-question', 'question', 'Is the bench four humidity sensor miscalibrated?', [3]), card('card-action', 'action', 'Order two spare sensors.', [5, 6])] }));
+  store.close();
+}
+// The scripted notes run names the question card it was given (C1); the action is matched by its lines.
+let notesInput = '';
+const notes = async (call: { inputPath: string }) => {
+  // The same scripted runner also answers the memory run (whose input is not a transcript).
+  const input = await readFile(call.inputPath, 'utf8');
+  if (input.startsWith('<<<TRANSCRIPT DATA')) notesInput = input;
+  const item = (text: string, n: number, words: number, cards: string[] = []) => ({ text, cites: [`S${n}`], quote: LINES[n - 1].split(' ').slice(0, words).join(' '), cards });
+  return { model: 'scripted', text: JSON.stringify({
+    title: 'Greenhouse check-in',
+    summary: [{ text: 'Two greenhouse sensors stopped reporting.', cites: ['S1'], quote: LINES[0].split(' ').slice(0, 10).join(' ') }],
+    decisions: [item('Water the seedlings only in the morning.', 4, 9)],
+    actions: [item('Order two spare sensors before the end of the month.', 5, 10)],
+    openQuestions: [item('Is the bench four humidity sensor miscalibrated?', 3, 10, ['C1'])],
+    otherMatters: [], otherTalk: [],
+  }) };
+};
+await dashboardSetup(directory);
+const app = await startServer({ directory, port: 0, recognizer: null, drafts: null, quick: null, heavy: null, notes: notes as never, actions: null, board: null });
+const results: string[] = [];
+const check = (name: string, ok: boolean, detail = '') => { results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail && !ok ? ` — ${detail}` : ''}`); return ok; };
+let browser: Browser | undefined;
+try {
+  const cookie = (await fetch(app.url)).headers.get('set-cookie')!.split(';')[0];
+  const call = async (path: string, method = 'GET', body?: unknown) => {
+    const response = await fetch(`${app.url}${path}`, { method, headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: app.url }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
+    return data;
+  };
+  const project = await call('/api/projects', 'POST', { name: 'Greenhouse', repoPath: null, fromMeetingId: meetingId });
+  await call(`/api/meetings/${meetingId}/notes`, 'POST', {});
+  let record: NotesRecord | null = null;
+  for (let i = 0; i < 100 && !record; i++) { record = (await call(`/api/meetings/${meetingId}/notes`)).notes; if (!record) await new Promise(r => setTimeout(r, 100)); }
+  if (!record) throw new Error('The scripted notes were not written.');
+  check('the notes run is given the open Board cards', /^C1 \[question\] Is the bench four humidity sensor miscalibrated\? \(S3\)$/m.test(notesInput) && /^C2 \[action\] Order two spare sensors\. \(S5, S6\)$/m.test(notesInput), notesInput.slice(-300));
+  check('bullets keep their cards (named, and matched by lines)', JSON.stringify([record.notes.openQuestions[0].cards, record.notes.actions[0].cards, record.notes.decisions[0].cards]) === JSON.stringify([['card-question'], ['card-action'], undefined]),
+    JSON.stringify([record.notes.openQuestions[0].cards, record.notes.actions[0].cards]));
+  // The user's Yes on the question (as proposals.ts records it), and a waiting "New to-do" from the action bullet.
+  const memory = new Memory(app.store);
+  const [question, action] = ['openQuestions', 'actions'].map(section => sourcesFromNotes(record!).find(s => s.section === section)!);
+  memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: question.text, confirmed: true, source: question.source }] });
+  new Proposals(app.store, memory, { clock: Date.now } as never).propose(project.id, 'item-links', [{ key: action.key, source: action.source, sourceText: action.text, section: 'actions',
+    kind: 'new', lane: 'ok', flags: [], alternatives: [], reason: '', targets: {}, summary: `New to-do: ${action.text}`,
+    changes: [{ op: 'create', type: 'todo', text: action.text, source: action.source }] }] as never, {});
+  // propose() is the file-capture path; a meeting's run records its meeting, which groups the row under "This meeting".
+  app.store.db.prepare("UPDATE memory_proposals SET meetingId=? WHERE run='item-links'").run(meetingId);
+
+  browser = await chromium.launch({ executablePath: testBrowser(), headless: true });
+  for (const size of [{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }]) {
+    const t = `@${size.name}`;
+    const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); localStorage.setItem('compact-tab', 'board'); }, meetingId);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    try {
+      await page.goto(app.url);
+      const compact = size.width < 900;
+      const tab = (name: string) => page.locator(compact ? `#ctab-${name}` : `#tab-${name}`);
+      await tab('board').click();
+      // The Board: the question card has Q-1; the action card (only suggested) has no tag.
+      const cardTag = page.locator('[data-card="card-question"] .card-tags .item-tag');
+      await cardTag.waitFor({ timeout: 10_000 });
+      check(`${t}: the linked card carries its item's tag`, (await cardTag.innerText()) === 'Q-1' && await page.locator('[data-card="card-action"] .item-tag').count() === 0);
+      await sized(page, `${t}: card tag`, cardTag);
+      await page.screenshot({ path: join(out, `board-${size.name}.png`) });
+      await cardTag.click();
+      await opened(page, t, 'card tag');
+      // Notes: the bullet has the same tag, which opens the same item.
+      await tab('notes').click();
+      const noteTag = page.locator('#notes-body .note-tags .item-tag', { hasText: 'Q-1' });
+      await noteTag.waitFor({ timeout: 10_000 });
+      await noteTag.click();
+      await opened(page, t, 'notes tag');
+      // Project: the waiting suggestion names its Board card; that time opens the Board at the card.
+      await page.locator('#sugg-toggle').click();
+      const row = page.locator('#ok-rows [data-row^="proposal:"]').first();
+      await row.waitFor();
+      const evidence = await row.locator('.ok-evidence').innerText();
+      check(`${t}: the suggestion shows its Board card, in this meeting's group`, /also the Board card 02:00/.test(evidence)
+        && await row.locator('xpath=ancestor::section[contains(@class, "ok-group")]').getAttribute('data-group') !== 'files', evidence);
+      const time = row.locator('.ok-evidence button.card-time', { hasText: '02:00' }).last();
+      await sized(page, `${t}: card time in a suggestion`, time);
+      await page.screenshot({ path: join(out, `suggestion-${size.name}.png`) });
+      await time.click();
+      await page.locator('[data-card="card-action"]').waitFor({ state: 'visible' });
+      check(`${t}: the card time opens the Board at the card`, await page.locator(compact ? '#ctab-board[aria-selected="true"]' : '#tab-board[aria-selected="true"]').count() === 1
+        && await page.evaluate(() => { const r = document.querySelector('[data-card="card-action"]')!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+      check(`${t}: no console errors`, errors.length === 0, errors.join(' | '));
+    } catch (error) {
+      check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
+      await page.screenshot({ path: join(out, `error-${size.name}.png`) }).catch(() => {});
+    } finally { await context.close(); }
+  }
+} finally {
+  await browser?.close().catch(() => {});
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}
+
+/** A tag or time is a 44×44 px target. */
+async function sized(_page: Page, name: string, target: ReturnType<Page['locator']>) {
+  const box = await target.boundingBox();
+  check(`${name} is at least 44×44 px`, Boolean(box && box.width >= 43.5 && box.height >= 43.5), JSON.stringify(box));
+}
+/** Project is shown with Q-1 outlined and its text focused. */
+async function opened(page: Page, t: string, what: string) {
+  const ok = await page.waitForFunction(() => {
+    const row = document.querySelector('#memory-lists .mem-row.outlined');
+    return Boolean(row && row.querySelector('[data-focus="text:Q-1"]') && document.activeElement?.getAttribute('data-focus') === 'text:Q-1');
+  }, undefined, { timeout: 5000 }).then(() => true, () => false);
+  check(`${t}: the ${what} opens Project with Q-1 outlined and focused`, ok);
+  if (ok) await page.screenshot({ path: join(out, `project-${what.replace(/\s/g, '-')}-${t.slice(1)}.png`) });
+}
+
+const failed = results.filter(r => r.startsWith('FAIL'));
+console.log(results.join('\n'));
+console.log(`${results.length - failed.length}/${results.length} passed · screenshots in ${out}`);
+process.exitCode = failed.length ? 1 : 0;

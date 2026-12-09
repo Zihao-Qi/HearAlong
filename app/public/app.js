@@ -437,6 +437,7 @@ async function refreshDetail() {
       void refreshProject();
       // Tags read memory as it is now ("T-2 done"), in Notes and Plans too.
       if (notesView.owner === meetingId) void refreshNotes();
+      if (boardView.owner === meetingId) void refreshBoard();
       if (plansView?.data) void plansView.refresh();
     }
     renderMeetingChip();
@@ -1724,6 +1725,13 @@ function boardCard(card, owner) {
   if (card.auto) head.append(el('span', { reserved: 'Auto · starting', submitted: 'Auto', uncertain: 'Auto attempt interrupted', refused: 'Auto not run' }[card.auto.state], 'badge auto'));
   const latest = cardJobs(card).at(-1);
   if (latest?.state === 'done' && latest.result) head.append(checkPill(latest.result));
+  // The project items a confirmed link recorded this card with ("T-2", "Q-1 answered"); they open the item in Project.
+  const tags = boardView.data?.tags?.[card.id] ?? [];
+  if (tags.length) {
+    const box = el('span', undefined, 'card-tags');
+    for (const t of tags) box.append(itemTag(t, `card-tag:${card.id}:${t.id}`, '', boardView.data.tagsProject ?? null));
+    head.append(box);
+  }
   const chip = el('button', stamp(card.firstMs), 'cite card-time');
   chip.setAttribute('aria-label', `Go to ${stamp(card.firstMs)} in the transcript`);
   chip.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, card.occurrences[0].lines[0].id); };
@@ -1880,7 +1888,7 @@ function renderBoard(owner) {
     keep.add(card.id);
     const job = cardJobs(card).at(-1);
     const sig = JSON.stringify([card.type, card.text, card.dismissed, card.auto, card.occurrences.length, stageOf(card), boardView.unread.has(card.id), boardView.undo.has(card.id), actionsView.web === true,
-      card.attempts, job && jobTree(job)]);
+      card.attempts, job && jobTree(job), data.tags?.[card.id] ?? null, data.tagsProject ?? null]);
     let entry = boardView.nodes.get(card.id);
     if (!entry || entry.sig !== sig) {
       const state = entry ? captureState(entry.node) : null;
@@ -3627,6 +3635,21 @@ function sourceLine(p) {
       time.onclick = () => scrollToSegment(meetingId, line.id);
       wrap.append(time);
     } else wrap.append(el('span', status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'an earlier meeting', 'muted'));
+    // The Board cards the bullet is the same matter as (§5): shown here, so the Yes or Add covers exactly what was seen.
+    const cards = Array.isArray(s.cards) ? s.cards.filter(c => typeof c?.startMs === 'number') : [];
+    if (cards.length) {
+      const words = p.kind === 'same' ? 'Notes bullet and Board card' : 'also the Board card';
+      wrap.append(' · ', el('span', `${words}${cards.length > 1 ? 's' : ''} `, 'muted'));
+      cards.forEach((c, i) => {
+        if (i) wrap.append(', ');
+        if (s.meetingId === meetingId) {
+          const time = el('button', stamp(c.startMs), 'card-time');
+          time.setAttribute('aria-label', `Show the Board card at ${stamp(c.startMs)}`);
+          time.onclick = () => revealCard(meetingId, c.id);
+          wrap.append(time);
+        } else wrap.append(el('span', stamp(c.startMs), 'muted'));
+      });
+    }
     return wrap;
   }
   if (s.kind === 'agent') return el('span', `Note from an agent · ${wallClock(p.createdAt)}`, 'muted small');
