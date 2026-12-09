@@ -472,8 +472,12 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       if (epoch !== v.epoch) return;
       v.ops.delete(op);
       v.undo.delete(key);
-      step.todo = todo;
-      if (step.todoTag?.id !== todo.todo) step.todoTag = null; // removed, or another to-do since: the next load brings its tag
+      // The step as captured and as shown now (a poll may have replaced the data meanwhile).
+      const shown = v.data?.current?.version === doc.version ? v.data.current.plans.flatMap(p => p.steps).find(s => s.id === step.id) : null;
+      for (const s of new Set([step, shown].filter(Boolean))) {
+        s.todo = todo;
+        if (s.todoTag?.id !== todo.todo) s.todoTag = null; // removed, or another to-do since: the next load brings its tag
+      }
       render();
       await refresh(true);
       if (epoch !== v.epoch) return;
@@ -522,8 +526,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     // The focus stays where it was; when that control is gone (a step that can no longer be added), on its plan's chevron.
     if (before) {
       const plan = /(?:^|[:.])(p\d+)(?=[.:]|$)/.exec(before)?.[1];
-      // A "→ T-n" tag is keyed apart from the slot only while its Undo shows: once Undo goes, the focus stays on the tag.
-      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (before.endsWith(':tag') ? findControl(`[data-focus="${CSS.escape(before.slice(0, -4))}"]`) : null)
+      // Focus on a slot's Undo that went away moves to its "→ T-n" tag (never the other way: the slot may be Add by then).
+      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (before.startsWith('slot:') ? findControl(`[data-focus="${CSS.escape(`${before}:tag`)}"]`) : null)
         ?? (plan ? content.querySelector(`[data-focus="chev:${plan}"]`) : null))?.focus();
     }
   }
@@ -763,15 +767,16 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       const done = step.todoTag ? itemTag(step.todoTag, `${fk}:tag`, '→ ') : el('span', 'In to-dos', 'plan-done');
       box.append(done);
       const u = v.undo.get(key);
+      // The tag keeps its own key with or without Undo beside it; "In to-dos" (no tag) takes the slot's.
       if (u && u.generation === t.generation && (u.until > Date.now() || v.ops.has(`undo:${key}:${u.generation}`))) {
         const undo = button('Undo', 'plans-link plan-undo', fk, null);
         undo.setAttribute('aria-label', `Undo adding “${plan.label}” to the to-dos`);
         undo.onclick = act(undo, epoch => undoTodo(epoch, doc, step));
         box.append(undo);
-      } else focusKey(done, fk);
+      } else if (!step.todoTag) focusKey(done, fk);
       return box;
     }
-    if (t.state === 'already in to-dos' && step.todoTag) { box.append(itemTag(step.todoTag, fk, '→ ')); return box; }
+    if (t.state === 'already in to-dos' && step.todoTag) { box.append(itemTag(step.todoTag, `${fk}:tag`, '→ ')); return box; }
     if (t.state === 'already in to-dos') {
       // The id never breaks at its hyphen: "Already in to-dos" / "(T-12)".
       const done = focusKey(el('span', 'Already in to-dos ', 'plan-done'), fk);

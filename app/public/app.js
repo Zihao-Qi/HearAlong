@@ -893,13 +893,16 @@ async function openPlan(owner, planId, run, item) {
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
     const project = projectView.project?.id, from = meetingId, generation = selectionGeneration, stamp = projectView.stamp;
-    // Anything the user started meanwhile (an edit, another control) wins over this switch, which would discard it.
-    const focus = document.activeElement?.dataset?.focus ?? null;
-    const same = () => from === meetingId && generation === selectionGeneration && projectView.project?.id === project
-      && (document.activeElement?.dataset?.focus ?? null) === focus;
+    // Anything the user does meanwhile (focus moved, typing, a click) wins over this switch, which would discard it.
+    let touched = false;
+    const touch = () => { touched = true; };
+    const events = ['focusin', 'input', 'pointerdown', 'keydown'];
+    for (const name of events) document.addEventListener(name, touch, true);
+    const same = () => !touched && from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
     let detail;
     try { detail = await api(`/api/meetings/${owner}`); }
     catch (error) { log(`Could not open that plan: ${error.message}`, true); if (same()) void refreshProject(); return; }
+    finally { for (const name of events) document.removeEventListener(name, touch, true); }
     // Nothing changed meanwhile: the same meeting and project, memory as it was (a move elsewhere changes it), the same link,
     // and no recording started.
     const link = projectView.data?.plans?.[item];
@@ -3300,7 +3303,6 @@ async function refreshProject() {
   try {
     const [data, run] = await Promise.all([api(`/api/projects/${project.id}/memory`), api(`/api/meetings/${owner}/memory/run`)]);
     if (sequence !== projectView.sequence || owner !== meetingId || projectView.project?.id !== project.id) return;
-    projectView.dataStamp = stamp;
     // Open timelines show what just happened; the user's changes of the last 15 s keep their Undo after a reload.
     await Promise.all([...projectView.expanded.keys()].map(async id => {
       try {
@@ -3320,6 +3322,7 @@ async function refreshProject() {
     }
     bindProjectData(data);
     projectView.data = data;
+    projectView.dataStamp = stamp; // with the links it read, never before them
     logSkippedFiles(project.id, data.files);
     projectView.run = run.run;
     projectView.owner = owner;
