@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { startServer } from '../src/server.ts';
 import { MeetingStore } from '../src/store.ts';
 import { Memory } from '../src/memory.ts';
+import { Proposals } from '../src/proposals.ts';
 import { EXPLORATION_LIMITS } from '../src/explorations.ts';
 import type { PiTaskOptions, PiTaskResult } from '../src/pi-task.ts';
 import { EXPLORE_PROMPT, PLAN_PROMPT, PlanVersions, loadRunPlans, type PlansPage } from '../src/plans/index.ts';
@@ -635,5 +636,43 @@ test('tags: a linked bullet shows its item in Notes, the plan is "For" it, a ste
     // "plan ›": the question and the to-do each point at the newest plan linked to them.
     const linked = (await s.call(`/api/projects/${project.id}/memory`)).body.plans;
     assert.deepEqual(Object.fromEntries(Object.entries(linked).map(([item, p]: [string, any]) => [item, [p.meetingId, p.plan]])), { 'Q-1': [id, 'p1'], [todoId]: [id, 'p2'] });
+  } finally { await s.close(); }
+});
+
+test('plan answers: a complete, checked answer for a linked open question waits as "Mark Q-1 answered?"; Plan again replaces it; Yes answers', async () => {
+  const s = await setup();
+  try {
+    const [id] = s.ids;
+    const project = await s.intoProject(id);
+    await s.writeNotes(id);
+    await s.plan(id);
+    const waiting = async () => ((await s.call(`/api/projects/${project.id}/proposals`)).body.proposals as any[]).filter(p => p.source.kind === 'planAnswer');
+    assert.deepEqual(await waiting(), [], 'no question is linked yet');
+    // The user's Yes on the open question's suggestion (as a notes run makes it): the confirmed link makes the dock plan's answer a suggestion.
+    const notes = (await s.call(`/api/meetings/${id}/notes`)).body.notes;
+    const question = notes.notes.openQuestions[0];
+    const memory = new Memory(s.app.store);
+    const source = { kind: 'meeting', meetingId: id, notesVersion: notes.version, section: 'openQuestions', index: 0, note: question.text, lines: question.cites.map((c: string) => ({ id: c })) };
+    new Proposals(s.app.store, memory, { clock: Date.now } as never).propose(project.id, 'link', [{ key: 'link', source, sourceText: question.text, section: 'openQuestions',
+      kind: 'new', lane: 'ok', flags: [], alternatives: [], reason: '', targets: {}, summary: 'New question', changes: [{ op: 'create', type: 'question', text: question.text, source }] }] as never, {});
+    const link = ((await s.call(`/api/projects/${project.id}/proposals`)).body.proposals as any[]).find(p => p.summary === 'New question');
+    assert.equal((await s.call(`/api/projects/${project.id}/proposals/${link.id}/accept`, 'POST', { requestId: randomUUID() })).status, 200);
+    await s.until(async () => (await waiting()).length === 1, 'the answer suggestion');
+    const [first] = await waiting();
+    assert.deepEqual([first.summary, first.meetingId, first.sourceText, first.changes[0].op, first.changes[0].item, first.source.plan],
+      ['Q-1 answered', id, 'In the tiled returns alcove until the carpet dries', 'answer', 'Q-1', 'p1']);
+    // Plan again: the old run's answer is withdrawn and the new run's made.
+    await s.plan(id);
+    await s.until(async () => (await waiting()).some(p => p.source.run !== first.source.run), 'the new run\'s answer suggestion');
+    const [second] = await waiting();
+    assert.equal((await waiting()).length, 1);
+    // Yes: the question is answered from the plan, and nothing more is suggested for it.
+    assert.equal((await s.call(`/api/projects/${project.id}/proposals/${second.id}/accept`, 'POST', { requestId: randomUUID() })).status, 200);
+    const q = memory.items(project.id).find(i => i.id === 'Q-1')!;
+    assert.deepEqual([q.status, q.fields.answer], ['answered', 'In the tiled returns alcove until the carpet dries']);
+    assert.equal(memory.timeline(project.id, 'Q-1').at(-1)!.source!.kind, 'planAnswer');
+    await s.plan(id);
+    await new Promise(r => setTimeout(r, 200));
+    assert.deepEqual(await waiting(), [], 'an answered question is not asked again');
   } finally { await s.close(); }
 });

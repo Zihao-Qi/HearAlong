@@ -607,6 +607,26 @@ export class Proposals {
         .run(randomUUID(), project, run, null, p.key, JSON.stringify({ ...payload, ...extra }), 'pending', now);
     }
   }
+  /**
+   * Plan answers (right-pane redesign §6.4), made and withdrawn by code: `wanted` are the meeting's answer suggestions now.
+   * A waiting one no longer wanted (Plan again, an explored plan replaced, the link gone) is withdrawn; a wanted one is made once
+   * per answer ever, so a No or a withdrawal is not asked again.
+   */
+  syncPlanAnswers(project: string, meetingId: string, wanted: Plan[]) {
+    transaction(this.store.db, () => {
+      const now = this.options.clock();
+      const rows = this.store.db.prepare("SELECT id, sourceKey, status FROM memory_proposals WHERE project=? AND meetingId=? AND sourceKey LIKE 'planAnswer:%'")
+        .all(project, meetingId) as { id: string; sourceKey: string; status: string }[];
+      const keys = new Set(wanted.map(p => p.key)), known = new Set(rows.map(r => r.sourceKey));
+      for (const r of rows) if (r.status === 'pending' && !keys.has(r.sourceKey)) this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, r.id);
+      for (const p of wanted) {
+        if (known.has(p.key)) continue;
+        const { lane: _lane, ...payload } = p;
+        this.store.db.prepare('INSERT INTO memory_proposals (id,project,run,meetingId,sourceKey,payload,status,createdAt) VALUES (?,?,?,?,?,?,?,?)')
+          .run(randomUUID(), project, `planAnswer:${p.source.kind === 'planAnswer' ? p.source.run : ''}`, meetingId, p.key, JSON.stringify(payload), 'pending', now);
+      }
+    });
+  }
   withdrawCapture(project: string, capture: string) {
     for (const p of this.list(project).filter(p => p.capture === capture)) this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(this.options.clock(), p.id);
   }

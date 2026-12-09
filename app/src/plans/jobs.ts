@@ -3,6 +3,8 @@
 // the Plans routes do: the page's view (view.ts), Plan, Explore further, Cancel, Add to to-dos and its Undo, and automatic
 // planning after the notes. A run pins its inputs, builds its input, prepares the PDF text, runs Pi with the run's tools and
 // limits while its evidence is saved, checks the answer and publishes compare-and-swap; a newer version keeps its plans aside.
+import { planAnswerPlans } from './answers.ts';
+import type { Plan } from '../proposals.ts';
 import { rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +68,8 @@ export class PlanJobs {
     stale: (meetingId: string) => Promise<boolean>;
     /** A to-do was added or undone in this project: its memory files are written again. */
     changed: (projectId: string) => void;
+    /** After a version is published: its answers may become suggestions (right-pane redesign §6.4). */
+    published?: (meetingId: string) => void;
     models?: { plan: string; explore: string } | ((kind: ExplorationKind) => Promise<string>);
   };
   private cache = new Map<string, PublishedVersion>();
@@ -162,6 +166,19 @@ export class PlanJobs {
       plan: plan => planTags(record, plan.originPins.notesVersion, plan.fromItems, { tags, links, items }),
       todo: (id, inProject) => { const item = inProject === project ? resolveItem(items, id) : null; return item ? tagOf(item) : null; },
     };
+  }
+  /**
+   * The answer suggestions the meeting's newest plans make now (right-pane redesign §6.4): only in its project, from a complete,
+   * checked answer whose bullets the user linked to exactly one open question.
+   */
+  async answerPlans(project: string, meetingId: string): Promise<Plan[]> {
+    const doc = (await this.versions(meetingId)).at(-1) ?? null;
+    if (!doc) return [];
+    const notes = await this.options.notes.forPrompt(meetingId);
+    const items = itemsById(this.options.memory, project);
+    const links = meetingLinks(this.options.memory, project, meetingId, items);
+    const tags = notes ? bulletTags(notes, links, items) : {};
+    return planAnswerPlans({ meetingId, doc, notes, tags, links, items });
   }
   /** One published version, read once (versions are immutable files). */
   private async cachedVersion(meetingId: string, n: number) {
@@ -441,7 +458,11 @@ export class PlanJobs {
         ctx.signal.throwIfAborted();
         const published = await o.versions.publish(meetingId, doc, ctx.commit);
         if (kind === 'plan' && ('published' in published || 'conflict' in published)) await history.record('plans', o.clock() - progress.startedAt).catch(error => console.warn('Plans duration:', error));
-        if ('published' in published) { this.publications++; return { outcome: 'published', version: published.published.version }; }
+        if ('published' in published) {
+          this.publications++;
+          try { o.published?.(meetingId); } catch (error) { console.warn(`After plans: ${(error as Error).message}`); }
+          return { outcome: 'published', version: published.published.version };
+        }
         if ('conflict' in published) return { outcome: 'kept', newest: published.conflict.newest };
         return { outcome: 'refused', message: published.refused };
       } finally { await rm(view, { recursive: true, force: true }).catch(() => {}); }

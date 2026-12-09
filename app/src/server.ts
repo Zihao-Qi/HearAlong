@@ -423,7 +423,14 @@ export async function startServer(options: {
     // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).
     /** The meeting a suggestion came from, for the brief's summary; agent notes and files have none. */
     const meetingOfProposal = (projectId: string, id: string) => { const p = proposals.get(projectId, id); return p.source.kind === 'meeting' ? p.meetingId : null; };
-    const changed = (projectId: string) => { proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId); };
+    // Set once the plans exist (below).
+    let syncAnswers = (_meetingId: string) => {};
+    const meetingStore = store;
+    const changed = (projectId: string) => {
+      proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId);
+      // A link confirmed (or undone) can make a published plan's answer a suggestion, or take one back (§6.4).
+      for (const m of meetingStore.meetings()) if (projects.projectOf(m.id) === projectId) syncAnswers(m.id);
+    };
     // Only notes written after the meeting update memory by themselves; drafts written while it is still being recorded,
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
@@ -536,12 +543,20 @@ export async function startServer(options: {
       } });
     await explorations.load();
     // The plans of a meeting (M7b §2b): published versions in data/plans, their to-dos and automatic attempts in the database.
+    /** The plan answers waiting as suggestions for a meeting, made and withdrawn as its plans and links change (§6.4). */
+    syncAnswers = (meetingId: string) => {
+      const projectId = projects.projectOf(meetingId);
+      if (!projectId) return;
+      planJobs.answerPlans(projectId, meetingId)
+        .then(wanted => { if (projects.projectOf(meetingId) === projectId) proposals.syncPlanAnswers(projectId, meetingId, wanted); })
+        .catch(error => console.warn(`Plan answers: ${(error as Error).message}`));
+    };
     const planJobs = new PlanJobs({ store, directory, clock, explorations, cooldowns, memory, projects, notes: notesJobs, pdfText,
       versions: new PlanVersions(directory, clock), todos: new PlanTodos(store, memory, clock), auto: new AutoPlanning(store, clock),
       enabled: Boolean(planPi), web: () => ai.web, webUnavailable,
       models: async kind => ai.allow(await planModel(kind, () => ai.require('main'))),
       materialEvidence: (path, blocks) => files.evidenceAllowed(path, blocks),
-      final: id => !stillComing(id), stale: id => notesJobs.status(id).then(s => s.stale), changed: id => changed(id) });
+      final: id => !stillComing(id), stale: id => notesJobs.status(id).then(s => s.stale), changed: id => changed(id), published: id => syncAnswers(id) });
     /** What is running for a meeting, in words; a move waits for all of it (§8.2). Synchronous, so the caller can move right after. */
     const busy = (meetingId: string) => [
       ...(isRecording(meetingId) || receivingPcm.has(meetingId) ? ['the recording'] : []),
@@ -1259,6 +1274,7 @@ export async function startServer(options: {
           if (projectId === undefined) throw new HttpError(400, 'Give a projectId, or null for no project.');
           projects.move(meetingId, projectId, busy(meetingId), { useMeetingGlossary: value.useMeetingGlossary === true, also: () => proposals.withdrawMeeting(meetingId) });
           planJobs.publications++; // a meeting moved in or out changes which plans "plan ›" can open
+          syncAnswers(meetingId); // its plan answers belong to the new project now (the old one's were withdrawn with the move)
           if (projectId) files.touch(projectId);
           send(res, 200, { project: projectId ? projects.get(projectId) : null }); return;
         }
