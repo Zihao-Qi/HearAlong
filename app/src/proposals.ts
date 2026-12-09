@@ -445,24 +445,24 @@ export class Proposals {
     for (const p of only ? [this.get(project, only)].filter(p => p.status === 'pending') : this.list(project)) {
       if (p.kind !== 'new') continue;
       const raw = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload)) as
-        Plan & { live?: { flag: string; added: string[] } };
+        Plan & { live?: { flag?: string; added?: string[] } };
+      const before = { flag: typeof raw.live?.flag === 'string' ? raw.live.flag : null, added: Array.isArray(raw.live?.added) ? raw.live.added : [] };
       const create = raw.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
       // Every item it now matches, closest first: no single pick can hide an exact match behind a weaker one.
       const ids = create ? items.filter(i => i.type === create.type).map(i => ({ id: i.id, score: overlap(create.text, i.text) }))
         .filter(m => m.score >= 0.5).sort((a, b) => b.score - a.score).map(m => m.id) : [];
       const flag = ids.length ? `possible duplicate of ${ids.join(', ')}` : null;
-      if (flag === (raw.live?.flag ?? null)) continue;
-      // Take back the previous live warning (the flags from planning stay), then add the current one.
-      let flags = raw.live ? raw.flags.filter(f => f !== raw.live!.flag) : raw.flags;
-      let alternatives = raw.live ? raw.alternatives.filter(a => !raw.live!.added.includes(a)) : raw.alternatives;
+      // Take back the previous live warning (the flags from planning stay), then add the current one; the current matches
+      // always come first in "Belongs to another item…", closest first.
+      let flags = before.flag ? raw.flags.filter(f => f !== before.flag) : raw.flags;
+      let alternatives = raw.alternatives.filter(a => !before.added.includes(a));
+      const added = ids.filter(id => !alternatives.includes(id));
+      alternatives = [...ids, ...alternatives.filter(a => !ids.includes(a))];
       let live: { flag: string; added: string[] } | undefined;
-      if (flag && !flags.includes(flag)) {
-        const added = ids.filter(id => !alternatives.includes(id));
-        flags = [...flags, flag];
-        alternatives = [...ids, ...alternatives.filter(a => !ids.includes(a))];
-        live = { flag, added };
-      }
-      this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'").run(JSON.stringify({ ...raw, flags, alternatives, live }), p.id);
+      if (flag && !flags.includes(flag)) { flags = [...flags, flag]; live = { flag, added }; }
+      else if (added.length) live = { flag: '', added };
+      const next = JSON.stringify({ ...raw, flags, alternatives, live });
+      if (next !== JSON.stringify(raw)) this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'").run(next, p.id);
     }
   }
   /** Recorded by the AI and nothing of it confirmed yet (the item, or the "raised again" link). */
