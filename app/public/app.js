@@ -888,6 +888,11 @@ function itemTag(tag, key, prefix, project) {
 async function openPlan(owner, planId, run) {
   if (owner !== meetingId) {
     if ($('new-meeting').disabled) { log('Stop the recording first to open another meeting’s plan.', true); return; }
+    // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
+    const project = projectView.project?.id, from = meetingId;
+    const detail = await api(`/api/meetings/${owner}`).catch(() => null);
+    if (from !== meetingId || projectView.project?.id !== project) return;
+    if (!project || detail?.project?.id !== project) { log('That plan’s meeting is no longer in this project.'); void refreshProject(); return; }
     selectMeeting(owner);
   }
   if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
