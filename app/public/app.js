@@ -887,6 +887,17 @@ function itemTag(tag, key, prefix, project) {
  * "plan ›": opens the plan in Plans, outlined; a plan of another meeting opens that meeting (not while recording). `run` is
  * the run that made it: Plan again reuses plan ids, so a replaced plan is not shown in its place.
  */
+/**
+ * Whether the user does anything (types, clicks, presses a key) while a link waits on the server: then its late switch would
+ * discard what they started, so it is dropped. Not focus itself: a redraw restoring focus to the link is the app, not the user.
+ */
+function userActs() {
+  const events = ['input', 'pointerdown', 'keydown'];
+  const watch = { acted: false, stop: () => { for (const name of events) document.removeEventListener(name, touch, true); } };
+  const touch = () => { watch.acted = true; };
+  for (const name of events) document.addEventListener(name, touch, true);
+  return watch;
+}
 async function openPlan(owner, planId, run, item) {
   // A link from a read older than the memory seen since (a plan published, a meeting moved) is read again first.
   if (projectView.dataStamp !== projectView.stamp) { await refreshProject(); return; }
@@ -895,17 +906,12 @@ async function openPlan(owner, planId, run, item) {
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
     const project = projectView.project?.id, from = meetingId, generation = selectionGeneration, stamp = projectView.stamp;
-    // Anything the user does meanwhile (typing, a click, a key) wins over this switch, which would discard it. Not focus
-    // itself: a redraw restoring focus to this link is the app, not the user.
-    let touched = false;
-    const touch = () => { touched = true; };
-    const events = ['input', 'pointerdown', 'keydown'];
-    for (const name of events) document.addEventListener(name, touch, true);
-    const same = () => !touched && from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
+    const user = userActs();
+    const same = () => !user.acted && from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
     let detail;
     try { detail = await api(`/api/meetings/${owner}`); }
     catch (error) { log(`Could not open that plan: ${error.message}`, true); if (same()) void refreshProject(); return; }
-    finally { for (const name of events) document.removeEventListener(name, touch, true); }
+    finally { user.stop(); }
     // Nothing changed meanwhile: the same meeting and project, memory as it was (a move elsewhere changes it), the same link,
     // and no recording started.
     const link = projectView.data?.plans?.[item];
@@ -925,7 +931,11 @@ async function openItem(id, project) {
   const here = () => Boolean(projectView.project) && (!project || project === projectView.project.id);
   if (!here()) return;
   const owner = meetingId;
-  if (!projectView.data?.items.some(i => i.id === id)) { await refreshProject(); if (owner !== meetingId || !here()) return; }
+  if (!projectView.data?.items.some(i => i.id === id)) {
+    const user = userActs();
+    try { await refreshProject(); } finally { user.stop(); }
+    if (user.acted || owner !== meetingId || !here()) return;
+  }
   const item = projectView.data?.items.find(i => i.id === id);
   // The filter shows it: everything open, or closed and old.
   if (item && !visibleItems().some(i => i.id === id)) {

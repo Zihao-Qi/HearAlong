@@ -440,7 +440,9 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
   let clicked = 0;
   const signature = async () => JSON.stringify([await page.evaluate(() => [document.getElementById('plans')!.innerHTML, document.getElementById('plans-options-slot')!.innerHTML,
     document.querySelector('#plans [role="status"][aria-live]')?.textContent,
-    document.querySelector('#transcript .cited')?.getAttribute('data-id') ?? null, document.body.dataset.tab]), counts()]);
+    document.querySelector('#transcript .cited')?.getAttribute('data-id') ?? null, document.body.dataset.tab,
+    // A to-do tag opens Project in place of Plans (wide windows have no body tab to show it).
+    document.getElementById('plans')!.checkVisibility()]), counts()]);
   let guard = 0;
   for (; guard < 600; guard++) {
     const next = await page.evaluate(seen => {
@@ -449,7 +451,7 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
         .filter(b => b.offsetParent && !(b as HTMLButtonElement).disabled && b.getAttribute('aria-disabled') !== 'true' && !seen.includes(key(b)));
       // Finish a head menu before trying rows behind it; then visit opened details before their closing controls.
       const c = all.find(b => b.closest('[role="menu"]')) ?? all.find(b => b.closest('.plan-details')) ?? all.find(b => b.getAttribute('aria-expanded') !== 'true') ?? all[0];
-      return c ? { key: key(c), focus: c.dataset.focus!, label: c.textContent!.trim() || c.getAttribute('aria-label') || '' } : null;
+      return c ? { key: key(c), focus: c.dataset.focus!, label: c.textContent!.trim() || c.getAttribute('aria-label') || '', tag: c.classList.contains('item-tag') } : null;
     }, [...done]);
     if (!next) break;
     done.add(next.key);
@@ -458,11 +460,21 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
     // A run that publishes while the walk goes on replaces the rows (their keys name the version): a control gone is skipped.
     // Follow this control's stable key through a publication; its answer text can change while click waits for actionability.
     try { await clickSettled(page, target); }
-    catch { if (await page.locator(`:is(#plans, #plans-options-slot) [data-focus="${next.focus.replace(/"/g, '\\"')}"]`).count()) silent.push(`${next.label} (could not be clicked)`); continue; }
+    // Only a control still there counts: an Undo that timed out meanwhile leaves focusable text under its key, not a button.
+    catch (error) {
+      const why = (error as Error).message.replace(/\u001b\[\d+m/g, '').split('\n').map(l => l.trim()).filter(Boolean).slice(-3).join(' / ').slice(0, 300);
+      if (await page.locator(`:is(#plans, #plans-options-slot) :is(button, a)[data-focus="${next.focus.replace(/"/g, '\\"')}"]`).count()) silent.push(`${next.label} (could not be clicked: ${why})`);
+      continue;
+    }
     clicked++;
     let changed = await signature() !== before;
     for (let i = 0; i < 15 && !changed; i++) { await page.waitForTimeout(100); changed = await signature() !== before; }
     if (!changed) silent.push(next.label);
+    // A to-do tag may read Project first (which already changes the section's options) and only then open Project in place of
+    // Plans: wait for that, or the next control is hidden under the walk.
+    if (next.tag && !await page.waitForFunction(() => !document.getElementById('plans')!.checkVisibility(), undefined, { timeout: 3000 }).then(() => true, () => false)) {
+      silent.push(`${next.label} (did not open Project)`);
+    }
     // "Show in the transcript" opens the transcript (compact: its tab); come back to the notes.
     if (!(await page.locator('#plans').isVisible())) await page.locator(await page.locator('#ctab-plans').isVisible() ? '#ctab-plans' : '#tab-plans').click();
   }
