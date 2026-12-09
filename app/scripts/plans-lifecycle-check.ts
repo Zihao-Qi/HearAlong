@@ -37,7 +37,8 @@ export async function plansLifecycleCheck(page: Page): Promise<[string, boolean]
       const oldRows = [...host.querySelectorAll('.plan-row')];
       Date.now = () => now() + 16_000;
       view.render();
-      check('expired Undo hands focus to focusable text', document.activeElement?.textContent === 'In to-dos' && (document.activeElement as HTMLElement).tabIndex === -1);
+      // To the to-do's tag ("→ T-n") once the page has read it, or to the focusable "In to-dos" text before that.
+      check('expired Undo hands focus to the to-do', /^(In to-dos|→ T-\d+)$/.test(document.activeElement?.textContent ?? '') && row().contains(document.activeElement));
       check('detached row handles explain the old height-check flake', oldRows.every(r => r.getBoundingClientRect().height === 0)
         && [...host.querySelectorAll('.plan-row')].every(r => r.getBoundingClientRect().height > 0));
       Date.now = now;

@@ -927,3 +927,16 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 .mem-line, .mem-text { min-width: 0; max-width: 100%; }
 .mem-text, .card-text, .note-quote, .brief-text, .tell-result { overflow-wrap: anywhere; }
 .board-none { margin: 8px 0; }
+
+/* Tags from stored links (right-pane redesign §4): a linked project item as it is now; it opens the item in Project. */
+/* The button is the 44×44 px target; the pill inside is what shows. Negative block margins keep a line of text its height. */
+.item-tag { flex: none; display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; margin-block: -10px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
+.item-pill { padding: 2px 8px; border-radius: 999px; background: #E6F3EB; color: var(--ok); font: 600 11.5px/1.4 var(--sans); white-space: nowrap; }
+.item-tag:hover .item-pill { background: #D3EADB; }
+.note-tags { display: inline-flex; gap: 4px; margin-inline-start: 6px; vertical-align: baseline; }
+.note-tags:empty { display: none; }
+.plan-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 12px; }
+.plan-more-tags { font-size: 12px; color: var(--muted, #4A5566); }
+.plan-slot .item-tag { justify-self: start; margin-block: 0; }
+.mem-plan { flex: none; margin-inline-start: auto; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.mem-row.outlined, .plan.outlined { border-radius: 6px; box-shadow: 0 0 0 2px var(--accent); }

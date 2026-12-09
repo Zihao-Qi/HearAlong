@@ -265,7 +265,8 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       check(`${t}: complete answer and step: “Answer:” and “Next:”`, /^Answer: No: the forest site/.test((await text(page, '#plans .plan-answer'))[0]) && /^Next: Rewrite/.test((await text(page, '#plans .plan-step'))[0]));
       check(`${t}: partial answer: “So far:”`, (await text(page, '#plans .plan-answer'))[1]?.startsWith('So far:'));
       check(`${t}: step only, with “Next:”, for Marta`, (await text(page, '#plans .plan-step'))[2]?.startsWith('Next: Send Marta') && await page.locator('#plans .plan-for', { hasText: 'for Marta' }).count() === 1);
-      check(`${t}: In to-dos and Already in to-dos (T-1)`, await page.locator('#plans .plan-done', { hasText: /^In to-dos$/ }).count() === 1 && await page.locator('#plans .plan-done', { hasText: 'Already in to-dos (T-1)' }).count() === 1);
+      // In the meeting's project, a step that became a to-do shows it as a tag ("→ T-2"), also one added from another version.
+      check(`${t}: → T-2 and → T-1 tags for the steps in to-dos`, await page.locator('#plans .plan-slot .item-tag', { hasText: /^→ T-2$/ }).count() === 1 && await page.locator('#plans .plan-slot .item-tag', { hasText: /^→ T-1$/ }).count() === 1);
       await page.locator('#plans .plans-more button').click();
       check(`${t}: 3 more shows all six`, (await rowHeights(page)).length === 6);
       await geometry(page, `${t} (all six)`);
@@ -273,11 +274,12 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       const long = await page.locator('#plans .plan:nth-child(5) .plan-step').innerText();
       check(`${t}: over-long row text shown in full`, long.endsWith('nobody at the meeting knew the new number.'), long);
       await shoot(page, `plans-${config}-all`);
-      // Add, from the keyboard: In to-dos in the same slot, the focus on its Undo; no row changes height (also after the next load).
+      // Add, from the keyboard: the to-do in the same slot ("In to-dos", then its tag), the focus on its Undo; no row changes height
+      // (also after the next load).
       const before = await rowHeights(page);
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').focus();
       await page.keyboard.press('Enter');
-      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-done', { hasText: 'In to-dos' }).waitFor();
+      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       await page.locator('#plans .plan:nth-child(2) .plan-row button', { hasText: 'Undo' }).waitFor();
       check(`${t}: the focus moves to Undo`, await page.evaluate(() => document.activeElement?.textContent === 'Undo'));
       const undoBox = await page.evaluate(() => {
@@ -297,11 +299,11 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').waitFor();
       check(`${t}: Undo gives Add again, same height`, JSON.stringify(await rowHeights(page)) === JSON.stringify(before));
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').click();
-      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-done', { hasText: 'In to-dos' }).waitFor();
+      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       check(`${t}: Add again after Undo`, true);
       // The step that was undone before this page opened: Add again.
       await page.locator('#plans .plan:nth-child(5) .plan-row .plan-add').click();
-      await page.locator('#plans .plan:nth-child(5) .plan-row .plan-done').waitFor();
+      await page.locator('#plans .plan:nth-child(5) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       check(`${t}: Add on a step undone earlier`, JSON.stringify(await rowHeights(page)) === JSON.stringify(before));
       // A follow-on keeps its condition.
       await page.locator('#plans .plan:nth-child(2) .plan-chev').click();
@@ -438,7 +440,9 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
   let clicked = 0;
   const signature = async () => JSON.stringify([await page.evaluate(() => [document.getElementById('plans')!.innerHTML, document.getElementById('plans-options-slot')!.innerHTML,
     document.querySelector('#plans [role="status"][aria-live]')?.textContent,
-    document.querySelector('#transcript .cited')?.getAttribute('data-id') ?? null, document.body.dataset.tab]), counts()]);
+    document.querySelector('#transcript .cited')?.getAttribute('data-id') ?? null, document.body.dataset.tab,
+    // A to-do tag opens Project in place of Plans (wide windows have no body tab to show it).
+    document.getElementById('plans')!.checkVisibility()]), counts()]);
   let guard = 0;
   for (; guard < 600; guard++) {
     const next = await page.evaluate(seen => {
@@ -447,7 +451,7 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
         .filter(b => b.offsetParent && !(b as HTMLButtonElement).disabled && b.getAttribute('aria-disabled') !== 'true' && !seen.includes(key(b)));
       // Finish a head menu before trying rows behind it; then visit opened details before their closing controls.
       const c = all.find(b => b.closest('[role="menu"]')) ?? all.find(b => b.closest('.plan-details')) ?? all.find(b => b.getAttribute('aria-expanded') !== 'true') ?? all[0];
-      return c ? { key: key(c), focus: c.dataset.focus!, label: c.textContent!.trim() || c.getAttribute('aria-label') || '' } : null;
+      return c ? { key: key(c), focus: c.dataset.focus!, label: c.textContent!.trim() || c.getAttribute('aria-label') || '', tag: c.classList.contains('item-tag') } : null;
     }, [...done]);
     if (!next) break;
     done.add(next.key);
@@ -456,11 +460,21 @@ async function clickEverything(page: Page, t: string, counts: () => { downloads:
     // A run that publishes while the walk goes on replaces the rows (their keys name the version): a control gone is skipped.
     // Follow this control's stable key through a publication; its answer text can change while click waits for actionability.
     try { await clickSettled(page, target); }
-    catch { if (await page.locator(`:is(#plans, #plans-options-slot) [data-focus="${next.focus.replace(/"/g, '\\"')}"]`).count()) silent.push(`${next.label} (could not be clicked)`); continue; }
+    // Only a control still there counts: an Undo that timed out meanwhile leaves focusable text under its key, not a button.
+    catch (error) {
+      const why = (error as Error).message.replace(/\u001b\[\d+m/g, '').split('\n').map(l => l.trim()).filter(Boolean).slice(-3).join(' / ').slice(0, 300);
+      if (await page.locator(`:is(#plans, #plans-options-slot) :is(button, a)[data-focus="${next.focus.replace(/"/g, '\\"')}"]`).count()) silent.push(`${next.label} (could not be clicked: ${why})`);
+      continue;
+    }
     clicked++;
     let changed = await signature() !== before;
     for (let i = 0; i < 15 && !changed; i++) { await page.waitForTimeout(100); changed = await signature() !== before; }
     if (!changed) silent.push(next.label);
+    // A to-do tag may read Project first (which already changes the section's options) and only then open Project in place of
+    // Plans: wait for that, or the next control is hidden under the walk.
+    if (next.tag && !await page.waitForFunction(() => !document.getElementById('plans')!.checkVisibility(), undefined, { timeout: 3000 }).then(() => true, () => false)) {
+      silent.push(`${next.label} (did not open Project)`);
+    }
     // "Show in the transcript" opens the transcript (compact: its tab); come back to the notes.
     if (!(await page.locator('#plans').isVisible())) await page.locator(await page.locator('#ctab-plans').isVisible() ? '#ctab-plans' : '#tab-plans').click();
   }

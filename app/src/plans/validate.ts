@@ -59,7 +59,7 @@ export type CheckedPlan = {
   rowFlags: string[];
   question: string;
   /** Valid N and S references, and what each stands for (so a to-do's payload names the notes, not their numbers). */
-  from: string[]; fromItems: { ref: string; section: string; text: string }[];
+  from: string[]; fromItems: { ref: string; section: string; text: string; index?: number; cites?: string[] }[];
   /** The verified owner (from the notes the plan cites), and the model's own claim when it differs. */
   owner: string | null; ownerClaimed: string | null;
   stateNow: string[]; checks: string[];
@@ -341,7 +341,8 @@ export function checkPlans(raw: unknown, context: CheckContext): CheckedRun {
       fromItems: from.map(ref => {
         const note = context.refs.notes.find(n => n.ref === ref);
         const line = context.refs.lines.find(l => l.ref === ref);
-        return note ? { ref, section: note.section, text: note.text } : { ref, section: 'transcript', text: line?.segmentId ?? ref };
+        // The bullet's place and lines, so its tag can be found again, also after the notes are rewritten (index: the plans before it matched by text).
+        return note ? { ref, section: note.section, text: note.text, index: note.index, cites: note.cites } : { ref, section: 'transcript', text: line?.segmentId ?? ref };
       }),
       owner: ownerOf(from, context.refs.notes), ownerClaimed: text(plan.owner),
       stateNow: [...new Set(stateNow)], checks: [...new Set(checks)], answer: null, steps: [], waitingOn: strings(plan.waitingOn), decideAfter: strings(plan.decideAfter),

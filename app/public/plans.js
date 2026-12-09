@@ -282,6 +282,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     owner: null, data: null, signature: null, sequence: 0, epoch: 0, busy: false, timer: 0,
     open: new Set(), quotes: new Set(), more: false, aside: false, review: false, earlier: new Set(), showKept: null,
     adding: new Set(), ops: new Map(), failed: new Map(), undo: new Map(), notice: null, menu: false, menuOpener: 'options',
+    outlined: null,
   };
   const content = el('div', undefined, 'plans-content');
   const live = el('p', undefined, 'visually-hidden');
@@ -314,6 +315,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     if (v.busy && !force) return;
     v.busy = true;
     const sequence = ++v.sequence;
+    let ok = false;
     try {
       const data = await api.getPlans(owner);
       const submissions = await Promise.all([...v.ops].filter(([key]) => key.startsWith('plan:') || key.startsWith('explore:'))
@@ -322,11 +324,15 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       const signature = JSON.stringify(data);
       // Compare with what is actually shown, including authoritative mutation replies applied locally.
       const changed = v.owner !== owner || signature !== JSON.stringify(v.data);
+      const previousVersion = v.owner === owner ? v.data?.current?.version ?? null : undefined;
       const withoutProgress = value => JSON.stringify(value ? { ...value, run: value.run ? { ...value.run, progress: null } : null } : null);
       const progressOnly = changed && v.owner === owner && withoutProgress(data) === withoutProgress(v.data);
       // Equal snapshots retain the objects captured by the existing controls' handlers.
       if (changed) v.data = data;
       v.owner = owner; v.signature = signature; v.lastError = null;
+      ok = true;
+      // New plans published: the project's "plan ›" links may point elsewhere now.
+      if (changed && data.current?.version !== undefined && previousVersion !== undefined && data.current.version !== previousVersion) hooks.onPublished?.();
       // A Plan or Explore further whose reply was lost: once its run has ended, the next click is a new attempt.
       for (const { key, o, run } of submissions) {
         if (v.ops.get(key) === o && run && !ACTIVE.has(run.state)) v.ops.delete(key);
@@ -349,6 +355,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
         if (ACTIVE.has(v.data?.run?.state) && hooks.visible()) v.timer = setTimeout(() => void refresh(), 1500);
       }
     }
+    return ok;
   }
 
   /** Runs an action from a control: one at a time per control; an error is announced, logged and shown above the plans. */
@@ -432,7 +439,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       const { result, todo } = await api.addTodo(v.owner, doc.version, step.id, { expect, opId: opId(op) });
       if (epoch !== v.epoch) return;
       v.ops.delete(op);
-      step.todo = todo; // shown at once; the next load confirms it
+      step.todo = todo; // shown at once; the next load confirms it (and brings the tag of a to-do made now)
+      if (step.todoTag?.id !== todo.todo) step.todoTag = null;
       if (todo.state === 'in to-dos' && result.created && !result.replayed) v.undo.set(key, { until: Date.now() + UNDO_MS, generation: todo.generation });
       announce(todo.state === 'in to-dos' ? `Added to the project’s to-dos${plan.owner ? `, for ${plan.owner}` : ''}.`
         : todo.state === 'already in to-dos' ? `Already in to-dos (${todo.todo}).` : 'It was added and then undone; it is not in the to-dos now.');
@@ -441,7 +449,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       if (epoch !== v.epoch) return;
       if (answered(error)) v.ops.delete(op);
       // A refusal is shown by the step's state (the next load); a stale page gets the state now at once.
-      if (error.code === 'generation' && error.current) step.todo = error.current;
+      if (error.code === 'generation' && error.current) { step.todo = error.current; if (step.todoTag?.id !== error.current.todo) step.todoTag = null; }
       if (!answered(error)) v.failed.set(key, error.message);
       else v.notice = { kind: 'warn', text: error.message, at: Date.now(), refusal: PROJECT_CODES.has(error.code) || Boolean(FLAG[error.code]) };
       announce(`Not added: ${error.message}`);
@@ -464,7 +472,13 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       if (epoch !== v.epoch) return;
       v.ops.delete(op);
       v.undo.delete(key);
-      step.todo = todo;
+      // The step as captured and as shown now (a poll may have replaced the data meanwhile).
+      const shown = v.data?.current?.version === doc.version ? v.data.current.plans.flatMap(p => p.steps).find(s => s.id === step.id) : null;
+      for (const s of new Set([step, shown].filter(Boolean))) {
+        if ((s.todo?.generation ?? 0) > todo.generation) continue; // added again since: that state is newer than this reply
+        s.todo = todo;
+        if (s.todoTag?.id !== todo.todo) s.todoTag = null; // removed, or another to-do since: the next load brings its tag
+      }
       render();
       await refresh(true);
       if (epoch !== v.epoch) return;
@@ -513,7 +527,9 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     // The focus stays where it was; when that control is gone (a step that can no longer be added), on its plan's chevron.
     if (before) {
       const plan = /(?:^|[:.])(p\d+)(?=[.:]|$)/.exec(before)?.[1];
-      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (plan ? content.querySelector(`[data-focus="chev:${plan}"]`) : null))?.focus();
+      // Focus on a slot's Undo that went away moves to its "→ T-n" tag (never the other way: the slot may be Add by then).
+      (findControl(`[data-focus="${CSS.escape(before)}"]`) ?? (before.startsWith('slot:') ? findControl(`[data-focus="${CSS.escape(`${before}:tag`)}"]`) : null)
+        ?? (plan ? content.querySelector(`[data-focus="chev:${plan}"]`) : null))?.focus();
     }
   }
 
@@ -748,17 +764,20 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     const fk = `slot:${where}:${key}`;
     const t = step.todo;
     if (t.state === 'in to-dos') {
-      const done = el('span', 'In to-dos', 'plan-done');
+      // "→ T-4" as the to-do is now (it opens it in Project); "In to-dos" when it is not in the meeting's project.
+      const done = step.todoTag ? itemTag(step.todoTag, `${fk}:tag`, '→ ') : el('span', 'In to-dos', 'plan-done');
       box.append(done);
       const u = v.undo.get(key);
+      // The tag keeps its own key with or without Undo beside it; "In to-dos" (no tag) takes the slot's.
       if (u && u.generation === t.generation && (u.until > Date.now() || v.ops.has(`undo:${key}:${u.generation}`))) {
         const undo = button('Undo', 'plans-link plan-undo', fk, null);
         undo.setAttribute('aria-label', `Undo adding “${plan.label}” to the to-dos`);
         undo.onclick = act(undo, epoch => undoTodo(epoch, doc, step));
         box.append(undo);
-      } else focusKey(done, fk);
+      } else if (!step.todoTag) focusKey(done, fk);
       return box;
     }
+    if (t.state === 'already in to-dos' && step.todoTag) { box.append(itemTag(step.todoTag, `${fk}:tag`, '→ ')); return box; }
     if (t.state === 'already in to-dos') {
       // The id never breaks at its hyphen: "Already in to-dos" / "(T-12)".
       const done = focusKey(el('span', 'Already in to-dos ', 'plan-done'), fk);
@@ -777,9 +796,37 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     return box;
   }
 
+  /** A green tag for a linked project item; it opens the item in Project (the page's hook). */
+  function itemTag(tag, key, prefix = '') {
+    // The button is the 44 px target; the pill inside is what shows. The project is the one Plans last read the meeting in: a
+    // move the page has not seen yet makes the tag do nothing rather than open another project's item.
+    const b = button('', 'item-tag', key, () => hooks.openItem?.(tag.id, v.data?.project?.id ?? null));
+    b.append(el('span', `${prefix}${tag.label}`, 'item-pill'));
+    b.setAttribute('aria-label', `Open ${tag.label} in Project`);
+    return b;
+  }
+  /** "For T-3 · Q-2 +1": the items the plan's bullets are linked to, two at most, then how many more. */
+  function forTags(plan) {
+    const tags = plan.tags ?? [];
+    if (!tags.length) return null;
+    const box = el('div', undefined, 'plan-tags');
+    tags.slice(0, 2).forEach((tag, i) => box.append(itemTag(tag, `for:${plan.id}:${tag.id}`, i ? '' : 'For ')));
+    if (tags.length > 2) {
+      const more = el('span', `+${tags.length - 2}`, 'plan-more-tags');
+      more.title = tags.slice(2).map(t => t.label).join(', ');
+      box.append(more);
+    }
+    return box;
+  }
+
   function planRow(doc, plan, kept) {
-    const section = el('section', undefined, 'plan');
+    // Only that plan of that run in that meeting: a replacement that reuses its id is never outlined.
+    const outlined = !kept && v.outlined?.id === plan.id && v.outlined.run === plan.origin.run && v.outlined.owner === v.owner && v.outlined.until > Date.now();
+    const section = el('section', undefined, `plan${outlined ? ' outlined' : ''}`);
+    section.dataset.plan = plan.id;
     section.setAttribute('aria-label', plan.label);
+    const tags = forTags(plan);
+    if (tags) section.append(tags);
     const open = v.open.has(plan.id);
     const detailsId = `plan-details-${plan.id}`;
     const toggle = () => { if (v.open.has(plan.id)) v.open.delete(plan.id); else v.open.add(plan.id); render(); };
@@ -940,5 +987,32 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   }
 
   host.hidden = true;
-  return { refresh, reset, render, closeMenu, get data() { return v.data; } };
+  /**
+   * Shows one plan of the current plans outlined for a moment ("plan ›" in Project), with the focus on it: out of the kept
+   * plans' view and the "more" fold. 'missing' when a good read shows no such plan from that run (replaced since); 'failed'
+   * when the plans could not be read or the meeting changed meanwhile.
+   */
+  async function outline(planId, run, ms = 4000) {
+    const owner = hooks.meetingId();
+    if (!(await refresh(true)) || owner !== hooks.meetingId() || v.owner !== owner) return 'failed';
+    const plans = v.data?.current?.plans ?? [];
+    const index = plans.findIndex(p => p.id === planId && p.origin.run === run);
+    if (index < 0) return 'missing';
+    v.showKept = null;
+    if (index >= SHOWN) v.more = true;
+    v.outlined = { id: planId, run, owner, until: Date.now() + ms };
+    render();
+    requestAnimationFrame(() => {
+      // Still that plan of that run in that meeting (a refresh may have rendered a replacement with the same id).
+      const now = v.data?.current?.plans.find(p => p.id === planId);
+      if (owner !== hooks.meetingId() || v.owner !== owner || v.showKept || now?.origin.run !== run) return;
+      const target = content.querySelector(`[data-focus="text:${CSS.escape(planId)}"]`);
+      target?.scrollIntoView?.({ block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    setTimeout(() => { if (v.outlined?.id === planId && v.outlined.until <= Date.now()) { v.outlined = null; render(); } }, ms + 50);
+    return true;
+  }
+
+  return { refresh, reset, render, closeMenu, outline, get data() { return v.data; } };
 }

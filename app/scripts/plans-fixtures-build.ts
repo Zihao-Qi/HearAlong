@@ -5,6 +5,7 @@
 // The content is invented for these fixtures (a bird-call detector study); nothing is taken from any test meeting.
 // Usage: node --experimental-strip-types scripts/plans-fixtures-build.ts  (writes public/plans-fixtures-data.js;
 // test/plans-fixtures.test.ts checks that the file is current, and that the fixture API keeps the domain's rules).
+import { itemsById, resolve as resolveItem, tagOf } from '../src/links.ts';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -339,7 +340,9 @@ export async function buildFixtures(directory: string) {
       meetingId: w.meetingId, todos: w.todos, versions: list }) : null;
     return plansPage({ enabled: true, notes: { version: options.notesVersion ?? 3, at: T0 - 40 * MIN }, project, projectName: id => [PROJECT, OTHER].find(p => p.id === id)?.name ?? null,
       versions: list, todos: latest ? w.todos.states(latest, project?.id ?? null) : {}, current, jobs: options.jobs ?? [],
-      progress: id => progress[id] ?? { files: 0, pages: 0, checks: 0 }, kept: options.kept ?? null });
+      progress: id => progress[id] ?? { files: 0, pages: 0, checks: 0 }, kept: options.kept ?? null,
+      // "→ T-2" from the world's real memory; no notes bullet is linked in these fixtures, so no "For" tags.
+      links: project ? { plan: () => [], todo: (id, inProject) => { const item = inProject === project.id ? resolveItem(itemsById(w.memory, project.id), id) : null; return item ? tagOf(item) : null; } } : undefined });
   };
   const running = (meetingId: string, id: string) => job(meetingId, id, { state: 'running', createdAt: T0 - MIN, startedAt: T0 - MIN, finishedAt: null });
   const waiting = (meetingId: string, why: 'recording' | 'notes' | 'quota', origin: 'auto' | 'manual') =>
