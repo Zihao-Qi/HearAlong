@@ -138,10 +138,10 @@ export function suiteConcurrency(env: NodeJS.ProcessEnv = process.env) {
  */
 export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'npm-test': 379, 'mini-check': 364, 'capture-resilience': 224,
-  // plans-check per size and half: half of PR #104's CI times (1280 438 s with the lifecycle checks, 1280-board400 368 s,
-  // 390 369 s) plus its own setup; not yet a CI mean
-  'plans-1280-p1': 200, 'plans-1280-p2': 250, 'plans-1280-board400-p1': 195, 'plans-1280-board400-p2': 195,
-  'plans-390-p1': 195, 'plans-390-p2': 195,
+  // plans-check per size and half: half of PR #104's last CI times (1280 323 s with the lifecycle checks, 1280-board400 282 s,
+  // 390 277 s) plus about 20 s of setup each; the lifecycle checks go with p2. Not yet a CI mean.
+  'plans-1280-p1': 165, 'plans-1280-p2': 200, 'plans-1280-board400-p1': 160, 'plans-1280-board400-p2': 160,
+  'plans-390-p1': 160, 'plans-390-p2': 160,
   'ui-pass': 158, 'pane-head': 109, m9a: 94, progress: 89, 'browser-smoke': 63, 'transcript-notes-page': 52, 'notes-ui': 43,
   'ai-mode': 42, 'board-focus': 41, 'api-keys': 27, listen: 15, 'mini-gap': 14, 'progress-fix1': 13, 'transcript-download': 9,
   'progress-fix2': 8, 'echo-page': 7, 'app-check': 7, 'audio-retention': 5,
