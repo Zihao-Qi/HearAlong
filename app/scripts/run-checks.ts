@@ -147,6 +147,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'progress-fix2': 8, 'echo-page': 7, 'app-check': 7, 'audio-retention': 5,
   'transcript-resize': 8, // added later: about 3 s locally, not yet a CI mean
   'sidebar-fixes': 20, // added later: about 15 s locally, not yet a CI mean
+  'item-links': 30, // added later: about 15 s locally, not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
 export const expectedSeconds = (name: string) => Object.hasOwn(EXPECTED_SECONDS, name) ? EXPECTED_SECONDS[name] : DEFAULT_SECONDS;
@@ -216,6 +217,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['pane-head', check('pane-head-check', join(out, 'pane-head'))],
     plans('1280', 1), plans('1280', 2), plans('1280-board400', 1), plans('1280-board400', 2), plans('390', 1), plans('390', 2),
     ['board-focus', check('board-focus-check', join(out, 'board-focus'))],
+    ['item-links', check('item-links-check', join(out, 'item-links'))],
     ['ui-pass', check('ui-pass-check', join(out, 'ui-pass'))],
     ['api-keys', check('api-keys-check', join(out, 'api-keys'))],
     ['ai-mode', check('ai-mode-check', join(out, 'ai-mode'))],

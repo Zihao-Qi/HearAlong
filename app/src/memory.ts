@@ -9,7 +9,9 @@ import type { MeetingStore } from './store.ts';
 export type ItemType = 'todo' | 'decision' | 'question';
 export type Status = 'open' | 'done' | 'dropped' | 'in force' | 'superseded' | 'reversed' | 'answered' | 'merged';
 export type Source =
-  | { kind: 'meeting'; meetingId: string; notesVersion?: number; inputHash?: string; section?: string; index?: number; note?: string; lines?: unknown[]; quote?: string }
+  | { kind: 'meeting'; meetingId: string; notesVersion?: number; inputHash?: string; section?: string; index?: number; note?: string; lines?: unknown[]; quote?: string;
+      /** The meeting's Board cards the bullet is (right-pane redesign §5), shown as evidence; a confirmed link tags them. */
+      cards?: { id: string; startMs: number }[] }
   | { kind: 'chat'; text: string }
   | { kind: 'app' }
   | { kind: 'file'; file: string; captureId?: string; lines?: string[] }

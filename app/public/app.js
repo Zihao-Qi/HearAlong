@@ -437,6 +437,7 @@ async function refreshDetail() {
       void refreshProject();
       // Tags read memory as it is now ("T-2 done"), in Notes and Plans too.
       if (notesView.owner === meetingId) void refreshNotes();
+      if (boardView.owner === meetingId) void refreshBoard();
       if (plansView?.data) void plansView.refresh();
     }
     renderMeetingChip();
@@ -857,6 +858,8 @@ function noteItem(item, record, owner, index) {
   return card;
 }
 const LINKED_SECTIONS = ['decisions', 'actions', 'openQuestions'];
+/** Board tags, like Notes tags, belong to the project the meeting is in now: after a move, none until the next answer. */
+const boardTagsShown = () => Boolean(boardView.data?.tagsProject) && boardView.data.tagsProject === projectView.project?.id;
 /** The tags beside linked bullets, as memory is now; only the slots change. */
 function applyNoteTags(tags) {
   // Tags of the project the meeting is in now: after a move, none until the next answer brings the new project's.
@@ -1724,6 +1727,13 @@ function boardCard(card, owner) {
   if (card.auto) head.append(el('span', { reserved: 'Auto · starting', submitted: 'Auto', uncertain: 'Auto attempt interrupted', refused: 'Auto not run' }[card.auto.state], 'badge auto'));
   const latest = cardJobs(card).at(-1);
   if (latest?.state === 'done' && latest.result) head.append(checkPill(latest.result));
+  // The project items a confirmed link recorded this card with ("T-2", "Q-1 answered"); they open the item in Project.
+  const tags = boardTagsShown() ? boardView.data?.tags?.[card.id] ?? [] : [];
+  if (tags.length) {
+    const box = el('span', undefined, 'card-tags');
+    for (const t of tags) box.append(itemTag(t, `card-tag:${card.id}:${t.id}`, '', boardView.data.tagsProject ?? null));
+    head.append(box);
+  }
   const chip = el('button', stamp(card.firstMs), 'cite card-time');
   chip.setAttribute('aria-label', `Go to ${stamp(card.firstMs)} in the transcript`);
   chip.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, card.occurrences[0].lines[0].id); };
@@ -1880,7 +1890,7 @@ function renderBoard(owner) {
     keep.add(card.id);
     const job = cardJobs(card).at(-1);
     const sig = JSON.stringify([card.type, card.text, card.dismissed, card.auto, card.occurrences.length, stageOf(card), boardView.unread.has(card.id), boardView.undo.has(card.id), actionsView.web === true,
-      card.attempts, job && jobTree(job)]);
+      card.attempts, job && jobTree(job), boardTagsShown() ? data.tags?.[card.id] ?? null : null, data.tagsProject ?? null]);
     let entry = boardView.nodes.get(card.id);
     if (!entry || entry.sig !== sig) {
       const state = entry ? captureState(entry.node) : null;
@@ -3262,6 +3272,7 @@ function setProject(project) {
   if ((project?.id ?? null) !== (before?.id ?? null)) resetProjectView();
   projectView.project = project ?? null;
   if (notesView.data) applyNoteTags(notesView.data.tags); // a move hides the old project's tags at once
+  if ((project?.id ?? null) !== (before?.id ?? null) && boardView.data && boardView.owner === meetingId) renderBoard(meetingId); // the Board's too
   $('tab-project').hidden = !project;
   $('ctab-project').hidden = !project;
   $('compact-tabs').style.setProperty('--tab-count', String(compactTabs().length));
@@ -3627,6 +3638,21 @@ function sourceLine(p) {
       time.onclick = () => scrollToSegment(meetingId, line.id);
       wrap.append(time);
     } else wrap.append(el('span', status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'an earlier meeting', 'muted'));
+    // The Board cards the bullet is the same matter as (§5): shown here, so the Yes or Add covers exactly what was seen.
+    const cards = Array.isArray(s.cards) ? s.cards.filter(c => typeof c?.startMs === 'number') : [];
+    if (cards.length) {
+      const words = p.kind === 'same' ? 'Notes bullet and Board card' : 'also the Board card';
+      wrap.append(' · ', el('span', `${words}${cards.length > 1 ? 's' : ''} `, 'muted'));
+      cards.forEach((c, i) => {
+        if (i) wrap.append(', ');
+        if (s.meetingId === meetingId) {
+          const time = el('button', stamp(c.startMs), 'card-time');
+          time.setAttribute('aria-label', `Show the Board card at ${stamp(c.startMs)}`);
+          time.onclick = () => revealCard(meetingId, c.id);
+          wrap.append(time);
+        } else wrap.append(el('span', stamp(c.startMs), 'muted'));
+      });
+    }
     return wrap;
   }
   if (s.kind === 'agent') return el('span', `Note from an agent · ${wallClock(p.createdAt)}`, 'muted small');
@@ -3703,7 +3729,12 @@ function proposedText(p) {
   const choice = chosenTarget(p);
   const item = projectView.data.items.find(i => i.id === choice);
   const wording = projectView.wordings.get(p.id);
-  if (wording !== undefined) return `Will be recorded as: ${wording}`;
+  const moved = projectView.menu?.choices?.has(p.id) && choice !== 'new';
+  // Another item and a new wording: the line names the item the Yes changes, not only the words (an update's wording goes to it;
+  // "raised again under" another item records no wording, so the line below says what happens).
+  if (wording !== undefined && !moved) return `Will be recorded as: ${wording}`;
+  if (wording !== undefined && p.changes.some(c => c.op === 'supersede')) return `Will replace ${choice} with: ${wording}`;
+  if (wording !== undefined && p.kind === 'update') return `Will be recorded on ${choice} as: ${wording}`;
   if (projectView.menu?.choices?.has(p.id)) return choice === 'new' ? `Proposed: record it as a new ${ITEM_WORD[p.changes.find(c => c.op === 'create')?.type] ?? 'item'}` : `Proposed: ${p.kind === 'update' ? 'apply to' : 'raised again under'} ${choice} · ${item?.text ?? ''}`;
   return `Proposed: ${p.summary}`;
 }
@@ -3835,7 +3866,8 @@ function changeOptions(p) {
   const matchable = p.source.kind !== 'commit' && (p.kind !== 'update' || Object.keys(p.targets).length);
   const type = ITEM_WORD[p.changes.find(c => c.op === 'create')?.type ?? projectView.data.items.find(i => i.id === Object.keys(p.targets)[0])?.type] ?? 'item';
   const options = [
-    ...(wordable(p) ? [['Edit wording', () => { projectView.wordingOpen = p.id; projectView.focusEditor = `wording:${p.id}`; }]] : []),
+    // Raised again under another item records no wording, so there is none to edit.
+    ...(wordable(p) && !(p.kind !== 'update' && projectView.menu?.choices?.has(p.id) && chosenTarget(p) !== 'new') ? [['Edit wording', () => { projectView.wordingOpen = p.id; projectView.focusEditor = `wording:${p.id}`; }]] : []),
     ...(matchable ? [['Belongs to another item…', () => { projectView.menu.open = p.id; projectView.menu.justOpened = null; }]] : []),
     ...(matchable && p.kind !== 'new' && chosenTarget(p) !== 'new' ? [[`Record as a new ${type}`, () => { (projectView.menu.choices ??= new Map()).set(p.id, 'new'); }]] : []),
     ...(projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id) ? [['Back to what was proposed', () => { projectView.menu.choices?.delete(p.id); projectView.wordings.delete(p.id); }]] : []),

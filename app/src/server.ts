@@ -42,13 +42,13 @@ import { searchRoots } from './materials.ts';
 import { PdfText } from './pdf-text.ts';
 import { Projects, meetingScope, projectScope } from './projects.ts';
 import { Memory, transaction, type Change } from './memory.ts';
-import { bulletTags, itemsById, meetingLinks } from './links.ts';
+import { bulletTags, cardTags, itemsById, meetingLinks } from './links.ts';
 import { Proposals } from './proposals.ts';
 import { MemoryFiles, recentCommits, render as renderMemory } from './memory-files.ts';
 import { ModelRpc } from './pi-rpc.ts';
 import { runPiTask, extractJson } from './pi-task.ts';
 import { CORRECTION_SYSTEM_PROMPT, Corrector, cleanGlossary, glossaryPrompt } from './correction.ts';
-import { NotesJobs, notesMarkdown, piNotesRunner, type NotesRunner } from './notes.ts';
+import { CARD_SECTION, NotesJobs, notesMarkdown, piNotesRunner, type NotesCard, type NotesRunner } from './notes.ts';
 import { ActionJobs, piActionRunner, type ActionRunner } from './actions.ts';
 import { Boards, type GateAsk } from './board.ts';
 import { MeetingTitles, type TitleAsk } from './meeting-title.ts';
@@ -383,10 +383,13 @@ export async function startServer(options: {
     // Always present: saved notes stay readable and exportable with cloud models off; only writing needs a runner.
     // After notes are written for a meeting in a project, memory proposes changes from them (M6 §4). Set below.
     let afterNotes = (_meetingId: string) => {};
+    // The Board is made below; until then (and with no board) notes see no cards.
+    let notesCards = async (_meetingId: string): Promise<NotesCard[]> => [];
     // One quota cooldown for every sol job (M7b §4): a rate-limit error in any of them pauses the others for as long.
     const cooldowns = new Cooldowns(clock);
     ai.quotaPaused = () => cooldowns.pausedUntil('model') !== null;
-    const notesJobs = startup.notes = new NotesJobs({ store, directory, runner: notesRunner, clock, glossaryFor, onSaved: id => afterNotes(id), cooldowns });
+    const notesJobs = startup.notes = new NotesJobs({ store, directory, runner: notesRunner, clock, glossaryFor, onSaved: id => afterNotes(id), cooldowns,
+      cardsFor: id => notesCards(id) });
     // Memory proposals use sol with no tools (as notes); "Tell the project…" uses the quick model for a sentence.
     const proposals = startup.proposals = new Proposals(store, memory, { runner: notesRunner, briefRunner: notesRunner, directory, clock,
       notesFor: id => notesJobs.forPrompt(id), projectOf: id => projects.projectOf(id), onChange: id => { files.resolveCaptures(id); files.touch(id); }, cooldowns });
@@ -486,6 +489,12 @@ export async function startServer(options: {
     const boards = startup.boards = new Boards({ store, directory, clock, meetingClock, actions: actionJobs, glossaryFor,
       ask: options.board !== undefined ? options.board : gate ? message => gate.ask(message) : null,
       hasMaterials: id => rootsFor(id).length > 0, memoryFor: id => memoryLines(id), autoAnswers: () => settings.autoAnswers });
+    // Notes match bullets to the meeting's open question, decision and action cards (right-pane redesign §5); claims, other
+    // cards, dismissed ones and those on non-project talk never match.
+    notesCards = async id => (await boards.load(id)).cards
+      .filter(c => !c.dismissed && !c.nonProject && Object.hasOwn(CARD_SECTION, c.type))
+      .map(c => ({ id: c.id, type: c.type as NotesCard['type'], text: c.text, startMs: c.firstMs,
+        lines: [...new Set(c.occurrences.flatMap(o => o.lines.map(l => l.id)))] }));
     // Only meetings being recorded or replayed (or explicitly asked for) are scanned: an old meeting never spends quota on its own.
     const boardActive = new Set<string>();
     onLiveChunk = id => { boardActive.add(id); };
@@ -1388,7 +1397,14 @@ export async function startServer(options: {
           if (plan) { const started = await planJobs.explore(meetingId, Number(version), plan, value); send(res, started.replayed ? 200 : 202, started); return; }
           send(res, 200, verb === 'todo' ? await planJobs.add(meetingId, Number(version), step, value) : await planJobs.undo(meetingId, Number(version), step, value)); return;
         }
-        if (req.method === 'GET' && action === 'board') { const board = await boards.status(meetingId); send(res, 200, { ...board, enabled: board.enabled && (options.board !== undefined || ai.mode() !== 'off') }); return; }
+        if (req.method === 'GET' && action === 'board') {
+          const board = await boards.status(meetingId);
+          // A tag on each card a confirmed link names (links.ts); none without a project.
+          const projectId = projects.projectOf(meetingId);
+          const items = projectId ? itemsById(memory, projectId) : null;
+          const tags = projectId && items ? cardTags(meetingLinks(memory, projectId, meetingId, items), items) : {};
+          send(res, 200, { ...board, tags, tagsProject: projectId, enabled: board.enabled && (options.board !== undefined || ai.mode() !== 'off') }); return;
+        }
         if (req.method === 'POST' && action === 'board/scan') {
           if (options.board === undefined && ai.mode() === 'off') throw new HttpError(409, 'AI is off. Change it in AI settings.');
           if (!boards.enabled) throw new HttpError(400, 'AI models are disabled (MEETING_CLOUD=0).');

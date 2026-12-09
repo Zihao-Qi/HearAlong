@@ -615,6 +615,15 @@ test('tags: a linked bullet shows its item in Notes, the plan is "For" it, a ste
     memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: question.text, confirmed: true,
       source: { kind: 'meeting', meetingId: id, notesVersion: notes.notes.version, section: 'openQuestions', index: 0, note: question.text, lines: question.cites.map((c: string) => ({ id: c })) } }] });
     assert.deepEqual((await s.call(`/api/meetings/${id}/notes`)).body.tags, { 'openQuestions:0': [{ id: 'Q-1', label: 'Q-1' }] });
+    // A Board card the user saw in the suggestion they said Yes to gets the item's tag (right-pane redesign §5); others none.
+    // (Bullets past the notes' end, so the plans below are not linked to these items.)
+    const board = (await s.call(`/api/meetings/${id}/board`)).body;
+    assert.deepEqual([board.tags, board.tagsProject], [{}, project.id]);
+    memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Fictional card task', confirmed: true,
+      source: { kind: 'meeting', meetingId: id, notesVersion: notes.notes.version, section: 'actions', index: 90, note: 'Fictional card task', lines: [], cards: [{ id: 'card-1', startMs: 0 }] } }] });
+    memory.apply(project.id, { requestId: randomUUID(), actor: 'ai', changes: [{ op: 'create', type: 'todo', text: 'Unconfirmed card task', confirmed: false,
+      source: { kind: 'meeting', meetingId: id, notesVersion: notes.notes.version, section: 'actions', index: 91, note: 'Unconfirmed card task', lines: [], cards: [{ id: 'card-2', startMs: 0 }] } }] });
+    assert.deepEqual((await s.call(`/api/meetings/${id}/board`)).body.tags, { 'card-1': [{ id: 'T-1', label: 'T-1' }] });
     let plans = (await s.page(id)).current!.plans;
     assert.deepEqual(plans.map(p => p.tags.map(t => t.label)), [['Q-1'], [], ['Q-1']], 'the dock plan and the inventory plan come from that question');
     // Add to to-dos: the step shows the to-do as it is now.

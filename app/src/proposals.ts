@@ -58,8 +58,10 @@ export function sourcesFromNotes(record: NotesRecord): SourceNote[] {
   return (['decisions', 'actions', 'openQuestions'] as const).flatMap(section => record.notes[section].map((note: NoteItem, index) => {
     const lines = note.cites.slice(0, 8).map(id => record.sources[id]).filter(Boolean);
     const key = createHash('sha256').update(JSON.stringify([section, note.text, note.owner ?? null, lines.map(l => l.text)])).digest('hex').slice(0, 32);
+    const cards = (note.cards ?? []).flatMap(id => record.cards?.[id] ? [{ id, startMs: record.cards[id].startMs }] : []);
     const source: Source = { kind: 'meeting', meetingId: record.meetingId, notesVersion: record.version, inputHash: record.input.inputHash, section, index,
-      note: note.text, quote: note.quote, lines: note.cites.slice(0, 8).filter(id => record.sources[id]).map(id => ({ id, ...record.sources[id] })) };
+      note: note.text, quote: note.quote, lines: note.cites.slice(0, 8).filter(id => record.sources[id]).map(id => ({ id, ...record.sources[id] })),
+      ...(cards.length ? { cards } : {}) };
     return { key, section, text: note.text, owner: note.owner ?? null, lines: lines.map(l => `[${clock(l.startMs)}] ${l.text}`), source };
   }));
 }

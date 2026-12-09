@@ -9,8 +9,11 @@ export type Tag = { id: string; label: string };
 /** The notes sections that become project items (summary bullets never do). */
 export const LINKED_SECTIONS = ['decisions', 'actions', 'openQuestions'] as const;
 type LinkedSection = (typeof LINKED_SECTIONS)[number];
-/** A confirmed link from one bullet of one notes version to an item, with the bullet's cited lines (for a rewrite). */
-export type BulletLink = { item: string; section: LinkedSection; version: number; index: number; cites: string[] };
+/**
+ * A confirmed link from one bullet of one notes version to an item, with the bullet's cited lines (for a rewrite) and the Board
+ * cards it showed as the same matter when the user said Yes (§5).
+ */
+export type BulletLink = { item: string; section: LinkedSection; version: number; index: number; cites: string[]; cards: string[] };
 /** A plan's source bullet as the plan stored it; `index` and `cites` only on plans made since they were kept. */
 export type PlanSource = { section: string; text: string; index?: number; cites?: string[] };
 
@@ -63,8 +66,9 @@ export function projectLinks(memory: Memory, project: string, items = itemsById(
     if (!(LINKED_SECTIONS as readonly string[]).includes(s.section ?? '')) continue;
     if (!confirmed(memory, project, items, e)) continue;
     const cites = Array.isArray(s.lines) ? s.lines.map(l => (l as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string') : [];
+    const cards = Array.isArray(s.cards) ? s.cards.map(c => c?.id).filter((id): id is string => typeof id === 'string') : [];
     const list = out.get(s.meetingId) ?? [];
-    list.push({ item: e.item, section: s.section as LinkedSection, version: s.notesVersion, index: s.index, cites });
+    list.push({ item: e.item, section: s.section as LinkedSection, version: s.notesVersion, index: s.index, cites, cards });
     out.set(s.meetingId, list);
   }
   return out;
@@ -94,6 +98,24 @@ export function bulletTags(record: Pick<NotesRecord, 'version' | 'notes'>, links
     if (!item) continue;
     const list = out[key(link.section, index)] ??= [];
     if (!list.some(t => t.id === item.id)) list.push(tagOf(item));
+  }
+  return out;
+}
+
+/**
+ * Tags per Board card id: the items a confirmed link recorded the card with. The card was shown in the suggestion the user said
+ * Yes to, so the tag is never a guess; a card no link names gets none.
+ */
+export function cardTags(links: BulletLink[], items: Map<string, Item>): Record<string, Tag[]> {
+  const out: Record<string, Tag[]> = {};
+  for (const link of links) {
+    if (!link.cards.length) continue;
+    const item = resolve(items, link.item);
+    if (!item) continue;
+    for (const card of link.cards) {
+      const list = out[card] ??= [];
+      if (!list.some(t => t.id === item.id)) list.push(tagOf(item));
+    }
   }
   return out;
 }

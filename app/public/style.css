@@ -933,6 +933,10 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 .item-tag { flex: none; display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; margin-block: -10px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
 .item-pill { padding: 2px 8px; border-radius: 999px; background: #E6F3EB; color: var(--ok); font: 600 11.5px/1.4 var(--sans); white-space: nowrap; }
 .item-tag:hover .item-pill { background: #D3EADB; }
+/* Times in a suggestion's evidence line are 44 px targets; negative margins keep the line its height. */
+.ok-evidence .card-time { min-height: 44px; margin-block: -6px; }
+.card-tags { display: inline-flex; gap: 4px; margin-inline-start: auto; }
+.card-tags + .card-time { margin-inline-start: 0; }
 .note-tags { display: inline-flex; gap: 4px; margin-inline-start: 6px; vertical-align: baseline; }
 .note-tags:empty { display: none; }
 .plan-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 12px; }
