@@ -6,7 +6,9 @@
 // edge, every control is at least 44×44 px, the focus stays in the section when a control is replaced, every control responds,
 // no console errors.
 // Usage: node --experimental-strip-types scripts/plans-check.ts [outDir] (PLANS_CHECK_STATES=plans,refused for a focused rerun;
-// PLANS_CHECK_CONFIGS=1280,1280-board400,390 picks window sizes, and the lifecycle and Settings checks run only with 1280)
+// PLANS_CHECK_CONFIGS=1280,1280-board400,390 picks window sizes, and the lifecycle and Settings checks run only with 1280;
+// PLANS_CHECK_PART=k/n runs every n-th state from the k-th, so CI can spread one size over two tasks; the lifecycle and
+// Settings checks go with the last part)
 // The browser is Playwright's own Chromium (MEETING_TEST_CHROME, else the newest headless shell in the Playwright cache).
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -29,8 +31,13 @@ for (const name of configNames) {
   if (!CONFIGS.some(c => c.name === name)) throw new Error(`PLANS_CHECK_CONFIGS: unknown config ${JSON.stringify(name)} (known: ${CONFIGS.map(c => c.name).join(', ')}).`);
 }
 const selectedConfigs = CONFIGS.filter(c => configNames.includes(c.name));
-// The lifecycle and Settings checks are not per size: they run once, with 1280 (which a full run includes).
-const extras = configNames.includes('1280');
+const partMatch = process.env.PLANS_CHECK_PART ? /^([1-9])\/([1-9])$/.exec(process.env.PLANS_CHECK_PART) : null;
+if (process.env.PLANS_CHECK_PART && (!partMatch || Number(partMatch[1]) > Number(partMatch[2]))) {
+  throw new Error(`PLANS_CHECK_PART must be k/n with 1 ≤ k ≤ n ≤ 9, not ${JSON.stringify(process.env.PLANS_CHECK_PART)}.`);
+}
+const part = partMatch ? { index: Number(partMatch[1]), count: Number(partMatch[2]) } : { index: 1, count: 1 };
+// The lifecycle and Settings checks are not per size: they run once, with 1280 (which a full run includes), in its last part.
+const extras = configNames.includes('1280') && part.index === part.count;
 
 const outDir = resolve(process.argv[2] ?? 'artifacts/plans-check');
 await mkdir(outDir, { recursive: true });
@@ -109,7 +116,10 @@ try {
   const STATES = ['idle', 'running', 'waiting-recording', 'waiting-notes', 'waiting-quota', 'plans', 'replanning', 'mixed', 'nothing', 'all-failed',
     'stopped', 'closed', 'failed', 'stale', 'stale-materials', 'explored', 'explore-stopped', 'newer', 'refused', 'moved', 'no-project'];
 
-  const selected = process.env.PLANS_CHECK_STATES ? STATES.filter(s => process.env.PLANS_CHECK_STATES!.split(',').includes(s)) : STATES;
+  const selected = (process.env.PLANS_CHECK_STATES ? STATES.filter(s => process.env.PLANS_CHECK_STATES!.split(',').includes(s)) : STATES)
+    .filter(s => STATES.indexOf(s) % part.count === part.index - 1); // interleaved, so the long states spread over the parts
+  // A state stays in its part: PLANS_CHECK_STATES naming only states of another part checks nothing, which must not pass.
+  if (!selected.length) throw new Error('PLANS_CHECK_STATES and PLANS_CHECK_PART together select no state.');
   for (const config of selectedConfigs) for (const state of selected) {
     const t = `${state} @${config.name}`;
     const context = await browser.newContext({ viewport: { width: config.width, height: config.height }, acceptDownloads: true });

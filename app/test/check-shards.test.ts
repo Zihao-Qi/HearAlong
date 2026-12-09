@@ -31,20 +31,20 @@ test('check shards: with the measured table no shard holds more than 1.25 × its
   }
 });
 
-test('check shards: every browser task has a measured time, plans is split per window size, and each shard runs longest first', () => {
+test('check shards: every browser task has a measured time, plans is split per window size and half, and each shard runs longest first', () => {
   assert.deepEqual(browser.filter(name => !Object.hasOwn(EXPECTED_SECONDS, name)), []);
-  assert.deepEqual(browser.filter(name => name.startsWith('plans')).sort(), ['plans-1280', 'plans-1280-board400', 'plans-390']);
-  const plans = checkTasks('/out', '/out/audio.wav', true).filter(([name]) => name.startsWith('plans')).map(([name, , env]) => [name, env?.PLANS_CHECK_CONFIGS]);
-  assert.deepEqual(plans, [['plans-1280', '1280'], ['plans-1280-board400', '1280-board400'], ['plans-390', '390']]);
-  for (const shard of splitShards(browser, 3, SHARD_SLOTS)) assert.deepEqual(shard, longestFirst(shard));
+  const plans = checkTasks('/out', '/out/audio.wav', true).filter(([name]) => name.startsWith('plans'))
+    .map(([name, , env]) => [name, env?.PLANS_CHECK_CONFIGS, env?.PLANS_CHECK_PART]);
+  assert.deepEqual(plans, ['1280', '1280-board400', '390'].flatMap(c => [[`plans-${c}-p1`, c, '1/2'], [`plans-${c}-p2`, c, '2/2']]));
+  for (const shard of splitShards(browser, 4, SHARD_SLOTS)) assert.deepEqual(shard, longestFirst(shard));
 });
 
 test('check shards: the shard plan does not depend on MEETING_CHECK_CONCURRENCY', () => {
-  for (let k = 1; k <= 3; k++) {
+  for (let k = 1; k <= 4; k++) {
     const plan = (concurrency: string) => plannedTasks('/out', '/out/audio.wav',
-      { MEETING_CHECKS_BROWSER_ONLY: '1', MEETING_CHECKS_SHARD: `${k}/3`, MEETING_CHECK_CONCURRENCY: concurrency }).tasks.map(([name]) => name);
+      { MEETING_CHECKS_BROWSER_ONLY: '1', MEETING_CHECKS_SHARD: `${k}/4`, MEETING_CHECK_CONCURRENCY: concurrency }).tasks.map(([name]) => name);
     assert.deepEqual(plan('1'), plan('2'));
-    assert.deepEqual(plan('2'), splitShards(browser, 3, SHARD_SLOTS)[k - 1]);
+    assert.deepEqual(plan('2'), splitShards(browser, 4, SHARD_SLOTS)[k - 1]);
   }
 });
 

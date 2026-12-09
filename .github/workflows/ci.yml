@@ -1,7 +1,8 @@
 # A fresh checkout must pass: type check, lint and the public guard (Linux), unit tests and the isolated browser suites
 # (Apple Silicon Mac). Parallel jobs, so one stalled part cannot hold the others and a failure names its part.
-# The browser suites run in three shards (browser-suites), and the small `browser` job reports them as the one required check.
-# A pull request so runs 4 macOS jobs at once (unit and 3 shards); free accounts get 5 concurrent macOS jobs.
+# The browser suites run in four shards (browser-suites), and the small `browser` job reports them as the one required check.
+# A pull request so runs 5 macOS jobs at once (unit and 4 shards): all that free accounts get. A sixth would wait for a slot,
+# so splitting the unit tests too would make a run longer, not shorter.
 name: CI
 
 on:
@@ -119,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: app
@@ -156,11 +157,22 @@ jobs:
         env:
           MEETING_CHECK_TIMEOUT_S: 1800
           MEETING_CHECKS_BROWSER_ONLY: '1' # the static and unit jobs already run the type check and unit tests
-          MEETING_CHECKS_SHARD: ${{ matrix.shard }}/3
+          MEETING_CHECKS_SHARD: ${{ matrix.shard }}/4
         run: npm run checks -- "$RUNNER_TEMP/checks"
+      # Each failed suite's FAIL lines and its last lines (a timeout's marker, the step it stopped at), so a failure reads from
+      # the job log without the artifact. Best effort: a log that cannot be read never fails this step.
       - name: Summary
         if: always()
-        run: cat "$RUNNER_TEMP/checks/summary.txt" 2>/dev/null || echo 'No summary was written.'
+        run: |
+          cat "$RUNNER_TEMP/checks/summary.txt" 2>/dev/null || { echo 'No summary was written.'; exit 0; }
+          grep -E '^[^ ]+ exit=[1-9]' "$RUNNER_TEMP/checks/summary.txt" | cut -d' ' -f1 | while read -r name; do
+            log="$RUNNER_TEMP/checks/$name.log"
+            echo "== $name failed:"
+            if [ ! -f "$log" ]; then echo "No log at $log."; continue; fi
+            grep -E '^(FAIL|not ok)' "$log" | cut -c1-400 | head -n 40 || true
+            echo "-- last lines of $name.log:"
+            tail -n 15 "$log" | cut -c1-400 || true
+          done
       # Logs, screenshots and summary only: the suites' isolated HOME/temporary folders and any data folder stay behind.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
