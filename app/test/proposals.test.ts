@@ -379,6 +379,15 @@ test('a reworded note whose legacy item is taken back is offered as new, not los
     const result = f.proposals.acceptEach(P, [counted.id, label.id], 'r1');
     assert.deepEqual([Object.keys(result.batches), result.skipped], [[counted.id], [label.id]]);
     assert.match(f.proposals.get(P, label.id).flags.join(), /possible duplicate of T-3/, 'the row says why it was left');
+    // One at a time: after one is added, the other row says it may be a duplicate (as the server's check after a change does).
+    f.notesBy.set('m3', notes('m3', 1, [note('actions', 'Sort the dice by colour.', 'c'), note('actions', 'Sort the dice by colour again.', 'd')]));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }, { source: 'S2', changes: [{ kind: 'new' }] }] });
+    await f.run('m3');
+    const [first, second] = f.proposals.list(P).filter(p => p.meetingId === 'm3');
+    assert.deepEqual(second.flags, []);
+    const added = f.proposals.accept(P, first.id, { requestId: randomUUID() });
+    f.proposals.withdrawStale(P);
+    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${Object.values(added.created)[0]}`]);
     f.proposals.acceptEach(P, [label.id], 'r2');
     assert.equal(f.proposals.get(P, label.id).flags.filter(x => x.startsWith('possible duplicate')).length, 1, 'said once');
   } finally { await f.close(); }

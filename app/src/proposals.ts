@@ -432,7 +432,23 @@ export class Proposals {
         withdrawn++;
       }
     });
+    this.flagDuplicates(project);
     return withdrawn;
+  }
+  /**
+   * A waiting new item that now matches an item in memory (the user just added the same thing from another row or meeting)
+   * says so, as a duplicate found when planning would have. Add still works for an intended duplicate.
+   */
+  private flagDuplicates(project: string) {
+    const items = this.memory.items(project).filter(i => i.status !== 'merged' && i.fields.reason !== 'undone');
+    for (const p of this.list(project)) {
+      const create = p.kind === 'new' ? p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined : undefined;
+      const duplicate = create && items.find(i => i.type === create.type && overlap(create.text, i.text) >= 0.5);
+      if (!duplicate || p.flags.includes(`possible duplicate of ${duplicate.id}`)) continue;
+      const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload));
+      this.store.db.prepare("UPDATE memory_proposals SET payload=? WHERE id=? AND status='pending'")
+        .run(JSON.stringify({ ...payload, flags: [...p.flags, `possible duplicate of ${duplicate.id}`], alternatives: [duplicate.id, ...p.alternatives.filter(a => a !== duplicate.id)] }), p.id);
+    }
   }
   /** Recorded by the AI and nothing of it confirmed yet (the item, or the "raised again" link). */
   private retractable(project: string, batchId: string) {
@@ -627,18 +643,11 @@ export class Proposals {
     const skipped: string[] = [];
     for (const id of ids) {
       try {
-        const p = this.get(project, id);
         // A flag (possible duplicate, a condition to check) is why a row waits for its own answer; so is a duplicate that
-        // appeared after the suggestion was made (another meeting added the same item meanwhile).
-        const create = p.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
-        const duplicate = create && this.memory.items(project).find(i => i.type === create.type && i.status !== 'merged' && i.fields.reason !== 'undone' && overlap(create.text, i.text) >= 0.5);
-        if (duplicate && p.status === 'pending' && !p.flags.includes(`possible duplicate of ${duplicate.id}`)) {
-          // The row says why it was left: the flag a duplicate found when planning would have shown.
-          const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(id) as { payload: string }).payload));
-          this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?')
-            .run(JSON.stringify({ ...payload, flags: [...p.flags, `possible duplicate of ${duplicate.id}`], alternatives: [duplicate.id, ...p.alternatives.filter(a => a !== duplicate.id)] }), id);
-        }
-        if (p.kind !== 'new' || p.flags.length || duplicate) { skipped.push(id); continue; }
+        // appeared after the suggestion was made (one just added in this loop, or by another meeting meanwhile).
+        this.flagDuplicates(project);
+        const p = this.get(project, id);
+        if (p.kind !== 'new' || p.flags.length) { skipped.push(id); continue; }
         const result = this.accept(project, id, { requestId: `${requestId}:${id}` });
         batches[id] = result.batch;
         const item = Object.values(result.created)[0];
