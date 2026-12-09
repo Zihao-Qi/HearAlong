@@ -798,10 +798,9 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
 
   /** A green tag for a linked project item; it opens the item in Project (the page's hook). */
   function itemTag(tag, key, prefix = '') {
-    // The project the page read the tag in: a move meanwhile makes it do nothing rather than open another project's item.
-    const project = v.data?.project?.id ?? null;
-    // The button is the 44 px target; the pill inside is what shows.
-    const b = button('', 'item-tag', key, () => hooks.openItem?.(tag.id, project));
+    // The button is the 44 px target; the pill inside is what shows. The project is the one Plans last read the meeting in: a
+    // move the page has not seen yet makes the tag do nothing rather than open another project's item.
+    const b = button('', 'item-tag', key, () => hooks.openItem?.(tag.id, v.data?.project?.id ?? null));
     b.append(el('span', `${prefix}${tag.label}`, 'item-pill'));
     b.setAttribute('aria-label', `Open ${tag.label} in Project`);
     return b;

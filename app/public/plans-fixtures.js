@@ -22,8 +22,8 @@ function shifted(value, by) {
 }
 
 /**
- * ctx.segmentIds() connects fixture transcript evidence to the shown meeting, and ctx.projectId() the fixtures' own project
- * (Bird-call detector) to the shown meeting's, so its to-do tags open that project. latency:false answers at once in tests.
+ * ctx.segmentIds() connects fixture transcript evidence to the shown meeting, and ctx.projectId() the fixture meeting's project
+ * to the shown meeting's, so its to-do tags open that project. latency:false answers at once in tests.
  */
 export function fixturePlansApi(name, ctx = {}, options = {}) {
   const fixture = STATES[name] ?? STATES.plans;
@@ -143,14 +143,20 @@ export function fixturePlansApi(name, ctx = {}, options = {}) {
     for (const doc of [result.current, result.kept]) for (const e of Object.values(doc?.evidence ?? {})) {
       if (e.source?.type === 'transcript') e.source.segmentId = ids[Number(String(e.source.segmentId).replace(/^seg/, '')) - 1] ?? null;
     }
+    // The shown meeting's project stands for the fixture meeting's (Bird-call detector, or Field acoustics once it moved).
     const shown = ctx.projectId?.();
-    if (shown && result.project?.id === 'prj-birdcalls') result.project = { ...result.project, id: shown };
+    if (shown && result.project) result.project = { ...result.project, id: shown };
     return result;
   }
 
   return {
     fixture: name,
-    async getPlans() { await delay(40); advance(); reconcile(); return resolved(); },
+    async getPlans() {
+      await delay(40);
+      // The page reads its project alongside: wait for it (at most 2 s), or the to-do tags of this read belong to no project.
+      for (let i = 0; i < 40 && ctx.projectId && !ctx.projectId(); i++) await new Promise(resolve => setTimeout(resolve, 50));
+      advance(); reconcile(); return resolved();
+    },
     async getSubmission(_meetingId, opId) { const previous = ops.get(opId); return { run: previous?.run ? clone(previous.run) : null }; },
     async startPlan(_meetingId, { opId } = {}) {
       await delay(60); opCheck(opId, 'Plan');
