@@ -159,7 +159,8 @@ jobs:
           MEETING_CHECKS_BROWSER_ONLY: '1' # the static and unit jobs already run the type check and unit tests
           MEETING_CHECKS_SHARD: ${{ matrix.shard }}/4
         run: npm run checks -- "$RUNNER_TEMP/checks"
-      # Each failed suite's FAIL lines (or its last lines), so a failure reads from the job log without the artifact.
+      # Each failed suite's FAIL lines and its last lines (a timeout's marker, the step it stopped at), so a failure reads from
+      # the job log without the artifact. Best effort: a log that cannot be read never fails this step.
       - name: Summary
         if: always()
         run: |
@@ -168,8 +169,9 @@ jobs:
             log="$RUNNER_TEMP/checks/$name.log"
             echo "== $name failed:"
             if [ ! -f "$log" ]; then echo "No log at $log."; continue; fi
-            lines=$(grep -E '^(FAIL|not ok)' "$log" | cut -c1-400 | head -n 40 || true)
-            if [ -n "$lines" ]; then printf '%s\n' "$lines"; else tail -n 30 "$log"; fi
+            grep -E '^(FAIL|not ok)' "$log" | cut -c1-400 | head -n 40 || true
+            echo "-- last lines of $name.log:"
+            tail -n 15 "$log" | cut -c1-400 || true
           done
       # Logs, screenshots and summary only: the suites' isolated HOME/temporary folders and any data folder stay behind.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

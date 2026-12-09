@@ -118,6 +118,8 @@ try {
 
   const selected = (process.env.PLANS_CHECK_STATES ? STATES.filter(s => process.env.PLANS_CHECK_STATES!.split(',').includes(s)) : STATES)
     .filter(s => STATES.indexOf(s) % part.count === part.index - 1); // interleaved, so the long states spread over the parts
+  // A state stays in its part: PLANS_CHECK_STATES naming only states of another part checks nothing, which must not pass.
+  if (!selected.length) throw new Error('PLANS_CHECK_STATES and PLANS_CHECK_PART together select no state.');
   for (const config of selectedConfigs) for (const state of selected) {
     const t = `${state} @${config.name}`;
     const context = await browser.newContext({ viewport: { width: config.width, height: config.height }, acceptDownloads: true });
