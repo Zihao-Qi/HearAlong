@@ -351,7 +351,8 @@ export class Proposals {
     const now = this.options.clock();
     let ok = 0, skipped = 0, retracted = 0, replan = 0;
     transaction(this.store.db, () => {
-      for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
+      // Plan answers follow the plans, not the notes bullets (syncPlanAnswers).
+      for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending' AND sourceKey NOT LIKE 'planAnswer:%'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
         if (!currentKeys.has(row.sourceKey)) {
           this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, row.id);
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
@@ -427,7 +428,9 @@ export class Proposals {
       for (const p of this.list(project)) {
         // One impossible change withdraws the suggestion; one already done does not, while another part (a file edit's
         // rewording, say) still waits for the user.
-        if (!p.changes.some(impossible) && !p.changes.every(c => impossible(c) || done(c))) continue;
+        // A plan's answer belongs to its meeting's project: one reopened by an Undo after the meeting moved is withdrawn.
+        const moved = p.source.kind === 'planAnswer' && this.options.projectOf(p.source.meetingId) !== project;
+        if (!moved && !p.changes.some(impossible) && !p.changes.every(c => impossible(c) || done(c))) continue;
         this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=? AND status='pending'").run(now, p.id);
         // The note stays handled: a rerun of the same notes does not suggest it again.
         this.store.db.prepare("UPDATE memory_effects SET outcome='withdrawn', at=? WHERE project=? AND ref=?").run(now, project, p.id);

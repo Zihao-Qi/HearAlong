@@ -28,15 +28,17 @@ test('plan answers: only a complete, checked answer for exactly one linked open 
     [{ op: 'answer', item: 'Q-1', text: 'The alcove.', source: made.source }]]);
   assert.deepEqual(made.source, { kind: 'planAnswer', meetingId: 'm1', run: 'run-1', version: 4, plan: 'p1', answerHash: (made.source as { answerHash: string }).answerHash });
   assert.match(made.key, /^planAnswer:m1:run-1:p1:[0-9a-f]{16}$/);
-  // Not suggested: a partial or unchecked answer, no answer, no link, two questions, a closed question, a to-do among the links.
+  // Not suggested: a partial or unchecked answer, no answer, no link, two questions, a closed question, an answer too long to keep whole.
   assert.deepEqual(want([
     plan('partial', [{ section: 'openQuestions', index: 0 }], { complete: false }),
     plan('unchecked', [{ section: 'openQuestions', index: 0 }], { check: 'proposal' }),
     plan('none', [{ section: 'openQuestions', index: 0 }], null),
     plan('unlinked', [{ section: 'openQuestions', index: 5 }]),
     plan('two', [{ section: 'openQuestions', index: 0 }, { section: 'openQuestions', index: 1 }]),
-    plan('mixed', [{ section: 'openQuestions', index: 0 }, { section: 'actions', index: 0 }]),
+    plan('long', [{ section: 'openQuestions', index: 0 }], { text: 'x'.repeat(601) }),
   ]), []);
+  // A to-do linked beside the one question does not matter.
+  assert.deepEqual(want([plan('mixed', [{ section: 'openQuestions', index: 0 }, { section: 'actions', index: 0 }])]).map(p => p.summary), ['Q-1 answered']);
   assert.deepEqual(want([plan('closed', [{ section: 'openQuestions', index: 0 }])], { 'openQuestions:0': [{ id: 'Q-3', label: 'Q-3 answered' }] }), []);
   // Another answer text is another suggestion.
   assert.notEqual(want([plan('p1', [{ section: 'openQuestions', index: 0 }], { text: 'The hall.' })])[0].key, made.key);
@@ -48,7 +50,8 @@ test('plan answers: waiting ones follow the plans; one answered, refused or with
   const store = new MeetingStore(directory); t.after(() => store.close());
   const project = 'project-1';
   const memory = new Memory(store);
-  const proposals = new Proposals(store, memory, { directory, runner: null, clock: Date.now, projectOf: () => project, notesFor: async () => null });
+  let projectOfMeeting: string | null = project;
+  const proposals = new Proposals(store, memory, { directory, runner: null, clock: Date.now, projectOf: () => projectOfMeeting, notesFor: async () => null });
   t.after(() => proposals.close());
   memory.apply(project, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: 'Where does the robot dock?', confirmed: true, source: { kind: 'app' } }] });
   const one = want([plan('p1', [{ section: 'openQuestions', index: 0 }])]);
@@ -70,4 +73,16 @@ test('plan answers: waiting ones follow the plans; one answered, refused or with
   proposals.syncPlanAnswers(project, 'm2', one.map(p => ({ ...p, key: p.key.replace(':m1:', ':m2:') })));
   proposals.syncPlanAnswers(project, 'm1', []);
   assert.equal(proposals.list(project).length, 1);
+  // A notes run for the meeting withdraws the suggestions of bullets that are gone, never a plan's answer.
+  const third = one.map(p => ({ ...p, key: p.key.replace('run-1', 'run-3') }));
+  proposals.syncPlanAnswers(project, 'm1', third);
+  proposals.publish(project, 'm1', 'notes-run', [], new Set());
+  assert.deepEqual(proposals.list(project).filter(p => p.meetingId === 'm1').map(p => p.summary), ['Q-1 answered']);
+  // No, then the meeting moves to another project, then Undo: the reopened answer is withdrawn with the next sweep.
+  const [waiting] = proposals.list(project).filter(p => p.meetingId === 'm1');
+  proposals.reject(project, waiting.id);
+  projectOfMeeting = 'project-2';
+  proposals.reopen(project, waiting.id);
+  proposals.withdrawStale(project);
+  assert.equal(proposals.list(project).some(p => p.id === waiting.id), false);
 });

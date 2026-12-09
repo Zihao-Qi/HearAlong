@@ -2,7 +2,7 @@
 // the user linked to exactly one open question, suggests "Mark Q-2 answered?". Nothing is recorded until the user says Yes;
 // the suggestion is made and withdrawn by code as the plans and the links change.
 import { createHash } from 'node:crypto';
-import type { Item, Source } from '../memory.ts';
+import { TEXT_LIMIT, type Item, type Source } from '../memory.ts';
 import type { Plan } from '../proposals.ts';
 import { planTags, resolve, type BulletLink, type Tag } from '../links.ts';
 import type { NotesRecord } from '../notes.ts';
@@ -24,12 +24,14 @@ export function planAnswerPlans(input: {
   const out: Plan[] = [];
   for (const plan of doc.plans) {
     const answer = plan.answer;
-    if (!answer || answer.complete !== true || answer.check !== 'checked' || !answer.text.trim()) continue;
+    // An answer longer than an item's answer can hold stays in Plans: Yes must record it whole.
+    if (!answer || answer.complete !== true || answer.check !== 'checked' || !answer.text.trim() || answer.text.length > TEXT_LIMIT) continue;
     const linked = planTags(notes, plan.originPins.notesVersion, plan.fromItems, { tags: input.tags, links: input.links, items: input.items })
       .map(t => resolve(input.items, t.id)).filter((i): i is Item => Boolean(i));
-    // Exactly one linked question, and it is still open; anything else (none, two, a to-do) leaves the answer in Plans.
-    const questions = linked.filter(i => i.type === 'question');
-    if (questions.length !== 1 || linked.length !== questions.length || questions[0].status !== 'open') continue;
+    // Exactly one linked question, and it is still open (a to-do or decision linked beside it does not matter); none or two
+    // leave the answer in Plans.
+    const questions = [...new Map(linked.filter(i => i.type === 'question').map(i => [i.id, i])).values()];
+    if (questions.length !== 1 || questions[0].status !== 'open') continue;
     const question = questions[0];
     const answerHash = createHash('sha256').update(answer.text).digest('hex').slice(0, 16);
     const run = plan.origin.run;

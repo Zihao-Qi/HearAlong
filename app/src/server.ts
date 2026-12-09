@@ -544,12 +544,24 @@ export async function startServer(options: {
     await explorations.load();
     // The plans of a meeting (M7b §2b): published versions in data/plans, their to-dos and automatic attempts in the database.
     /** The plan answers waiting as suggestions for a meeting, made and withdrawn as its plans and links change (§6.4). */
+    // One sync at a time per meeting, each reading the state as it is when it starts (an older one never finishes after a newer
+    // one); calls while one waits to start share it.
+    const answerSyncs = new Map<string, { queued: boolean; done: Promise<void> }>();
     syncAnswers = (meetingId: string) => {
-      const projectId = projects.projectOf(meetingId);
-      if (!projectId) return;
-      planJobs.answerPlans(projectId, meetingId)
-        .then(wanted => { if (projects.projectOf(meetingId) === projectId) proposals.syncPlanAnswers(projectId, meetingId, wanted); })
-        .catch(error => console.warn(`Plan answers: ${(error as Error).message}`));
+      const slot = answerSyncs.get(meetingId);
+      if (slot?.queued) return;
+      const run = async () => {
+        next.queued = false;
+        const projectId = projects.projectOf(meetingId);
+        if (!projectId) return;
+        const wanted = await planJobs.answerPlans(projectId, meetingId);
+        if (projects.projectOf(meetingId) === projectId) proposals.syncPlanAnswers(projectId, meetingId, wanted);
+      };
+      const next = { queued: true, done: Promise.resolve() };
+      next.done = (slot?.done ?? Promise.resolve()).then(run)
+        .catch(error => console.warn(`Plan answers: ${(error as Error).message}`))
+        .finally(() => { if (answerSyncs.get(meetingId) === next) answerSyncs.delete(meetingId); });
+      answerSyncs.set(meetingId, next);
     };
     const planJobs = new PlanJobs({ store, directory, clock, explorations, cooldowns, memory, projects, notes: notesJobs, pdfText,
       versions: new PlanVersions(directory, clock), todos: new PlanTodos(store, memory, clock), auto: new AutoPlanning(store, clock),
