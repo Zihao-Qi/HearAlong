@@ -978,14 +978,15 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   host.hidden = true;
   /**
    * Shows one plan of the current plans outlined for a moment ("plan ›" in Project), with the focus on it: out of the kept
-   * plans' view and the "more" fold. False when the current plans have no such plan from that run (replaced since).
+   * plans' view and the "more" fold. 'missing' when a good read shows no such plan from that run (replaced since); 'failed'
+   * when the plans could not be read or the meeting changed meanwhile.
    */
   async function outline(planId, run, ms = 4000) {
     const owner = hooks.meetingId();
-    if (!(await refresh(true)) || owner !== hooks.meetingId() || v.owner !== owner) return false;
+    if (!(await refresh(true)) || owner !== hooks.meetingId() || v.owner !== owner) return 'failed';
     const plans = v.data?.current?.plans ?? [];
     const index = plans.findIndex(p => p.id === planId && p.origin.run === run);
-    if (index < 0) return false;
+    if (index < 0) return 'missing';
     v.showKept = null;
     if (index >= SHOWN) v.more = true;
     v.outlined = { id: planId, run, owner, until: Date.now() + ms };

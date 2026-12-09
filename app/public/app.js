@@ -890,13 +890,16 @@ async function openPlan(owner, planId, run, item) {
     const locked = () => $('new-meeting').disabled; // a recording (or its start) keeps this meeting
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
-    const project = projectView.project?.id, from = meetingId, generation = selectionGeneration;
+    const project = projectView.project?.id, from = meetingId, generation = selectionGeneration, stamp = projectView.stamp;
+    const same = () => from === meetingId && generation === selectionGeneration && projectView.project?.id === project;
     let detail;
     try { detail = await api(`/api/meetings/${owner}`); }
-    catch (error) { log(`Could not open that plan: ${error.message}`, true); return; }
-    // Nothing changed meanwhile: the same meeting and project, the same link, and no recording started.
+    catch (error) { log(`Could not open that plan: ${error.message}`, true); if (same()) void refreshProject(); return; }
+    // Nothing changed meanwhile: the same meeting and project, memory as it was (a move elsewhere changes it), the same link,
+    // and no recording started.
     const link = projectView.data?.plans?.[item];
-    if (from !== meetingId || generation !== selectionGeneration || projectView.project?.id !== project) return;
+    if (!same()) return;
+    if (projectView.stamp !== stamp) { void refreshProject(); return; }
     if (!link || link.meetingId !== owner || link.plan !== planId || link.run !== run) return;
     if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     if (!project || detail?.project?.id !== project) { log('That plan’s meeting is no longer in this project.'); void refreshProject(); return; }
@@ -904,7 +907,7 @@ async function openPlan(owner, planId, run, item) {
   }
   if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
   const shown = await plansView?.outline(planId, run, OUTLINE_MS);
-  if (shown === false) { log('That plan was replaced by newer plans.'); void refreshProject(); }
+  if (shown === 'missing') { log('That plan was replaced by newer plans.'); void refreshProject(); }
 }
 /** Opens an item in Project, outlined. `project`: the project the tag was read in; a tag of another one does nothing. */
 async function openItem(id, project) {
