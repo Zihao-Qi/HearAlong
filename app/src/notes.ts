@@ -163,10 +163,10 @@ export function notesInput(snapshot: Snapshot, cards: NotesCard[] = []): string 
   ].join('\n');
 }
 /** The cards the notes run is given, as C1, C2… in time order: only those with a cited line in the snapshot (at most 60). */
-export function cardRefs(snapshot: Pick<Snapshot, 'segments'>, cards: NotesCard[]): { ref: string; card: NotesCard }[] {
+export function cardRefs(snapshot: Pick<Snapshot, 'segments'>, cards: NotesCard[], limit = 60): { ref: string; card: NotesCard }[] {
   const present = new Set(snapshot.segments.map(s => s.id));
   return cards.filter(c => c.lines.some(id => present.has(id))).sort((a, b) => a.startMs - b.startMs || (a.id < b.id ? -1 : 1))
-    .slice(0, 60).map((card, i) => ({ ref: `C${i + 1}`, card: { ...card, lines: card.lines.filter(id => present.has(id)) } }));
+    .slice(0, limit).map((card, i) => ({ ref: `C${i + 1}`, card: { ...card, lines: card.lines.filter(id => present.has(id)) } }));
 }
 
 export function notesInstructions(labelled = false): string {
@@ -371,6 +371,8 @@ function quoteLocations(lines: QuoteLine[], match: QuoteMatch): QuoteLocation[] 
  */
 export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard[] = []): { notes: Notes; dropped: NotesRecord['dropped']; otherTalkIgnored: number } {
   const cardByRef = new Map(cardRefs(snapshot, cards).map(({ ref, card }) => [ref, card]));
+  // Matching by lines is not limited to the cards the prompt had room for: a late card still fits a late bullet.
+  const cardPool = cardRefs(snapshot, cards, Infinity).map(({ card }) => card);
   const reading = (text: string): QuoteReading => { const list = tokens(text); return { tokens: list, joined: ` ${list.join(' ')} ` }; };
   const lines: QuoteLine[] = snapshot.segments.map((s, index) => ({ ...s, index, corrected: reading(s.text), original: reading(s.originalText) }));
   const byRef = new Map(lines.map(s => [s.ref, s])), byId = new Map(lines.map(s => [s.id, s]));
@@ -462,7 +464,7 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
         }
       }
       const matched = section === 'decisions' || section === 'actions' || section === 'openQuestions'
-        ? cardsFor(section, Array.isArray(item.cards) ? item.cards : [], cited.map(s => s.id), cardByRef) : [];
+        ? cardsFor(section, Array.isArray(item.cards) ? item.cards : [], cited.map(s => s.id), cardByRef, cardPool) : [];
       const note: NoteItem = {
         section, text, cites: cited.map(s => s.id), startMs: Math.min(...cited.map(s => s.startMs)), quotes, quote: quotes.map(q => q.text).join(' … '), quoteIn,
         ...(matched.length ? { cards: matched } : {}),
@@ -515,7 +517,8 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
  * the bullet's; then any other card of that type whose lines overlap by at least half. Overlap is shared lines over the smaller
  * set. A card may sit under several bullets.
  */
-export function cardsFor(section: 'decisions' | 'actions' | 'openQuestions', named: unknown[], cites: string[], byRef: Map<string, NotesCard>): string[] {
+export function cardsFor(section: 'decisions' | 'actions' | 'openQuestions', named: unknown[], cites: string[], byRef: Map<string, NotesCard>,
+  pool: Iterable<NotesCard> = byRef.values()): string[] {
   const overlap = (lines: string[]) => {
     const own = new Set(cites), theirs = new Set(lines);
     if (!own.size || !theirs.size) return 0;
@@ -529,8 +532,10 @@ export function cardsFor(section: 'decisions' | 'actions' | 'openQuestions', nam
     const card = typeof ref === 'string' ? byRef.get(ref.trim()) : undefined;
     if (card && fits(card) && overlap(card.lines) > 0 && !out.includes(card.id)) out.push(card.id);
   }
-  for (const card of byRef.values()) if (fits(card) && !out.includes(card.id) && overlap(card.lines) >= 0.5) out.push(card.id);
-  return out;
+  if (out.length) return out; // the model named the card: a neighbour on the same lines is not added beside it
+  // None named: a card on the same lines counts only when it is the only one that fits (two tasks said in one line are not guessed).
+  const near = [...pool].filter(card => fits(card) && overlap(card.lines) >= 0.5);
+  return near.length === 1 ? [near[0].id] : [];
 }
 
 /** The cited lines as given to the model, as heard and as corrected, so citations stay inspectable after the transcript changes. */
@@ -766,12 +771,15 @@ export class NotesJobs {
       prepared();
       const cwd = join(this.options.directory, 'scratch', 'notes', meetingId);
       const inputPath = join(cwd, `input-${randomUUID()}.md`);
+      // The Board cards only help the parts that can name them (decisions, actions, open questions).
+      const plainPath = cards.length ? join(cwd, `input-${randomUUID()}.md`) : inputPath;
       const history = new DurationHistory(this.options.directory);
       const diagnostics: NotesDiagnostics = { jobId: job.id, parts: { project: emptyPartDiagnostics(), tasks: emptyPartDiagnostics(), other: emptyPartDiagnostics() } };
       try {
         await this.writeJob(meetingId, { id: job.id, state: 'running', startedAt });
         await mkdir(cwd, { recursive: true, mode: 0o700 });
         await writeFile(inputPath, input, { mode: 0o600 });
+        if (plainPath !== inputPath) await writeFile(plainPath, notesInput(snapshot), { mode: 0o600 });
         controller.signal.throwIfAborted();
         progress.estimate = await history.estimate('notes', snapshot.segments.length).catch(() => null);
         let failed = false, firstError: unknown;
@@ -792,7 +800,7 @@ export class NotesJobs {
                   if (typeof item.text === 'string') { progress.latest = item.text; latestPart = part; }
                 }
               });
-              const result = await runner({ instructions: prompt, inputPath, cwd,
+              const result = await runner({ instructions: prompt, inputPath: keys.some(k => Object.values(CARD_SECTION).includes(k as never)) ? inputPath : plainPath, cwd,
                 sessionDir: join(this.options.directory, 'sessions', meetingId, attempt ? `${part}-retry-${randomUUID()}` : part), signal: controller.signal, thinking: 'medium',
                 onLocalWait: ms => { if (!job.ended) timing.waitMs = (timing.waitMs ?? 0) + ms; },
                 onEvent: event => {
@@ -858,6 +866,7 @@ export class NotesJobs {
         await history.recordNotesParts(diagnostics).catch(error => console.warn('Notes part diagnostics:', error));
         this.last.set(meetingId, { jobId: job.id, outcome: job.committed ? 'already-saved' : job.stopped === 'cancel' ? 'cancelled' : 'not-running' });
         await rm(inputPath, { force: true }).catch(() => {});
+        if (plainPath !== inputPath) await rm(plainPath, { force: true }).catch(() => {});
         release();
       }
     })();

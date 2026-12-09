@@ -858,6 +858,8 @@ function noteItem(item, record, owner, index) {
   return card;
 }
 const LINKED_SECTIONS = ['decisions', 'actions', 'openQuestions'];
+/** Board tags, like Notes tags, belong to the project the meeting is in now: after a move, none until the next answer. */
+const boardTagsShown = () => Boolean(boardView.data?.tagsProject) && boardView.data.tagsProject === projectView.project?.id;
 /** The tags beside linked bullets, as memory is now; only the slots change. */
 function applyNoteTags(tags) {
   // Tags of the project the meeting is in now: after a move, none until the next answer brings the new project's.
@@ -1726,7 +1728,7 @@ function boardCard(card, owner) {
   const latest = cardJobs(card).at(-1);
   if (latest?.state === 'done' && latest.result) head.append(checkPill(latest.result));
   // The project items a confirmed link recorded this card with ("T-2", "Q-1 answered"); they open the item in Project.
-  const tags = boardView.data?.tags?.[card.id] ?? [];
+  const tags = boardTagsShown() ? boardView.data?.tags?.[card.id] ?? [] : [];
   if (tags.length) {
     const box = el('span', undefined, 'card-tags');
     for (const t of tags) box.append(itemTag(t, `card-tag:${card.id}:${t.id}`, '', boardView.data.tagsProject ?? null));
@@ -1888,7 +1890,7 @@ function renderBoard(owner) {
     keep.add(card.id);
     const job = cardJobs(card).at(-1);
     const sig = JSON.stringify([card.type, card.text, card.dismissed, card.auto, card.occurrences.length, stageOf(card), boardView.unread.has(card.id), boardView.undo.has(card.id), actionsView.web === true,
-      card.attempts, job && jobTree(job), data.tags?.[card.id] ?? null, data.tagsProject ?? null]);
+      card.attempts, job && jobTree(job), boardTagsShown() ? data.tags?.[card.id] ?? null : null, data.tagsProject ?? null]);
     let entry = boardView.nodes.get(card.id);
     if (!entry || entry.sig !== sig) {
       const state = entry ? captureState(entry.node) : null;
@@ -3270,6 +3272,7 @@ function setProject(project) {
   if ((project?.id ?? null) !== (before?.id ?? null)) resetProjectView();
   projectView.project = project ?? null;
   if (notesView.data) applyNoteTags(notesView.data.tags); // a move hides the old project's tags at once
+  if (boardView.data?.tags && boardView.owner === meetingId) renderBoard(meetingId); // the Board's too
   $('tab-project').hidden = !project;
   $('ctab-project').hidden = !project;
   $('compact-tabs').style.setProperty('--tab-count', String(compactTabs().length));
@@ -3726,7 +3729,11 @@ function proposedText(p) {
   const choice = chosenTarget(p);
   const item = projectView.data.items.find(i => i.id === choice);
   const wording = projectView.wordings.get(p.id);
-  if (wording !== undefined) return `Will be recorded as: ${wording}`;
+  const moved = projectView.menu?.choices?.has(p.id) && choice !== 'new';
+  // Another item and a new wording: the line names the item the Yes changes, not only the words (an update's wording goes to it;
+  // "raised again under" another item records no wording, so the line below says what happens).
+  if (wording !== undefined && !moved) return `Will be recorded as: ${wording}`;
+  if (wording !== undefined && p.kind === 'update') return `Will be recorded on ${choice} as: ${wording}`;
   if (projectView.menu?.choices?.has(p.id)) return choice === 'new' ? `Proposed: record it as a new ${ITEM_WORD[p.changes.find(c => c.op === 'create')?.type] ?? 'item'}` : `Proposed: ${p.kind === 'update' ? 'apply to' : 'raised again under'} ${choice} · ${item?.text ?? ''}`;
   return `Proposed: ${p.summary}`;
 }

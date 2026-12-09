@@ -68,8 +68,15 @@ test('card matching: a named card needs the type of the section and shared lines
   ]);
   // Named and fitting; the decision card is the wrong type; C3 shares no line.
   assert.deepEqual(cardsFor('openQuestions', ['C1', 'C2', 'C3', 'nonsense', 7], ['s1'], byRef), ['q1']);
-  // Not named: q1 shares s1 of the bullet's one line (1 of min(1,2) = 1); q3 shares 1 of min(2,3) lines (0.5).
-  assert.deepEqual(cardsFor('openQuestions', [], ['s2', 's5'], byRef), ['q1', 'q3']);
+  // Not named: q1 shares s1 of the bullet's one line (1 of min(1,2) = 1); q3 shares 1 of min(2,3) lines (0.5), but not both:
+  // two cards on the same lines (two tasks said together) are not guessed between.
+  assert.deepEqual(cardsFor('openQuestions', [], ['s1'], byRef), ['q1']);
+  assert.deepEqual(cardsFor('openQuestions', [], ['s7', 's8', 's5'], byRef), ['q3']);
+  assert.deepEqual(cardsFor('openQuestions', [], ['s2', 's5'], byRef), []);
+  // Named: a neighbour on the same lines is not added beside it.
+  assert.deepEqual(cardsFor('openQuestions', ['C4'], ['s2'], byRef), ['q3']);
+  // A card the prompt had no room for still fits by its lines.
+  assert.deepEqual(cardsFor('openQuestions', [], ['s20'], byRef, [...byRef.values(), card('late', 'question', ['s20'])]), ['late']);
   assert.deepEqual(cardsFor('actions', ['C1'], ['s1'], byRef), []);
   assert.deepEqual(cardsFor('decisions', [], ['s3'], byRef), ['d1']);
 });
@@ -94,9 +101,12 @@ test('validation keeps matched cards on decisions, actions and questions only', 
 test('a notes run gives the cards to the project and tasks parts and saves the named ones with the record', async t => {
   const prompts: string[] = [];
   let input = '';
+  const inputs = new Map<string, string>();
   const runner: NotesRunner = async call => {
     prompts.push(call.instructions);
-    input = await readFile(call.inputPath, 'utf8');
+    const text = await readFile(call.inputPath, 'utf8');
+    inputs.set(call.instructions.includes('notes: title,') ? 'project' : call.instructions.includes('notes: decisions,') ? 'tasks' : 'other', text);
+    if (/Board cards/.test(text)) input = text;
     const S = (n: number) => input.match(new RegExp(`^(S\\d+) \\[[^\\]]+\\] ${LINES[n - 1].slice(0, 12)}`, 'm'))![1];
     const C = (text: string) => input.match(new RegExp(`^(C\\d+) \\[[a-z]+\\] ${text}`, 'm'))![1];
     call.onEvent?.({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', usage: { input: 1, output: 1 } } });
@@ -114,6 +124,8 @@ test('a notes run gives the cards to the project and tasks parts and saves the n
   await until(async () => Boolean((await jobs.status(f.meeting.id)).notes));
   const record = (await jobs.status(f.meeting.id)).notes!;
   assert.match(input, /^C1 \[question\] Card q/m);
+  assert.match(inputs.get('tasks')!, /Board cards/);
+  assert.doesNotMatch(inputs.get('other')!, /Board cards/, 'other matters cannot name a card');
   assert.equal(prompts.length, 3);
   assert.deepEqual(record.notes.openQuestions[0].cards, ['q']);
   assert.deepEqual(record.notes.actions[0].cards, ['a'], 'matched by its line');

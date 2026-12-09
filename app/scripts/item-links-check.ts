@@ -56,7 +56,7 @@ let notesInput = '';
 const notes = async (call: { inputPath: string }) => {
   // The same scripted runner also answers the memory run (whose input is not a transcript).
   const input = await readFile(call.inputPath, 'utf8');
-  if (input.startsWith('<<<TRANSCRIPT DATA')) notesInput = input;
+  if (input.startsWith('<<<TRANSCRIPT DATA') && input.includes('Board cards')) notesInput = input; // the parts that can name a card
   const item = (text: string, n: number, words: number, cards: string[] = []) => ({ text, cites: [`S${n}`], quote: LINES[n - 1].split(' ').slice(0, words).join(' '), cards });
   return { model: 'scripted', text: JSON.stringify({
     title: 'Greenhouse check-in',
@@ -139,7 +139,20 @@ try {
       await time.click();
       await page.locator('[data-card="card-action"]').waitFor({ state: 'visible' });
       check(`${t}: the card time opens the Board at the card`, await page.locator(compact ? '#ctab-board[aria-selected="true"]' : '#tab-board[aria-selected="true"]').count() === 1
-        && await page.evaluate(() => { const r = document.querySelector('[data-card="card-action"]')!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+        && await page.evaluate(() => { const r = document.querySelector('[data-card="card-action"]')!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })
+        && await page.evaluate(() => document.activeElement?.getAttribute('data-card')) === 'card-action');
+      // Yes on the suggestion: the card gets the new to-do's tag without a reload; Undo takes it away again.
+      await tab('project').click();
+      if (!(await page.locator('#ok-rows').isVisible())) await page.locator('#sugg-toggle').click();
+      await page.locator('#ok-rows [data-row^="proposal:"] [data-focus^="accept:"]').first().click();
+      const actionTag = page.locator('[data-card="card-action"] .card-tags .item-tag');
+      await tab('board').click();
+      check(`${t}: after Yes the card carries the new to-do's tag`, await actionTag.waitFor({ timeout: 10_000 }).then(async () => /^T-\d+$/.test(await actionTag.innerText()), () => false));
+      await tab('project').click();
+      await page.locator('#ok-rows [data-focus^="undo:"]').first().click();
+      await page.locator('#ok-rows [data-row^="proposal:"] [data-focus^="accept:"]').first().waitFor({ timeout: 10_000 });
+      await tab('board').click();
+      check(`${t}: after Undo the tag is gone`, await actionTag.waitFor({ state: 'detached', timeout: 10_000 }).then(() => true, () => false));
       check(`${t}: no console errors`, errors.length === 0, errors.join(' | '));
     } catch (error) {
       check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
