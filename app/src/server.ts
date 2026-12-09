@@ -42,6 +42,7 @@ import { searchRoots } from './materials.ts';
 import { PdfText } from './pdf-text.ts';
 import { Projects, meetingScope, projectScope } from './projects.ts';
 import { Memory, transaction, type Change } from './memory.ts';
+import { bulletTags, itemsById, meetingLinks } from './links.ts';
 import { Proposals } from './proposals.ts';
 import { MemoryFiles, recentCommits, render as renderMemory } from './memory-files.ts';
 import { ModelRpc } from './pi-rpc.ts';
@@ -1105,9 +1106,11 @@ export async function startServer(options: {
             }
             // The user's own changes of the last 15 s (not Accepts, which have their row's Undo), so a reload keeps their Undo.
             const accepted = new Set((appStore.db.prepare("SELECT batch FROM memory_proposals WHERE project=? AND batch IS NOT NULL").all(projectId) as { batch: string }[]).map(r => r.batch));
+            // "plan ›": the newest plan linked to each item, from any meeting of the project.
+            const plans = await planJobs.linkedPlans(projectId, appStore.meetings().filter(m => projects.projectOf(m.id) === projectId).map(m => m.id));
             send(res, 200, { items: memory.items(projectId), info, brief: memory.brief(projectId), proposals: proposals.list(projectId), files: files.state(projectId),
               captures: files.pendingCaptures(projectId), inbox: files.inboxNotices(projectId), stamp: memoryStamp(projectId),
-              recent: memory.recentUserChanges(projectId, clock() - 15_000, accepted) }); return;
+              recent: memory.recentUserChanges(projectId, clock() - 15_000, accepted), plans }); return;
           }
           if (req.method === 'POST' && part === 'files/sync') { send(res, 200, await files.sync(projectId)); return; }
           if (req.method === 'POST' && part === 'repo/check') { const result = await files.finishedWork(projectId); changed(projectId); send(res, 200, result); return; }
@@ -1323,7 +1326,12 @@ export async function startServer(options: {
           send(res, 200, await notesJobs.cancel(meetingId, value?.jobId)); return;
         }
         if (req.method === 'GET' && action === 'notes') {
-          send(res, 200, { ...(await notesJobs.status(meetingId)), enabled: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off') }); return;
+          const status = await notesJobs.status(meetingId);
+          // A tag beside each bullet linked to a project item (links.ts), read from memory as it is now; none without a project.
+          const projectId = projects.projectOf(meetingId);
+          const items = projectId ? itemsById(memory, projectId) : null;
+          const tags = projectId && items && status.notes ? bulletTags(status.notes, meetingLinks(memory, projectId, meetingId, items), items) : {};
+          send(res, 200, { ...status, tags, enabled: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off') }); return;
         }
         if (req.method === 'GET' && action === 'notes.md') {
           const status = await notesJobs.status(meetingId);

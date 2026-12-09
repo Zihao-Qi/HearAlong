@@ -927,3 +927,16 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 .mem-line, .mem-text { min-width: 0; max-width: 100%; }
 .mem-text, .card-text, .note-quote, .brief-text, .tell-result { overflow-wrap: anywhere; }
 .board-none { margin: 8px 0; }
+
+/* Tags from stored links (right-pane redesign §4): a linked project item as it is now; it opens the item in Project. */
+.item-tag { flex: none; min-height: 24px; padding: 2px 8px; border: none; border-radius: 999px; background: #E6F3EB; color: var(--ok); font: 600 11.5px/1.4 var(--sans); white-space: nowrap; cursor: pointer; vertical-align: baseline; position: relative; }
+.item-tag:hover { background: #D3EADB; }
+/* A larger hit area than the pill shows (44 px tall), without moving the text around it. */
+.item-tag::after { content: ""; position: absolute; inset: -10px -2px; }
+.note-tags { display: inline-flex; gap: 4px; margin-inline-start: 6px; vertical-align: baseline; }
+.note-tags:empty { display: none; }
+.plan-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 12px; margin-bottom: -8px; }
+.plan-more-tags { font-size: 12px; color: var(--muted, #4A5566); }
+.plan-slot .item-tag { justify-self: start; }
+.mem-plan { flex: none; margin-inline-start: auto; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.mem-row.outlined, .plan.outlined { border-radius: 6px; box-shadow: 0 0 0 2px var(--accent); }

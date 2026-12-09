@@ -171,8 +171,10 @@ test('a v0.1.0 folder survives upgrade and a second start without losing saved d
     assert.equal(page.current.plans.length, 1);
     assert.deepEqual(pick(plan, ['id', 'label', 'answerLine', 'stepLine', 'question', 'from', 'fromItems', 'owner', 'answer', 'waitingOn', 'decideAfter', 'changeIf', 'further', 'review']),
       pick(savedPlan, ['id', 'label', 'answerLine', 'stepLine', 'question', 'from', 'fromItems', 'owner', 'answer', 'waitingOn', 'decideAfter', 'changeIf', 'further', 'review']));
-    assert.deepEqual(plan.steps.map(({ todo: _todo, ...step }: any) => step), savedPlan.steps);
+    assert.deepEqual(plan.steps.map(({ todo: _todo, todoTag: _tag, ...step }: any) => step), savedPlan.steps);
     assert.deepEqual(plan.steps[0].todo, { state: 'in to-dos', generation: 1, todo: 'T-2', project: expected.project.id });
+    // Plans saved before tags existed show the to-do they became ("→ T-2"), read from memory as it is now.
+    assert.deepEqual(plan.steps[0].todoTag, { id: 'T-2', label: 'T-2' });
     const runs = await json(`${base}/plans/runs?opId=fictional-plan-op`);
     assert.equal(runs.run.id, expected.runs[0].id);
     assert.equal(runs.run.state, 'done');

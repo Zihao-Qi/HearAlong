@@ -66,7 +66,11 @@ export function fixturePlansApi(name, ctx = {}, options = {}) {
     return match ? { ...standing(match), state: 'already in to-dos' } : { state: 'add', generation };
   }
   function reconcile() {
-    for (const [version, doc] of versions) for (const plan of doc.plans) for (const step of plan.steps) step.todo = state(version, plan, step);
+    for (const [version, doc] of versions) for (const plan of doc.plans) for (const step of plan.steps) {
+      step.todo = state(version, plan, step);
+      // "→ T-4" while the to-do is in the meeting's project (the fixtures never close or merge one).
+      step.todoTag = step.todo.todo && step.todo.project === page.project?.id ? { id: step.todo.todo, label: step.todo.todo } : null;
+    }
   }
   const ready = allowAuto => {
     if (!page.enabled) throw httpError(400, 'cloud off', 'Planning needs the AI models, which are off.');

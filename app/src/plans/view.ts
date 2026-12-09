@@ -5,6 +5,7 @@
 // never hidden behind a finished one.
 import type { ExplorationJob, ExplorationState, StopReason, WaitingReason } from '../explorations.ts';
 import { SECTION_LABEL } from './rows.ts';
+import type { Tag } from '../links.ts';
 import type { Refusal, TodoState } from './todos.ts';
 import { entriesOf, type Answer, type CheckedPlan, type CheckedRun, type Registry, type RunStatus, type Step } from './validate.ts';
 import { freshness, type CurrentPins, type ExplorationKind, type PlansDocument, type PublishedVersion } from './versions.ts';
@@ -43,12 +44,16 @@ export type Freshness = { current: boolean; changed: ('notes' | 'transcript' | '
 export type StepView = Step & {
   /** What its slot shows (PlanTodos.states); null on kept plans, which are not a version and add nothing. */
   todo: TodoState | null;
+  /** "→ T-4": the to-do it became, as it is now, when it is in the meeting's current project. */
+  todoTag: Tag | null;
 };
 export type PlanView = {
   id: string;
   /** The model's label, or the question when it gave none (flagged in rowFlags). */
   label: string; answerLine: string | null; stepLine: string | null; rowFlags: string[];
   question: string; from: string[]; fromItems: CheckedPlan['fromItems']; owner: string | null;
+  /** "For T-3 · Q-2": the project items its source bullets are linked to (links.ts); none without a project. */
+  tags: Tag[];
   /** Where the plan comes from: its run and version, what that run was, when it was published and how long an exploration took. */
   origin: { run: string; version: number | null; kind: ExplorationKind; at: number; minutes: number | null };
   /** For a plan revised by Explore further: the plan it replaced. */
@@ -90,6 +95,9 @@ export type PlansPage = {
   current: DocView | null;
   kept: KeptView | null;
 };
+
+/** How plans read their links (links.ts): the items their bullets are linked to, and a to-do as it is now (null: not shown). */
+export type PlanLinks = { plan: (plan: CheckedPlan) => Tag[]; todo: (item: string, project: string) => Tag | null };
 
 const ACTIVE = new Set<ExplorationState>(['waiting', 'running']);
 const NO_PROGRESS: Progress = { files: 0, pages: 0, checks: 0 };
@@ -140,6 +148,7 @@ const MESSAGE: Record<RunStatus, string | null> = {
 /** One plan as the page shows it. `version` null: a kept document's plan (no to-dos, its own run as origin). */
 function planView(plan: CheckedPlan, doc: DocLike, context: {
   version: number | null; versions: PublishedVersion[]; jobs: ListedJob[]; todos: Record<string, TodoState> | null; current: CurrentPins | null; at: number;
+  links?: PlanLinks;
 }): PlanView {
   const { versions, jobs } = context;
   const made = plan.origin.version === null ? null : versions.find(v => v.version === plan.origin.version) ?? null;
@@ -154,12 +163,15 @@ function planView(plan: CheckedPlan, doc: DocLike, context: {
   const fresh = context.current ? freshness(plan, context.current) : { current: true, changed: [], label: null };
   return {
     id: plan.id, label: plan.label ?? plan.question, answerLine: plan.answerLine, stepLine: plan.stepLine, rowFlags: plan.rowFlags,
-    question: plan.question, from: plan.from, fromItems: plan.fromItems, owner: plan.owner,
+    question: plan.question, from: plan.from, fromItems: plan.fromItems, owner: plan.owner, tags: context.links?.plan(plan) ?? [],
     origin: { run: plan.origin.run, version: plan.origin.version, kind, at: made?.publishedAt ?? context.at, minutes },
     earlier: replaced && replacedIn ? { version: replacedIn.version, at: replacedIn.publishedAt, stepLine: replaced.stepLine ?? replaced.steps.find(s => s.kind === 'next')?.text ?? null,
       answerLine: replaced.answerLine ?? replaced.answer?.text ?? null } : null,
     freshness: fresh,
-    answer: plan.answer, steps: plan.steps.map(s => ({ ...s, todo: context.todos?.[s.id] ?? null })),
+    answer: plan.answer, steps: plan.steps.map(s => {
+      const todo = context.todos?.[s.id] ?? null;
+      return { ...s, todo, todoTag: todo && 'todo' in todo ? context.links?.todo(todo.todo, todo.project) ?? null : null };
+    }),
     waitingOn: plan.waitingOn, decideAfter: plan.decideAfter, changeIf: plan.changeIf, further: plan.further,
     stateNow: plan.stateNow, checks: plan.checks, evidence: Object.keys(entriesOf(plan, doc.evidence)), review: plan.review,
   };
@@ -199,10 +211,11 @@ export function plansPage(input: {
   jobs: ListedJob[];
   progress?: (job: string) => Progress;
   kept?: PlansDocument | null;
+  links?: PlanLinks;
 }): PlansPage {
   const latest = input.versions.at(-1) ?? null;
   const shown = shownJobs(input.jobs);
-  const common = { versions: input.versions, jobs: input.jobs, current: input.current, project: input.project, projectName: input.projectName };
+  const common = { versions: input.versions, jobs: input.jobs, current: input.current, project: input.project, projectName: input.projectName, links: input.links };
   const current = latest ? docView(latest, { ...common, version: latest.version, todos: input.todos, at: latest.publishedAt }) : null;
   let kept: KeptView | null = null;
   if (shown.kept && input.kept && input.kept.run === shown.kept.id) {

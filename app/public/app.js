@@ -432,7 +432,13 @@ async function refreshDetail() {
     $('retry').hidden = Boolean(data.meeting.audioRemovedAt != null) || !data.chunks.some(c => c.status === 'failed');
     setProject(data.project);
     // Memory changed (a run finished, something waits for an OK): reload it, so the badge and the pills are right without the tab open.
-    if (data.project && data.memoryStamp !== projectView.stamp) { projectView.stamp = data.memoryStamp; void refreshProject(); }
+    if (data.project && data.memoryStamp !== projectView.stamp) {
+      projectView.stamp = data.memoryStamp;
+      void refreshProject();
+      // Tags read memory as it is now ("T-2 done"), in Notes and Plans too.
+      if (notesView.owner === meetingId) void refreshNotes();
+      if (plansView?.data) void plansView.refresh();
+    }
     renderMeetingChip();
     renderStatusDot();
     $('query').closest('.row').hidden = !data.materials.length;
@@ -828,8 +834,10 @@ function noteControl(text, cites, record, owner) {
   };
   return link;
 }
-function noteItem(item, record, owner) {
+function noteItem(item, record, owner, index) {
   const card = el('li', undefined, 'note');
+  // The tag of a linked project item goes in its slot (applyNoteTags), so a change in memory never rebuilds the notes.
+  if (LINKED_SECTIONS.includes(item.section) && Number.isInteger(index)) card.dataset.tagKey = `${item.section}:${index}`;
   const control = noteControl(item.text, item.cites, record, owner);
   if (item.owner || item.ownerProposed) {
     const tag = el('span', item.owner || `${item.ownerProposed}?`, item.owner ? 'owner' : 'owner unconfirmed');
@@ -845,7 +853,59 @@ function noteItem(item, record, owner) {
     const action = lookIntoIt(item, owner); action.classList.add('note-look'); action.querySelector('button').classList.add('text-action'); card.append(' ', action);
   }
   if (item.reviewReason) card.append(el('div', item.reviewReason, 'note-review'));
+  if (card.dataset.tagKey) card.append(el('span', undefined, 'note-tags'));
   return card;
+}
+const LINKED_SECTIONS = ['decisions', 'actions', 'openQuestions'];
+/** The tags beside linked bullets, as memory is now; only the slots change. */
+function applyNoteTags(tags) {
+  for (const card of $('notes-body').querySelectorAll('[data-tag-key]')) {
+    const slot = card.querySelector(':scope > .note-tags');
+    const list = projectView.project ? tags?.[card.dataset.tagKey] ?? [] : [];
+    const signature = JSON.stringify(list);
+    if (slot.dataset.signature === signature) continue;
+    slot.dataset.signature = signature;
+    keepFocus(slot, () => slot.replaceChildren(...list.map(tag => itemTag(tag, `tag:${card.dataset.tagKey}:${tag.id}`))));
+  }
+}
+// ---------- Tags (links to project items) ----------
+const OUTLINE_MS = 4000;
+/** A green tag for a linked project item ("T-2", "T-2 done", "→ T-4"); it opens the item in Project, outlined. */
+function itemTag(tag, key, prefix = '') {
+  const button = focusKey(el('button', `${prefix}${tag.label}`, 'item-tag'), key);
+  button.type = 'button';
+  button.setAttribute('aria-label', `Open ${tag.label} in Project`);
+  button.onclick = () => void openItem(tag.id);
+  return button;
+}
+/** "plan ›": opens the plan in Plans, outlined; a plan of another meeting opens that meeting (not while recording). */
+async function openPlan(owner, planId) {
+  if (owner !== meetingId) {
+    if ($('new-meeting').disabled) { log('Stop the recording first to open another meeting’s plan.', true); return; }
+    selectMeeting(owner);
+  }
+  if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+  await plansView?.outline(planId, OUTLINE_MS);
+}
+async function openItem(id) {
+  if (!projectView.project) return;
+  const owner = meetingId;
+  if (!projectView.data?.items.some(i => i.id === id)) { await refreshProject(); if (owner !== meetingId) return; }
+  const item = projectView.data?.items.find(i => i.id === id);
+  // The filter shows it: everything open, or closed and old.
+  if (item && !visibleItems().some(i => i.id === id)) {
+    projectView.filter = OPEN_STATUSES.includes(item.status) ? 'all' : 'closed';
+    $('project-filter').value = projectView.filter;
+  }
+  projectView.outlined = { id, until: Date.now() + OUTLINE_MS };
+  if (layoutView.compact) showCompactTab('project', true); else showTab('project');
+  if (projectView.data) renderMemoryLists();
+  requestAnimationFrame(() => {
+    const text = $('memory-lists').querySelector(`[data-focus="text:${id}"]`);
+    text?.scrollIntoView?.({ block: 'center' });
+    text?.focus({ preventScroll: true });
+  });
+  setTimeout(() => { if (projectView.outlined?.id === id && projectView.outlined.until <= Date.now()) { projectView.outlined = null; if (projectView.data) renderMemoryLists(); } }, OUTLINE_MS + 50);
 }
 /** Adjacent gaps with the same reason read as one stretch: "47:20–48:00 (unrecognised)". Same rule as mergeGaps() in notes.ts. */
 function gapText(gaps) {
@@ -954,7 +1014,7 @@ function renderNotes(data, owner) {
       for (const item of items) paragraph.append(noteControl(item.text, item.cites, record, owner), ' ');
       group.append(paragraph);
     } else {
-      const list = el('ul', undefined, 'notes-list'); list.append(...items.map(item => noteItem(item, record, owner))); group.append(list);
+      const list = el('ul', undefined, 'notes-list'); list.append(...items.map((item, index) => noteItem(item, record, owner, index))); group.append(list);
     }
     body.push(group);
   }
@@ -1030,9 +1090,10 @@ async function refreshNotes() {
     const unchanged = notesView.owner === owner && notesView.signature === signature;
     notesView.owner = owner;
     notesView.data = data; // always the latest answer, even when nothing needs redrawing
-    if (unchanged) return;
+    if (unchanged) { applyNoteTags(data.tags); return; }
     notesView.signature = signature;
     renderNotes(data, owner);
+    applyNoteTags(data.tags);
     if (!data.job || data.job.state !== 'running') plansView?.render(); // progress must not rebuild the plans either
   } catch (error) {
     if (owner !== meetingId || sequence !== notesView.sequence) return;
@@ -4102,7 +4163,8 @@ function memoryRow(item) {
   const d = projectView.data;
   const info = d.info[item.id];
   const recent = recentlyChanged(item) ? projectView.recent.get(item.id) : null;
-  const row = el('div', undefined, `mem-row${recent?.closing ? ' closing' : ''}`);
+  const outlined = projectView.outlined?.id === item.id && projectView.outlined.until > Date.now();
+  const row = el('div', undefined, `mem-row${recent?.closing ? ' closing' : ''}${outlined ? ' outlined' : ''}`);
   // Only to-dos are ticked; a question is answered in words (its actions), a decision changes by Reverse (as in mockup C).
   if (item.type !== 'todo') row.append(el('span', '', 'gap16'));
   else {
@@ -4134,6 +4196,15 @@ function memoryRow(item) {
   text.setAttribute('aria-expanded', String(open));
   text.onclick = () => toggleItem(item.id);
   line.append(chev, text);
+  // "plan ›": the newest plan linked to this item, from any meeting of the project.
+  const plan = d.plans?.[item.id];
+  if (plan) {
+    const go = focusKey(el('button', 'plan ›', 'link-button mem-plan'), `plan:${item.id}`);
+    go.type = 'button';
+    go.setAttribute('aria-label', `Open the plan for ${item.id}`);
+    go.onclick = guarded(() => openPlan(plan.meetingId, plan.plan));
+    line.append(go);
+  }
   // Under the text: since when (older items only), its status if closed, what is new and when, one Undo.
   const unconfirmed = unconfirmedOf(item);
   const meta = el('div', undefined, 'mem-meta');
@@ -4612,6 +4683,7 @@ try {
         questions: notesView.data.notes.notes.openQuestions.length, actions: notesView.data.notes.notes.actions.length,
       } : null,
       openSettings: name => openSettings(name),
+      openItem: id => void openItem(id),
       log,
     },
   });

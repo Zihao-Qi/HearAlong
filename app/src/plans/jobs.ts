@@ -11,8 +11,9 @@ import { checkCompleted, extractJson } from '../pi-task.ts';
 import { DurationHistory, ItemScanner, planProgress, updatePlanProgress, type PlanProgress } from '../progress.ts';
 import { RATE_LIMIT, modelQuotaMessage, type Cooldowns } from '../quota.ts';
 import { plansOutcomes, recordQuoteChecks } from '../quote-metrics.ts';
+import { bulletTags, itemsById, meetingLinks, planTags, resolve as resolveItem, tagOf } from '../links.ts';
 import type { Memory } from '../memory.ts';
-import type { NotesJobs } from '../notes.ts';
+import type { NotesJobs, NotesRecord } from '../notes.ts';
 import type { PdfText } from '../pdf-text.ts';
 import type { Projects } from '../projects.ts';
 import type { MeetingStore } from '../store.ts';
@@ -27,7 +28,7 @@ import {
   changedFiles, changedSinceRead, currentPins, loadRunPlans, materialsManifest, pinRun, plansDocument, saveRunPlans,
   type ExplorationKind, type PlanVersions, type PublishedVersion,
 } from './versions.ts';
-import { activeJob, jobData, plansPage, runView, shownJobs, type ListedJob, type PlanJobData, type PlanJobResult } from './view.ts';
+import { activeJob, jobData, plansPage, runView, shownJobs, type ListedJob, type PlanJobData, type PlanJobResult, type PlanLinks } from './view.ts';
 
 const CALCULATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pi-extensions', 'calculate.ts');
 /** Reading is confined to this run's material roots and scratch folder, in both AI modes; Cloud can send tool results and calculation output to the provider. */
@@ -142,7 +143,43 @@ export class PlanJobs {
       projectName: id => { try { return projects.get(id).name; } catch { return null; } },
       versions, todos: latest ? this.options.todos.states(latest, projectId) : {}, current, jobs,
       progress: id => this.progress.get(id) ?? { files: 0, pages: 0, checks: 0 }, kept: keptDoc,
+      links: projectId ? this.links(projectId, meetingId, record) : undefined,
     });
+  }
+
+  /** How this meeting's plans read their links in its current project (no project, no tags). */
+  private links(project: string, meetingId: string, record: NotesRecord | null): PlanLinks {
+    const items = itemsById(this.options.memory, project);
+    const tags = record ? bulletTags(record, meetingLinks(this.options.memory, project, meetingId, items), items) : {};
+    return {
+      plan: plan => planTags(record, plan.originPins.notesVersion, plan.fromItems, tags),
+      todo: (id, inProject) => { const item = inProject === project ? resolveItem(items, id) : null; return item ? tagOf(item) : null; },
+    };
+  }
+
+  /**
+   * "plan ›" on a project's items (§4 "Plans"): for each item, the newest published plan of any of these meetings that is
+   * linked to it, by a "For" tag or a step that became that to-do.
+   */
+  async linkedPlans(project: string, meetingIds: string[]): Promise<Record<string, { meetingId: string; plan: string; at: number }>> {
+    const out: Record<string, { meetingId: string; plan: string; at: number }> = {};
+    for (const meetingId of meetingIds) {
+      const latest = (await this.versions(meetingId).catch(() => [])).at(-1);
+      if (!latest) continue;
+      const record = await this.options.notes.file(meetingId).load().catch(() => null);
+      const links = this.links(project, meetingId, record);
+      const todos = this.options.todos.states(latest, project);
+      for (const plan of latest.plans) {
+        const ids = new Set(links.plan(plan).map(t => t.id));
+        for (const step of plan.steps) {
+          const t = todos[step.id];
+          const tag = t && 'todo' in t ? links.todo(t.todo, t.project) : null;
+          if (tag) ids.add(tag.id);
+        }
+        for (const id of ids) if (!out[id] || out[id].at < latest.publishedAt) out[id] = { meetingId, plan: plan.id, at: latest.publishedAt };
+      }
+    }
+    return out;
   }
 
   /** A repeated operation id returns its run as it is now; one used for another kind of request is refused. */

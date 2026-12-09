@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startServer } from '../src/server.ts';
 import { MeetingStore } from '../src/store.ts';
+import { Memory } from '../src/memory.ts';
 import { EXPLORATION_LIMITS } from '../src/explorations.ts';
 import type { PiTaskOptions, PiTaskResult } from '../src/pi-task.ts';
 import { EXPLORE_PROMPT, PLAN_PROMPT, PlanVersions, loadRunPlans, type PlansPage } from '../src/plans/index.ts';
@@ -597,4 +598,33 @@ test('submission opId lookup finds an unobserved cancelled or published run, eve
     assert.equal((await s.page(id)).run, null);
     assert.equal((await s.call(`/api/meetings/${id}/plans/runs?opId=${publishedOp}`)).body.run.outcome, 'published');
   } finally { block.release(); await s.close(); }
+});
+
+test('tags: a linked bullet shows its item in Notes, the plan is "For" it, a step shows "→ T-n", and the item gets "plan ›"', async () => {
+  const s = await setup();
+  try {
+    const [id] = s.ids;
+    const project = await s.intoProject(id);
+    await s.writeNotes(id);
+    await s.plan(id);
+    const notes = (await s.call(`/api/meetings/${id}/notes`)).body;
+    assert.deepEqual(notes.tags, {}, 'nothing is linked yet');
+    // The user's Yes on a suggestion from the open question (as proposals.ts records it).
+    const question = notes.notes.notes.openQuestions[0];
+    const memory = new Memory(s.app.store);
+    memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: question.text, confirmed: true,
+      source: { kind: 'meeting', meetingId: id, notesVersion: notes.notes.version, section: 'openQuestions', index: 0, note: question.text, lines: question.cites.map((c: string) => ({ id: c })) } }] });
+    assert.deepEqual((await s.call(`/api/meetings/${id}/notes`)).body.tags, { 'openQuestions:0': [{ id: 'Q-1', label: 'Q-1' }] });
+    let plans = (await s.page(id)).current!.plans;
+    assert.deepEqual(plans.map(p => p.tags.map(t => t.label)), [['Q-1'], [], ['Q-1']], 'the dock plan and the inventory plan come from that question');
+    // Add to to-dos: the step shows the to-do as it is now.
+    const added = await s.call(todo(id, 1, 'p2.s1'), 'POST', { expect: 0, opId: op() });
+    const todoId = added.body.result.todo;
+    memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'status', item: todoId, to: 'done', source: { kind: 'app' } }] });
+    plans = (await s.page(id)).current!.plans;
+    assert.deepEqual(plans[1].steps[0].todoTag, { id: todoId, label: `${todoId} done` });
+    // "plan ›": the question and the to-do each point at the newest plan linked to them.
+    const linked = (await s.call(`/api/projects/${project.id}/memory`)).body.plans;
+    assert.deepEqual(Object.fromEntries(Object.entries(linked).map(([item, p]: [string, any]) => [item, [p.meetingId, p.plan]])), { 'Q-1': [id, 'p1'], [todoId]: [id, 'p2'] });
+  } finally { await s.close(); }
 });

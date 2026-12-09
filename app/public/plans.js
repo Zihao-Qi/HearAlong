@@ -282,6 +282,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     owner: null, data: null, signature: null, sequence: 0, epoch: 0, busy: false, timer: 0,
     open: new Set(), quotes: new Set(), more: false, aside: false, review: false, earlier: new Set(), showKept: null,
     adding: new Set(), ops: new Map(), failed: new Map(), undo: new Map(), notice: null, menu: false, menuOpener: 'options',
+    outlined: null,
   };
   const content = el('div', undefined, 'plans-content');
   const live = el('p', undefined, 'visually-hidden');
@@ -748,7 +749,8 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     const fk = `slot:${where}:${key}`;
     const t = step.todo;
     if (t.state === 'in to-dos') {
-      const done = el('span', 'In to-dos', 'plan-done');
+      // "→ T-4" as the to-do is now (it opens it in Project); "In to-dos" when it is not in the meeting's project.
+      const done = step.todoTag ? itemTag(step.todoTag, `${fk}:tag`, '→ ') : el('span', 'In to-dos', 'plan-done');
       box.append(done);
       const u = v.undo.get(key);
       if (u && u.generation === t.generation && (u.until > Date.now() || v.ops.has(`undo:${key}:${u.generation}`))) {
@@ -759,6 +761,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       } else focusKey(done, fk);
       return box;
     }
+    if (t.state === 'already in to-dos' && step.todoTag) { box.append(itemTag(step.todoTag, fk, '→ ')); return box; }
     if (t.state === 'already in to-dos') {
       // The id never breaks at its hyphen: "Already in to-dos" / "(T-12)".
       const done = focusKey(el('span', 'Already in to-dos ', 'plan-done'), fk);
@@ -777,9 +780,33 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     return box;
   }
 
+  /** A green tag for a linked project item; it opens the item in Project (the page's hook). */
+  function itemTag(tag, key, prefix = '') {
+    const b = button(`${prefix}${tag.label}`, 'item-tag', key, () => hooks.openItem?.(tag.id));
+    b.setAttribute('aria-label', `Open ${tag.label} in Project`);
+    return b;
+  }
+  /** "For T-3 · Q-2 +1": the items the plan's bullets are linked to, two at most, then how many more. */
+  function forTags(plan) {
+    const tags = plan.tags ?? [];
+    if (!tags.length) return null;
+    const box = el('div', undefined, 'plan-tags');
+    tags.slice(0, 2).forEach((tag, i) => box.append(itemTag(tag, `for:${plan.id}:${tag.id}`, i ? '' : 'For ')));
+    if (tags.length > 2) {
+      const more = el('span', `+${tags.length - 2}`, 'plan-more-tags');
+      more.title = tags.slice(2).map(t => t.label).join(', ');
+      box.append(more);
+    }
+    return box;
+  }
+
   function planRow(doc, plan, kept) {
-    const section = el('section', undefined, 'plan');
+    const outlined = v.outlined?.id === plan.id && v.outlined.until > Date.now();
+    const section = el('section', undefined, `plan${outlined ? ' outlined' : ''}`);
+    section.dataset.plan = plan.id;
     section.setAttribute('aria-label', plan.label);
+    const tags = forTags(plan);
+    if (tags) section.append(tags);
     const open = v.open.has(plan.id);
     const detailsId = `plan-details-${plan.id}`;
     const toggle = () => { if (v.open.has(plan.id)) v.open.delete(plan.id); else v.open.add(plan.id); render(); };
@@ -940,5 +967,18 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   }
 
   host.hidden = true;
-  return { refresh, reset, render, closeMenu, get data() { return v.data; } };
+  /** Shows one plan outlined for a moment ("plan ›" in Project), with the focus on it. */
+  async function outline(planId, ms = 4000) {
+    v.outlined = { id: planId, until: Date.now() + ms };
+    await refresh(true);
+    render();
+    requestAnimationFrame(() => {
+      const target = content.querySelector(`[data-focus="text:${CSS.escape(planId)}"]`);
+      target?.scrollIntoView?.({ block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    setTimeout(() => { if (v.outlined?.id === planId && v.outlined.until <= Date.now()) { v.outlined = null; render(); } }, ms + 50);
+  }
+
+  return { refresh, reset, render, closeMenu, outline, get data() { return v.data; } };
 }
