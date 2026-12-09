@@ -1,7 +1,8 @@
 # A fresh checkout must pass: type check, lint and the public guard (Linux), unit tests and the isolated browser suites
 # (Apple Silicon Mac). Parallel jobs, so one stalled part cannot hold the others and a failure names its part.
-# The browser suites run in three shards (browser-suites), and the small `browser` job reports them as the one required check.
-# A pull request so runs 4 macOS jobs at once (unit and 3 shards); free accounts get 5 concurrent macOS jobs.
+# The browser suites run in four shards (browser-suites), and the small `browser` job reports them as the one required check.
+# A pull request so runs 5 macOS jobs at once (unit and 4 shards): all that free accounts get. A sixth would wait for a slot,
+# so splitting the unit tests too would make a run longer, not shorter.
 name: CI
 
 on:
@@ -119,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: app
@@ -156,7 +157,7 @@ jobs:
         env:
           MEETING_CHECK_TIMEOUT_S: 1800
           MEETING_CHECKS_BROWSER_ONLY: '1' # the static and unit jobs already run the type check and unit tests
-          MEETING_CHECKS_SHARD: ${{ matrix.shard }}/3
+          MEETING_CHECKS_SHARD: ${{ matrix.shard }}/4
         run: npm run checks -- "$RUNNER_TEMP/checks"
       - name: Summary
         if: always()

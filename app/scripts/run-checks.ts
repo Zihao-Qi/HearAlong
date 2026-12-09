@@ -137,7 +137,11 @@ export function suiteConcurrency(env: NodeJS.ProcessEnv = process.env) {
  * read from each suite's seconds= in summary.txt. npm-test is the unit job's test step (p50 of earlier runs).
  */
 export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
-  'npm-test': 379, 'mini-check': 364, 'plans-1280': 343, 'plans-1280-board400': 228, 'plans-390': 224, 'capture-resilience': 224,
+  'npm-test': 379, 'mini-check': 364, 'capture-resilience': 224,
+  // plans-check per size and half: half of PR #104's CI times (1280 438 s with the lifecycle checks, 1280-board400 368 s,
+  // 390 369 s) plus its own setup; not yet a CI mean
+  'plans-1280-p1': 200, 'plans-1280-p2': 250, 'plans-1280-board400-p1': 195, 'plans-1280-board400-p2': 195,
+  'plans-390-p1': 195, 'plans-390-p2': 195,
   'ui-pass': 158, 'pane-head': 109, m9a: 94, progress: 89, 'browser-smoke': 63, 'transcript-notes-page': 52, 'notes-ui': 43,
   'ai-mode': 42, 'board-focus': 41, 'api-keys': 27, listen: 15, 'mini-gap': 14, 'progress-fix1': 13, 'transcript-download': 9,
   'progress-fix2': 8, 'echo-page': 7, 'app-check': 7, 'audio-retention': 5,
@@ -188,8 +192,10 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
   const node = [process.execPath, '--experimental-strip-types'];
   const check = (script: string, ...args: string[]) => [...node, `scripts/${script}.ts`, ...args];
   const guarded = (script: string, dir: string) => [...node, '--import', './scripts/check-env.ts', `scripts/${script}.ts`, join(out, dir)];
-  // plans-check's 21 fixture states at three window sizes is the longest suite by far: one task per size spreads it over slots.
-  const plans = (config: string): Task => [`plans-${config}`, guarded('plans-check', `plans-${config}`), { PLANS_CHECK_CONFIGS: config }];
+  // plans-check's 21 fixture states at three window sizes is the longest suite by far: two tasks per size (every other state)
+  // spread it over slots.
+  const plans = (config: string, k: number): Task =>
+    [`plans-${config}-p${k}`, guarded('plans-check', `plans-${config}-p${k}`), { PLANS_CHECK_CONFIGS: config, PLANS_CHECK_PART: `${k}/2` }];
   const all: Task[] = [
     ['npm-test', ['npm', 'test']],
     ['typecheck', ['npm', 'run', 'check']],
@@ -208,7 +214,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['transcript-notes-page', check('transcript-notes-page-check', join(out, 'transcript-notes-page'))],
     ['notes-ui', check('notes-ui-check', join(out, 'notes-ui'))],
     ['pane-head', check('pane-head-check', join(out, 'pane-head'))],
-    plans('1280'), plans('1280-board400'), plans('390'),
+    plans('1280', 1), plans('1280', 2), plans('1280-board400', 1), plans('1280-board400', 2), plans('390', 1), plans('390', 2),
     ['board-focus', check('board-focus-check', join(out, 'board-focus'))],
     ['ui-pass', check('ui-pass-check', join(out, 'ui-pass'))],
     ['api-keys', check('api-keys-check', join(out, 'api-keys'))],
