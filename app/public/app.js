@@ -3272,7 +3272,7 @@ function setProject(project) {
   if ((project?.id ?? null) !== (before?.id ?? null)) resetProjectView();
   projectView.project = project ?? null;
   if (notesView.data) applyNoteTags(notesView.data.tags); // a move hides the old project's tags at once
-  if (boardView.data?.tags && boardView.owner === meetingId) renderBoard(meetingId); // the Board's too
+  if ((project?.id ?? null) !== (before?.id ?? null) && boardView.data && boardView.owner === meetingId) renderBoard(meetingId); // the Board's too
   $('tab-project').hidden = !project;
   $('ctab-project').hidden = !project;
   $('compact-tabs').style.setProperty('--tab-count', String(compactTabs().length));
@@ -3733,6 +3733,7 @@ function proposedText(p) {
   // Another item and a new wording: the line names the item the Yes changes, not only the words (an update's wording goes to it;
   // "raised again under" another item records no wording, so the line below says what happens).
   if (wording !== undefined && !moved) return `Will be recorded as: ${wording}`;
+  if (wording !== undefined && p.changes.some(c => c.op === 'supersede')) return `Will replace ${choice} with: ${wording}`;
   if (wording !== undefined && p.kind === 'update') return `Will be recorded on ${choice} as: ${wording}`;
   if (projectView.menu?.choices?.has(p.id)) return choice === 'new' ? `Proposed: record it as a new ${ITEM_WORD[p.changes.find(c => c.op === 'create')?.type] ?? 'item'}` : `Proposed: ${p.kind === 'update' ? 'apply to' : 'raised again under'} ${choice} · ${item?.text ?? ''}`;
   return `Proposed: ${p.summary}`;
@@ -3865,7 +3866,8 @@ function changeOptions(p) {
   const matchable = p.source.kind !== 'commit' && (p.kind !== 'update' || Object.keys(p.targets).length);
   const type = ITEM_WORD[p.changes.find(c => c.op === 'create')?.type ?? projectView.data.items.find(i => i.id === Object.keys(p.targets)[0])?.type] ?? 'item';
   const options = [
-    ...(wordable(p) ? [['Edit wording', () => { projectView.wordingOpen = p.id; projectView.focusEditor = `wording:${p.id}`; }]] : []),
+    // Raised again under another item records no wording, so there is none to edit.
+    ...(wordable(p) && !(p.kind !== 'update' && projectView.menu?.choices?.has(p.id) && chosenTarget(p) !== 'new') ? [['Edit wording', () => { projectView.wordingOpen = p.id; projectView.focusEditor = `wording:${p.id}`; }]] : []),
     ...(matchable ? [['Belongs to another item…', () => { projectView.menu.open = p.id; projectView.menu.justOpened = null; }]] : []),
     ...(matchable && p.kind !== 'new' && chosenTarget(p) !== 'new' ? [[`Record as a new ${type}`, () => { (projectView.menu.choices ??= new Map()).set(p.id, 'new'); }]] : []),
     ...(projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id) ? [['Back to what was proposed', () => { projectView.menu.choices?.delete(p.id); projectView.wordings.delete(p.id); }]] : []),

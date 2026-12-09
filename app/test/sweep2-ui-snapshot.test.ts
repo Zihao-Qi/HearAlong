@@ -30,7 +30,7 @@ test('Pi 1: changing project clears old rows immediately and rendered mutations 
   const calls: string[] = [];
   let release!: () => void;
   const pending = new Promise<void>(r => { release = r; });
-  const context: any = { $, projectView, document: { activeElement: null }, notesView: { tab: 'project' }, layoutView: { compact: false, tab: 'board' },
+  const context: any = { $, projectView, document: { activeElement: null }, notesView: { tab: 'project' }, boardView: { data: null }, layoutView: { compact: false, tab: 'board' },
     compactTabs: () => [], briefEditing() {}, closeVersions() {}, updateProjectBadge() {}, renderMeetingMenu() {}, renderSettingsNav() {}, renderPlanSetting() {},
     store: { get: () => 'project' }, refreshProject: () => pending, requestId: () => 'request', guarded: (fn: any) => fn,
     focusKey: (node: any) => node, el: (_tag: string, text: string) => new Element(text), unconfirmedOf: () => ({ item: false, links: [] }),
