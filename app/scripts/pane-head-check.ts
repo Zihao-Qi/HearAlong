@@ -41,6 +41,11 @@ try {
   const other = app.store.createMeeting('Supplier check-in');
   for (const width of [1280, 390]) for (const kind of ['notes', 'plans']) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
+    // measures the tab row itself, so the list is left out of the layout.
+    await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: '#after-meeting { display: none !important; }' }));
+    }));
     try {
       await context.addInitScript(({ id, kind }) => {
         if (!sessionStorage.getItem('initial-snapshot-seeded')) {
@@ -90,6 +95,11 @@ try {
   }
   for (const width of [1280, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
+    // measures the tab row itself, so the list is left out of the layout.
+    await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: '#after-meeting { display: none !important; }' }));
+    }));
     try {
       await context.addInitScript(({ id }) => {
         if (!sessionStorage.getItem('pane-head-seeded')) {
