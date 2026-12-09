@@ -99,26 +99,23 @@ export function bulletTags(record: Pick<NotesRecord, 'version' | 'notes'>, links
 }
 
 /**
- * The bullet of the notes shown that a plan's source is: by its index when the plan was made from this version (by section and
- * exact text for plans older than the index); by its cited lines when the notes were rewritten since; otherwise none.
+ * The bullet of the notes shown that a plan's source is, when the plan was made from this version: by its index (by section
+ * and exact text for plans older than the index). None for a plan made from other notes.
  */
 export function planBullet(record: Pick<NotesRecord, 'version' | 'notes'>, planNotesVersion: number, from: PlanSource) {
   if (!(LINKED_SECTIONS as readonly string[]).includes(from.section)) return -1;
   const bullets = bulletsOf(record, from.section);
-  if (planNotesVersion === record.version) {
-    if (typeof from.index === 'number') return from.index < bullets.length ? from.index : -1;
-    const same = bullets.flatMap((b, i) => b.text === from.text ? [i] : []);
-    return same.length === 1 ? same[0] : -1;
-  }
-  return from.cites?.length ? carriedTo(record, from.section, from.cites) : -1;
+  if (planNotesVersion !== record.version) return -1;
+  if (typeof from.index === 'number') return from.index < bullets.length ? from.index : -1;
+  const same = bullets.flatMap((b, i) => b.text === from.text ? [i] : []);
+  return same.length === 1 ? same[0] : -1;
 }
 
 /**
  * "For T-3 · Q-2": the items a plan's source bullets are linked to, in the plan's order, each once. Made from the notes shown,
- * a plan reads its bullets' tags as Notes shows them. Made from earlier notes, it reads its own bullet's links in that version,
- * and links made on any other version when both that link's bullet and the plan's bullet clearly became the same bullet of the
- * notes shown (carriedTo, one candidate each): never the link of another bullet of its own version, nor of a separate bullet
- * that only shares a line with it.
+ * a plan reads its bullets' tags as Notes shows them. Made from earlier notes (shown as such; Plan again brings it up to date),
+ * it reads only its own bullets' links in that version, by index: guessing which later bullet it became could lend it another
+ * bullet's link, and a missing tag is the safe failure.
  */
 export function planTags(record: Pick<NotesRecord, 'version' | 'notes'> | null, planNotesVersion: number, from: PlanSource[],
   context: { tags: Record<string, Tag[]>; links: BulletLink[]; items: Map<string, Item> }): Tag[] {
@@ -127,13 +124,10 @@ export function planTags(record: Pick<NotesRecord, 'version' | 'notes'> | null, 
   const add = (tag: Tag | null) => { if (tag && !out.some(t => t.id === tag.id)) out.push(tag); };
   for (const f of from) {
     if (!(LINKED_SECTIONS as readonly string[]).includes(f.section)) continue;
-    const now = planBullet(record, planNotesVersion, f);
-    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, now)] ?? []) add(tag); continue; }
+    if (planNotesVersion === record.version) { for (const tag of context.tags[key(f.section, planBullet(record, planNotesVersion, f))] ?? []) add(tag); continue; }
+    if (typeof f.index !== 'number') continue;
     for (const l of context.links) {
-      if (l.section !== f.section) continue;
-      const own = l.version === planNotesVersion ? l.index === f.index
-        : now >= 0 && (l.version === record.version ? l.index : carriedTo(record, l.section, l.cites)) === now;
-      if (!own) continue;
+      if (l.section !== f.section || l.version !== planNotesVersion || l.index !== f.index) continue;
       const item = resolve(context.items, l.item);
       add(item ? tagOf(item) : null);
     }

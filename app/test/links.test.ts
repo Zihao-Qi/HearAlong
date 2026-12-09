@@ -97,7 +97,7 @@ test('tags carry over to rewritten notes only when one bullet clearly matches', 
   } finally { await f.close(); }
 });
 
-test('a plan is "For" the items of its bullets: by index, by text for old plans, by lines after a rewrite', async () => {
+test('a plan is "For" the items of its bullets: by index, by text for old plans, its own links after a rewrite', async () => {
   const f = await fixture();
   try {
     f.apply([{ op: 'create', type: 'todo', text: 'Label the clips', confirmed: true, source: from(1, 'actions', 0, ['s1']) }]);
@@ -110,7 +110,7 @@ test('a plan is "For" the items of its bullets: by index, by text for old plans,
     assert.deepEqual(planTags(v1, 1, [{ section: 'actions', text: 'Label the clips.' }], tags).map(t => t.id), ['T-1']);
     // A transcript line or a summary is never a bullet with a tag.
     assert.deepEqual(planTags(v1, 1, [{ section: 'transcript', text: 's1' }], tags), []);
-    // Notes rewritten since the plan: by its cited lines; an old plan without them shows no tag.
+    // Notes rewritten since the plan: its own bullet's links in its version, by index; an old plan without an index shows no tag.
     const v2 = notes(2, [{ text: 'Marta labels the clips.', cites: ['s1', 's7'] }]);
     const tags2 = f.context(v2);
     assert.deepEqual(planTags(v2, 1, [both[1]], tags2).map(t => t.id), ['T-1']);
@@ -119,7 +119,7 @@ test('a plan is "For" the items of its bullets: by index, by text for old plans,
   } finally { await f.close(); }
 });
 
-test('a plan from earlier notes never takes a tag another old bullet carried to the same new bullet', async () => {
+test('a plan from earlier notes keeps only its own bullets\' links, never a guess about which later bullet it became', async () => {
   const f = await fixture();
   try {
     // v1: "Order cable" was added; "Book room" was not. v2 merges both into one bullet citing a line of each.
@@ -130,14 +130,10 @@ test('a plan from earlier notes never takes a tag another old bullet carried to 
     const cable = { section: 'actions', text: 'Order cable.', index: 0, cites: ['s1'] };
     assert.deepEqual(planTags(v2, 1, [room], f.context(v2)), [], 'the room plan gets nothing');
     assert.deepEqual(planTags(v2, 1, [cable], f.context(v2)).map(t => t.id), ['T-1'], 'the cable plan keeps its own link');
-    // A link made on v2 to the bullet the room bullet became counts for the room plan too.
+    // A link made on v2 is for the notes shown: a plan made from v1 does not guess it is its bullet (Plan again brings it).
     f.apply([{ op: 'create', type: 'todo', text: 'Book the room', confirmed: true, source: from(2, 'actions', 0, ['s1', 's2']) }]);
-    assert.deepEqual(planTags(v2, 1, [room], f.context(v2)).map(t => t.id), ['T-2']);
-    // A third version with the same lines: the link made on v2 (neither the plan's version nor the shown one) still counts.
-    const v3 = notes(3, [{ text: 'Order the cable; book the room.', cites: ['s1', 's2'] }]);
-    assert.deepEqual(planTags(v3, 1, [room], f.context(v3)).map(t => t.id), ['T-2']);
-    // The user's link on the merged bullet covers both bullets it merged, as Notes carries a tag onto a merged bullet.
-    assert.deepEqual(planTags(v3, 1, [cable], f.context(v3)).map(t => t.id), ['T-1', 'T-2']);
+    assert.deepEqual(planTags(v2, 1, [room], f.context(v2)), []);
+    assert.deepEqual(planTags(v2, 2, [{ ...room, index: 0, cites: ['s1', 's2'] }], f.context(v2)).map(t => t.id), ['T-1', 'T-2'], 'a plan made from v2 has both');
   } finally { await f.close(); }
 });
 

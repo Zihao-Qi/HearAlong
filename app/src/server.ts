@@ -424,6 +424,8 @@ export async function startServer(options: {
     // Only notes written after the meeting update memory by themselves; drafts written while it is still being recorded,
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
+      // Notes saved anywhere change which plan "plan ›" finds (plan tags read the notes): part of the memory stamp.
+      planJobs.publications++;
       // "Plan after the notes" (M7b), when the project has it on; the run waits for the memory update, which goes first.
       void planJobs.notesSaved(id).catch(error => console.warn(`Plan after the notes: ${(error as Error).message}`));
       if (!proposals.enabled || !projects.projectOf(id) || stillComing(id)) return;
@@ -1237,7 +1239,7 @@ export async function startServer(options: {
           send(res, 200, { meeting: appStore.meeting(meetingId), chunks, audioEndMs: appStore.audioEndMs(meetingId), sourceSettings: appStore.sourceSettings(meetingId),
             project: projectId ? projects.get(projectId) : null, materials: rootsFor(meetingId),
             // Changes whenever the project's memory or what waits for an OK does, so the badge and pills update without the tab open.
-            // Plans published anywhere count too: Project's "plan ›" links may point at a newer plan.
+            // Plans published and notes saved anywhere count too: Project's "plan ›" links may point elsewhere now.
             memoryStamp: projectId ? `${memoryStamp(projectId)}:${proposals.run(meetingId)?.id ?? ''}:${proposals.run(meetingId)?.state ?? ''}:${planJobs.publications}` : null }); return;
         }
         if (req.method === 'POST' && action === 'memory/update') { send(res, 202, await proposals.start(meetingId)); return; }
