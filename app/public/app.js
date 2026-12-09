@@ -3464,7 +3464,7 @@ function pendingCount(d) {
   return d.proposals.length + d.captures.filter(c => c.problems).length + (d.inbox ?? []).filter(n => n.state === 'failed').length;
 }
 /** The meeting a suggestion came from, or null for files, agents and commits (inbox notes carry "inbox:…" as their meeting). */
-const meetingOf = p => p.source.kind === 'meeting' && p.meetingId && !p.meetingId.startsWith('inbox:') ? p.meetingId : null;
+const meetingOf = p => (p.source.kind === 'meeting' || p.source.kind === 'planAnswer') && p.meetingId && !p.meetingId.startsWith('inbox:') ? p.meetingId : null;
 /**
  * Suggestions (right-pane redesign §6): folded under one grey line, grouped by where they came from — this meeting, earlier
  * meetings newest first, then files and agents. Nothing changes until the user answers; a resolved row keeps its Undo for 15 s.
@@ -3655,6 +3655,22 @@ function sourceLine(p) {
     }
     return wrap;
   }
+  // A plan's answer (§6.4): its sources are in the plan, which "sources ›" opens in Plans, outlined.
+  if (s.kind === 'planAnswer') {
+    const wrap = el('span', undefined, 'ok-head');
+    if (s.meetingId === meetingId && plansView) {
+      wrap.append(el('span', 'from the plan · ', 'muted'));
+      const open = focusKey(el('button', 'sources ›', 'link-button plan-sources'), `plan-sources:${p.id}`);
+      open.setAttribute('aria-label', 'Show the plan and its sources in Plans');
+      open.onclick = guarded(async () => {
+        if (s.meetingId !== meetingId) return;
+        if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+        if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
+      });
+      wrap.append(open);
+    } else wrap.append(el('span', `from the plans of ${status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'a meeting'}`, 'muted'));
+    return wrap;
+  }
   if (s.kind === 'agent') return el('span', `Note from an agent · ${wallClock(p.createdAt)}`, 'muted small');
   if (s.kind === 'commit') return el('span', `Commit ${s.hash.slice(0, 7)} · ${wallClock(p.createdAt)}`, 'muted small');
   return el('span', wallClock(p.createdAt), 'muted small');
@@ -3824,7 +3840,8 @@ function okRow(p, resolved) {
   row.append(evidence);
   // What Yes will record, when the question does not say it already: a new wording, owner or answer, or the user's reshaping.
   const proposed = proposedText(p);
-  const told = p.kind !== 'update' || p.changes.every(c => c.op === 'status' || c.op === 'addSource');
+  // A plan's answer is the quoted text already; "Mark Q-2 answered?" says the rest.
+  const told = p.kind !== 'update' || p.source.kind === 'planAnswer' || p.changes.every(c => c.op === 'status' || c.op === 'addSource');
   if (!told || projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id)) row.append(textEl('span', proposed, 'ok-proposed'));
   const stale = isStale(p);
   if (stale) row.append(staleLine(p));
@@ -4368,6 +4385,7 @@ function eventSource(event) {
     if (s.from) span.append(', from ', eventSource({ source: s.from }));
   }
   else if (s.kind === 'plan') span.append(`from the plans of ${status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'a meeting'}`);
+  else if (s.kind === 'planAnswer') span.append(`the answer of a plan of ${status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'a meeting'}`);
   else if (s.kind === 'undo') span.append('undone');
   else if (s.kind === 'app') span.append('in the app');
   return span;

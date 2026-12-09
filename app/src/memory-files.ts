@@ -102,6 +102,7 @@ export function render(memory: Memory, project: string, asOf: number, meetingTit
       case 'agent': return `agent note: "${field(s.note).slice(0, 120)}"`;
       case 'commit': return `commit ${s.hash.slice(0, 7)} "${field(s.subject).slice(0, 80)}"${s.guessed ? ' (guessed)' : ''}${s.from ? `, from ${label(s.from)}` : ''}`;
       case 'plan': return `from the plans of "${meetingTitle(s.meetingId)}"`;
+      case 'planAnswer': return `the answer of a plan of "${meetingTitle(s.meetingId)}"`;
       case 'undo': return 'undone';
     }
   };

@@ -351,7 +351,8 @@ export class Proposals {
     const now = this.options.clock();
     let ok = 0, skipped = 0, retracted = 0, replan = 0;
     transaction(this.store.db, () => {
-      for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
+      // Plan answers follow the plans, not the notes bullets (syncPlanAnswers).
+      for (const row of this.store.db.prepare("SELECT id, sourceKey FROM memory_proposals WHERE project=? AND meetingId=? AND status='pending' AND sourceKey NOT LIKE 'planAnswer:%'").all(project, meetingId) as { id: string; sourceKey: string }[]) {
         if (!currentKeys.has(row.sourceKey)) {
           this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, row.id);
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
@@ -427,7 +428,9 @@ export class Proposals {
       for (const p of this.list(project)) {
         // One impossible change withdraws the suggestion; one already done does not, while another part (a file edit's
         // rewording, say) still waits for the user.
-        if (!p.changes.some(impossible) && !p.changes.every(c => impossible(c) || done(c))) continue;
+        // A plan's answer belongs to its meeting's project: one reopened by an Undo after the meeting moved is withdrawn.
+        const moved = p.source.kind === 'planAnswer' && this.options.projectOf(p.source.meetingId) !== project;
+        if (!moved && !p.changes.some(impossible) && !p.changes.every(c => impossible(c) || done(c))) continue;
         this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=? AND status='pending'").run(now, p.id);
         // The note stays handled: a rerun of the same notes does not suggest it again.
         this.store.db.prepare("UPDATE memory_effects SET outcome='withdrawn', at=? WHERE project=? AND ref=?").run(now, project, p.id);
@@ -606,6 +609,26 @@ export class Proposals {
       this.store.db.prepare('INSERT INTO memory_proposals (id,project,run,meetingId,sourceKey,payload,status,createdAt) VALUES (?,?,?,?,?,?,?,?)')
         .run(randomUUID(), project, run, null, p.key, JSON.stringify({ ...payload, ...extra }), 'pending', now);
     }
+  }
+  /**
+   * Plan answers (right-pane redesign §6.4), made and withdrawn by code: `wanted` are the meeting's answer suggestions now.
+   * A waiting one no longer wanted (Plan again, an explored plan replaced, the link gone) is withdrawn; a wanted one is made once
+   * per answer ever, so a No or a withdrawal is not asked again.
+   */
+  syncPlanAnswers(project: string, meetingId: string, wanted: Plan[]) {
+    transaction(this.store.db, () => {
+      const now = this.options.clock();
+      const rows = this.store.db.prepare("SELECT id, sourceKey, status FROM memory_proposals WHERE project=? AND meetingId=? AND sourceKey LIKE 'planAnswer:%'")
+        .all(project, meetingId) as { id: string; sourceKey: string; status: string }[];
+      const keys = new Set(wanted.map(p => p.key)), known = new Set(rows.map(r => r.sourceKey));
+      for (const r of rows) if (r.status === 'pending' && !keys.has(r.sourceKey)) this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, r.id);
+      for (const p of wanted) {
+        if (known.has(p.key)) continue;
+        const { lane: _lane, ...payload } = p;
+        this.store.db.prepare('INSERT INTO memory_proposals (id,project,run,meetingId,sourceKey,payload,status,createdAt) VALUES (?,?,?,?,?,?,?,?)')
+          .run(randomUUID(), project, `planAnswer:${p.source.kind === 'planAnswer' ? p.source.run : ''}`, meetingId, p.key, JSON.stringify(payload), 'pending', now);
+      }
+    });
   }
   withdrawCapture(project: string, capture: string) {
     for (const p of this.list(project).filter(p => p.capture === capture)) this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(this.options.clock(), p.id);

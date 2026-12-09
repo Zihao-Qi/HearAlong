@@ -97,12 +97,22 @@ try {
     changes: [{ op: 'create', type: 'todo', text: action.text, source: action.source }] }] as never, {});
   // propose() is the file-capture path; a meeting's run records its meeting, which groups the row under "This meeting".
   app.store.db.prepare("UPDATE memory_proposals SET meetingId=? WHERE run='item-links'").run(meetingId);
+  // A plan's checked answer to Q-1 (right-pane redesign §6.4), as the server makes it after a plan is published. This meeting has
+  // no real plan, so the next change (the Yes below) withdraws it again: made anew for each size.
+  const seedAnswer = (n: string) => {
+    const answerSource = { kind: 'planAnswer' as const, meetingId, run: 'run-gone', version: 1, plan: 'p1', answerHash: '0123456789abcdef' };
+    new Proposals(app.store, memory, { clock: Date.now } as never).syncPlanAnswers(project.id, meetingId, [{ key: `planAnswer:check:${n}`, source: answerSource,
+      sourceText: 'Yes: bench four reads 9 points high against the reference meter.', section: null, kind: 'update', lane: 'ok', flags: [], alternatives: [], reason: '',
+      targets: { 'Q-1': memory.items(project.id).find(i => i.id === 'Q-1')!.version }, summary: 'Q-1 answered',
+      changes: [{ op: 'answer', item: 'Q-1', text: 'Yes: bench four reads 9 points high against the reference meter.', source: answerSource }] }] as never);
+  };
 
   browser = await chromium.launch({ executablePath: testBrowser(), headless: true });
   for (const size of [{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }]) {
     const t = `@${size.name}`;
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); localStorage.setItem('compact-tab', 'board'); }, meetingId);
+    seedAnswer(size.name);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -141,6 +151,18 @@ try {
       check(`${t}: the card time opens the Board at the card`, await page.locator(compact ? '#ctab-board[aria-selected="true"]' : '#tab-board[aria-selected="true"]').count() === 1
         && await page.evaluate(() => { const r = document.querySelector('[data-card="card-action"]')!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })
         && await page.evaluate(() => document.activeElement?.getAttribute('data-card')) === 'card-action');
+      // The plan's answer: "Mark Q-1 answered?", the answer itself, and "from the plan · sources ›", which opens Plans.
+      await tab('project').click();
+      const answerRow = page.locator('#ok-rows [data-row^="proposal:"]', { hasText: 'Mark Q-1 answered?' });
+      await answerRow.waitFor({ timeout: 10_000 });
+      const answerText = await answerRow.innerText();
+      check(`${t}: a plan's answer asks to mark the question answered, with the answer and its plan`, /bench four reads 9 points high/.test(answerText)
+        && /from the plan · sources ›/.test(answerText.replace(/\s+/g, ' ')) && !/Proposed:/.test(answerText), answerText);
+      const sources = answerRow.locator('button.plan-sources');
+      await sized(page, `${t}: sources ›`, sources);
+      await page.screenshot({ path: join(out, `plan-answer-${size.name}.png`) });
+      await sources.click();
+      check(`${t}: sources › opens Plans`, await page.locator(compact ? '#ctab-plans[aria-selected="true"]' : '#tab-plans[aria-selected="true"]').waitFor({ timeout: 5000 }).then(() => true, () => false));
       // Yes on the suggestion: the card gets the new to-do's tag without a reload; Undo takes it away again.
       await tab('project').click();
       if (!(await page.locator('#ok-rows').isVisible())) await page.locator('#sugg-toggle').click();

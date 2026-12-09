@@ -19,6 +19,8 @@ export type Source =
   | { kind: 'commit'; hash: string; subject: string; paths?: string[]; guessed?: boolean; from?: Source }
   /** A step of a meeting's plans added with Add to to-dos (M7b §2b): shown as "from the plans of <meeting>", never as a note. */
   | { kind: 'plan'; meetingId: string; run: string; version: number; step: string; payloadHash: string }
+  /** A plan's complete, checked answer the user accepted as a question's answer (right-pane redesign §6.4). */
+  | { kind: 'planAnswer'; meetingId: string; run: string; version: number; plan: string; answerHash: string }
   | { kind: 'undo'; batch: string };
 export type Fields = { due?: string; conditions?: string; answer?: string; supersedes?: string; supersededBy?: string; reason?: string };
 export type Item = {
