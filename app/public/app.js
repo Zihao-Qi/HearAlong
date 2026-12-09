@@ -43,6 +43,8 @@ const actionsView = { owner: null, jobs: [], materials: false, web: null, enable
 // Plans (M7b): its own meeting tab, and the API object it uses (the real routes, or fixtures with ?plans-fixture=).
 let plansApi = null;
 let plansView = null;
+/** The after-meeting checklist: unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
+const checklistView = { unfolded: new Set(), signature: null };
 const notesView = { tab: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board', data: null, owner: null, busy: false, sequence: 0 };
 // Project memory (M6): the project of the shown meeting, what the Project tab shows, and rows resolved in the last 15 s.
 const projectView = { owner: null, project: null, data: null, run: null, filter: null, expanded: new Map(), editing: null, resolved: new Map(), resolvedEdits: new Map(), sources: new Map(), wordings: new Map(), commits: null, commitsFor: null, menu: null, sequence: 0, tell: null, menuProject: undefined, projects: [] };
@@ -299,6 +301,7 @@ async function refreshSegments() {
     const snapshot = segmentsPoll.merge(requested, reply);
     if (!snapshot) return; // a stale answer for another meeting
     lastSnapshot = snapshot;
+    renderChecklist(); // a replay started or ended
     if (listen.opened) void refreshStatus();
     // The mini window's setting as saved now (it may have been changed in another app page), unless a change here is saving
     // or was saved after this answer was asked for (a late answer must not undo it).
@@ -545,6 +548,7 @@ function controls() {
   const activeBefore = document.activeElement;
   const recording = Boolean(capture);
   document.body.classList.toggle('recording', recording);
+  renderChecklist(); // recording (or asking for the mic) hides it at once
   const ready = Boolean(status?.config.available && meetingId) && !busy && !requestingMic && !quitView.seen;
   const meeting = status?.meetings.find(m => m.id === meetingId);
   $('start').hidden = recording || !meeting || Boolean(meeting.replay);
@@ -3427,11 +3431,11 @@ function renderProject() {
 }
 
 // ---------- After the meeting (right-pane redesign §7) ----------
-/** Unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
-const checklistView = { unfolded: new Set(), signature: null };
 /** Only once nothing is recording, for a meeting with audio that is not being replayed. */
 function checklistShown() {
-  const replay = lastSnapshot?.meetingId === meetingId ? lastSnapshot.replay : null;
+  // The transcript snapshot says whether a replay runs: none read yet for this meeting, no list.
+  if (lastSnapshot?.meetingId !== meetingId) return false;
+  const replay = lastSnapshot.replay;
   return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length) && !(capture || requestingMic || status?.recordingAnywhere)
     && !(replay && replay.positionMs < replay.durationMs);
 }
@@ -4924,14 +4928,18 @@ setInterval(refreshSegments, 1000);
 startPageSession(refreshStatus);
 setInterval(refreshDetail, 3000);
 // Notes poll while the tab is open, or while a job runs (so the button state is right when the tab opens).
+let checklistTick = 0;
 setInterval(() => {
-  const after = checklistShown();
+  // The checklist's own reads every 12 s (a running notes job or plan run is followed every 3 s by its own polls below).
+  const after = checklistShown() && checklistTick++ % 4 === 0;
   // The checklist needs this meeting's notes and plans even with their tabs closed; while either runs it follows it.
   // Until a line is done its state is read again (it may change in another window): local reads, only while unfinished.
   const notesDone = notesView.owner === meetingId && Boolean(notesView.data?.notes);
-  const plansDone = plansView?.owner === meetingId && (Boolean(plansView.data?.current) || plansView.data?.enabled === false);
+  const planning = plansView?.owner === meetingId && ['waiting', 'running'].includes(plansView.data?.run?.state);
+  const plansDone = plansView?.owner === meetingId && !planning && (Boolean(plansView.data?.current) || plansView.data?.enabled === false);
   if (['notes', 'plans'].includes(notesView.tab) || notesView.data?.job?.state === 'running' || (after && !notesDone)) void refreshNotes();
-  if (notesView.tab === 'plans' || (after && !plansDone)) void plansView?.refresh();
+  // A run (Plan again over existing plans too) is followed until it ends, so the line never stays at "planning…".
+  if (notesView.tab === 'plans' || (checklistShown() && planning) || (after && !plansDone)) void plansView?.refresh();
   renderChecklist();
 }, 3000);
 // The board polls every 3 s (a local read; the quick model runs on the server's own schedule).
