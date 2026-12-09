@@ -265,7 +265,8 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       check(`${t}: complete answer and step: “Answer:” and “Next:”`, /^Answer: No: the forest site/.test((await text(page, '#plans .plan-answer'))[0]) && /^Next: Rewrite/.test((await text(page, '#plans .plan-step'))[0]));
       check(`${t}: partial answer: “So far:”`, (await text(page, '#plans .plan-answer'))[1]?.startsWith('So far:'));
       check(`${t}: step only, with “Next:”, for Marta`, (await text(page, '#plans .plan-step'))[2]?.startsWith('Next: Send Marta') && await page.locator('#plans .plan-for', { hasText: 'for Marta' }).count() === 1);
-      check(`${t}: In to-dos and Already in to-dos (T-1)`, await page.locator('#plans .plan-done', { hasText: /^In to-dos$/ }).count() === 1 && await page.locator('#plans .plan-done', { hasText: 'Already in to-dos (T-1)' }).count() === 1);
+      // In the meeting's project, a step that became a to-do shows it as a tag ("→ T-2"), also one added from another version.
+      check(`${t}: → T-2 and → T-1 tags for the steps in to-dos`, await page.locator('#plans .plan-slot .item-tag', { hasText: /^→ T-2$/ }).count() === 1 && await page.locator('#plans .plan-slot .item-tag', { hasText: /^→ T-1$/ }).count() === 1);
       await page.locator('#plans .plans-more button').click();
       check(`${t}: 3 more shows all six`, (await rowHeights(page)).length === 6);
       await geometry(page, `${t} (all six)`);
@@ -273,11 +274,12 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       const long = await page.locator('#plans .plan:nth-child(5) .plan-step').innerText();
       check(`${t}: over-long row text shown in full`, long.endsWith('nobody at the meeting knew the new number.'), long);
       await shoot(page, `plans-${config}-all`);
-      // Add, from the keyboard: In to-dos in the same slot, the focus on its Undo; no row changes height (also after the next load).
+      // Add, from the keyboard: the to-do in the same slot ("In to-dos", then its tag), the focus on its Undo; no row changes height
+      // (also after the next load).
       const before = await rowHeights(page);
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').focus();
       await page.keyboard.press('Enter');
-      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-done', { hasText: 'In to-dos' }).waitFor();
+      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       await page.locator('#plans .plan:nth-child(2) .plan-row button', { hasText: 'Undo' }).waitFor();
       check(`${t}: the focus moves to Undo`, await page.evaluate(() => document.activeElement?.textContent === 'Undo'));
       const undoBox = await page.evaluate(() => {
@@ -297,11 +299,11 @@ async function stateChecks(page: Page, state: string, config: string, t: string)
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').waitFor();
       check(`${t}: Undo gives Add again, same height`, JSON.stringify(await rowHeights(page)) === JSON.stringify(before));
       await page.locator('#plans .plan:nth-child(2) .plan-row .plan-add').click();
-      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-done', { hasText: 'In to-dos' }).waitFor();
+      await page.locator('#plans .plan:nth-child(2) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       check(`${t}: Add again after Undo`, true);
       // The step that was undone before this page opened: Add again.
       await page.locator('#plans .plan:nth-child(5) .plan-row .plan-add').click();
-      await page.locator('#plans .plan:nth-child(5) .plan-row .plan-done').waitFor();
+      await page.locator('#plans .plan:nth-child(5) .plan-row .plan-slot :is(.plan-done, .item-tag)').first().waitFor();
       check(`${t}: Add on a step undone earlier`, JSON.stringify(await rowHeights(page)) === JSON.stringify(before));
       // A follow-on keeps its condition.
       await page.locator('#plans .plan:nth-child(2) .plan-chev').click();

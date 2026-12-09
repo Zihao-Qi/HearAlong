@@ -875,7 +875,9 @@ function applyNoteTags(tags) {
 const OUTLINE_MS = 4000;
 /** A green tag for a linked project item ("T-2", "T-2 done", "→ T-4"); it opens the item in Project, outlined. */
 function itemTag(tag, key, prefix, project) {
-  const button = focusKey(el('button', `${prefix}${tag.label}`, 'item-tag'), key);
+  // The button is the 44 px target; the pill inside is what shows.
+  const button = focusKey(el('button', undefined, 'item-tag'), key);
+  button.append(el('span', `${prefix}${tag.label}`, 'item-pill'));
   button.type = 'button';
   button.setAttribute('aria-label', `Open ${tag.label} in Project`);
   button.onclick = () => void openItem(tag.id, project);
@@ -4707,7 +4709,8 @@ $('plan-after-notes').onchange = async () => {
 
 updateTranscriptDownloads(meetingId);
 try {
-  plansApi = await choosePlansApi({ pageId, pageHeaders, segmentIds: () => lastSnapshot?.meetingId === meetingId ? lastSnapshot.segments.map(s => s.id) : [] });
+  plansApi = await choosePlansApi({ pageId, pageHeaders, segmentIds: () => lastSnapshot?.meetingId === meetingId ? lastSnapshot.segments.map(s => s.id) : [],
+    projectId: () => projectView.project?.id ?? null });
   plansView = createPlansView({
     optionsHost: $('plans-options-slot'),
     optionsInHead: () => !layoutView.compact,

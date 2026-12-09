@@ -21,7 +21,10 @@ function shifted(value, by) {
   return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, TIMES.has(key) && typeof v === 'number' ? v + by : shifted(v, by)]));
 }
 
-/** ctx.segmentIds() connects fixture transcript evidence to the shown meeting. latency:false answers at once in tests. */
+/**
+ * ctx.segmentIds() connects fixture transcript evidence to the shown meeting, and ctx.projectId() the fixtures' own project
+ * (Bird-call detector) to the shown meeting's, so its to-do tags open that project. latency:false answers at once in tests.
+ */
 export function fixturePlansApi(name, ctx = {}, options = {}) {
   const fixture = STATES[name] ?? STATES.plans;
   if (!STATES[name] && options.quiet !== true) console.warn(`No plans fixture “${name}”; showing “plans”. Fixtures: ${FIXTURES.join(', ')}`);
@@ -140,6 +143,8 @@ export function fixturePlansApi(name, ctx = {}, options = {}) {
     for (const doc of [result.current, result.kept]) for (const e of Object.values(doc?.evidence ?? {})) {
       if (e.source?.type === 'transcript') e.source.segmentId = ids[Number(String(e.source.segmentId).replace(/^seg/, '')) - 1] ?? null;
     }
+    const shown = ctx.projectId?.();
+    if (shown && result.project?.id === 'prj-birdcalls') result.project = { ...result.project, id: shown };
     return result;
   }
 
