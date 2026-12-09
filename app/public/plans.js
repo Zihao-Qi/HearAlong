@@ -782,7 +782,9 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
 
   /** A green tag for a linked project item; it opens the item in Project (the page's hook). */
   function itemTag(tag, key, prefix = '') {
-    const b = button(`${prefix}${tag.label}`, 'item-tag', key, () => hooks.openItem?.(tag.id));
+    // The project the page read the tag in: a move meanwhile makes it do nothing rather than open another project's item.
+    const project = v.data?.project?.id ?? null;
+    const b = button(`${prefix}${tag.label}`, 'item-tag', key, () => hooks.openItem?.(tag.id, project));
     b.setAttribute('aria-label', `Open ${tag.label} in Project`);
     return b;
   }
@@ -967,10 +969,18 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
   }
 
   host.hidden = true;
-  /** Shows one plan outlined for a moment ("plan ›" in Project), with the focus on it. */
-  async function outline(planId, ms = 4000) {
-    v.outlined = { id: planId, until: Date.now() + ms };
+  /**
+   * Shows one plan of the current plans outlined for a moment ("plan ›" in Project), with the focus on it: out of the kept
+   * plans' view and the "more" fold. False when the current plans have no such plan from that run (replaced since).
+   */
+  async function outline(planId, run, ms = 4000) {
     await refresh(true);
+    const plans = v.data?.current?.plans ?? [];
+    const index = plans.findIndex(p => p.id === planId && p.origin.run === run);
+    if (index < 0) return false;
+    v.showKept = null;
+    if (index >= SHOWN) v.more = true;
+    v.outlined = { id: planId, until: Date.now() + ms };
     render();
     requestAnimationFrame(() => {
       const target = content.querySelector(`[data-focus="text:${CSS.escape(planId)}"]`);
@@ -978,6 +988,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       target?.focus({ preventScroll: true });
     });
     setTimeout(() => { if (v.outlined?.id === planId && v.outlined.until <= Date.now()) { v.outlined = null; render(); } }, ms + 50);
+    return true;
   }
 
   return { refresh, reset, render, closeMenu, outline, get data() { return v.data; } };

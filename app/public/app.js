@@ -859,36 +859,44 @@ function noteItem(item, record, owner, index) {
 const LINKED_SECTIONS = ['decisions', 'actions', 'openQuestions'];
 /** The tags beside linked bullets, as memory is now; only the slots change. */
 function applyNoteTags(tags) {
+  // Tags of the project the meeting is in now: after a move, none until the next answer brings the new project's.
+  const project = notesView.data?.tagsProject ?? null;
+  const current = Boolean(project) && project === projectView.project?.id;
   for (const card of $('notes-body').querySelectorAll('[data-tag-key]')) {
     const slot = card.querySelector(':scope > .note-tags');
-    const list = projectView.project ? tags?.[card.dataset.tagKey] ?? [] : [];
+    const list = current ? tags?.[card.dataset.tagKey] ?? [] : [];
     const signature = JSON.stringify(list);
     if (slot.dataset.signature === signature) continue;
     slot.dataset.signature = signature;
-    keepFocus(slot, () => slot.replaceChildren(...list.map(tag => itemTag(tag, `tag:${card.dataset.tagKey}:${tag.id}`))));
+    keepFocus(slot, () => slot.replaceChildren(...list.map(tag => itemTag(tag, `tag:${card.dataset.tagKey}:${tag.id}`, '', project))));
   }
 }
 // ---------- Tags (links to project items) ----------
 const OUTLINE_MS = 4000;
 /** A green tag for a linked project item ("T-2", "T-2 done", "→ T-4"); it opens the item in Project, outlined. */
-function itemTag(tag, key, prefix = '') {
+function itemTag(tag, key, prefix, project) {
   const button = focusKey(el('button', `${prefix}${tag.label}`, 'item-tag'), key);
   button.type = 'button';
   button.setAttribute('aria-label', `Open ${tag.label} in Project`);
-  button.onclick = () => void openItem(tag.id);
+  button.onclick = () => void openItem(tag.id, project);
   return button;
 }
-/** "plan ›": opens the plan in Plans, outlined; a plan of another meeting opens that meeting (not while recording). */
-async function openPlan(owner, planId) {
+/**
+ * "plan ›": opens the plan in Plans, outlined; a plan of another meeting opens that meeting (not while recording). `run` is
+ * the run that made it: Plan again reuses plan ids, so a replaced plan is not shown in its place.
+ */
+async function openPlan(owner, planId, run) {
   if (owner !== meetingId) {
     if ($('new-meeting').disabled) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     selectMeeting(owner);
   }
   if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
-  await plansView?.outline(planId, OUTLINE_MS);
+  const shown = await plansView?.outline(planId, run, OUTLINE_MS);
+  if (shown === false) { log('That plan was replaced by newer plans.'); void refreshProject(); }
 }
-async function openItem(id) {
-  if (!projectView.project) return;
+/** Opens an item in Project, outlined. `project`: the project the tag was read in; a tag of another one does nothing. */
+async function openItem(id, project) {
+  if (!projectView.project || (project && project !== projectView.project.id)) return;
   const owner = meetingId;
   if (!projectView.data?.items.some(i => i.id === id)) { await refreshProject(); if (owner !== meetingId) return; }
   const item = projectView.data?.items.find(i => i.id === id);
@@ -3214,6 +3222,7 @@ function setProject(project) {
   const changed = (project?.id ?? null) !== (before?.id ?? null) || project?.name !== before?.name || project?.repoPath !== before?.repoPath;
   if ((project?.id ?? null) !== (before?.id ?? null)) resetProjectView();
   projectView.project = project ?? null;
+  if (notesView.data) applyNoteTags(notesView.data.tags); // a move hides the old project's tags at once
   $('tab-project').hidden = !project;
   $('ctab-project').hidden = !project;
   $('compact-tabs').style.setProperty('--tab-count', String(compactTabs().length));
@@ -4202,7 +4211,7 @@ function memoryRow(item) {
     const go = focusKey(el('button', 'plan ›', 'link-button mem-plan'), `plan:${item.id}`);
     go.type = 'button';
     go.setAttribute('aria-label', `Open the plan for ${item.id}`);
-    go.onclick = guarded(() => openPlan(plan.meetingId, plan.plan));
+    go.onclick = guarded(() => openPlan(plan.meetingId, plan.plan, plan.run));
     line.append(go);
   }
   // Under the text: since when (older items only), its status if closed, what is new and when, one Undo.
@@ -4683,7 +4692,7 @@ try {
         questions: notesView.data.notes.notes.openQuestions.length, actions: notesView.data.notes.notes.actions.length,
       } : null,
       openSettings: name => openSettings(name),
-      openItem: id => void openItem(id),
+      openItem: (id, project) => void openItem(id, project),
       log,
     },
   });

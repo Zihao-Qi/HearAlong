@@ -11,8 +11,8 @@ import { checkCompleted, extractJson } from '../pi-task.ts';
 import { DurationHistory, ItemScanner, planProgress, updatePlanProgress, type PlanProgress } from '../progress.ts';
 import { RATE_LIMIT, modelQuotaMessage, type Cooldowns } from '../quota.ts';
 import { plansOutcomes, recordQuoteChecks } from '../quote-metrics.ts';
-import { bulletTags, itemsById, meetingLinks, planTags, resolve as resolveItem, tagOf } from '../links.ts';
-import type { Memory } from '../memory.ts';
+import { bulletTags, itemsById, meetingLinks, planTags, projectLinks, resolve as resolveItem, tagOf, type BulletLink } from '../links.ts';
+import type { Item, Memory } from '../memory.ts';
 import type { NotesJobs, NotesRecord } from '../notes.ts';
 import type { PdfText } from '../pdf-text.ts';
 import type { Projects } from '../projects.ts';
@@ -147,27 +147,42 @@ export class PlanJobs {
     });
   }
 
-  /** How this meeting's plans read their links in its current project (no project, no tags). */
-  private links(project: string, meetingId: string, record: NotesRecord | null): PlanLinks {
-    const items = itemsById(this.options.memory, project);
-    const tags = record ? bulletTags(record, meetingLinks(this.options.memory, project, meetingId, items), items) : {};
+  /** How this meeting's plans read their links in its current project (no project, no tags). `shared`: read once per request. */
+  private links(project: string, meetingId: string, record: NotesRecord | null,
+    shared?: { items: Map<string, Item>; byMeeting: Map<string, BulletLink[]> }): PlanLinks {
+    const items = shared?.items ?? itemsById(this.options.memory, project);
+    const links = shared ? shared.byMeeting.get(meetingId) ?? [] : meetingLinks(this.options.memory, project, meetingId, items);
+    const tags = record ? bulletTags(record, links, items) : {};
     return {
-      plan: plan => planTags(record, plan.originPins.notesVersion, plan.fromItems, tags),
+      plan: plan => planTags(record, plan.originPins.notesVersion, plan.fromItems, { tags, links, items }),
       todo: (id, inProject) => { const item = inProject === project ? resolveItem(items, id) : null; return item ? tagOf(item) : null; },
     };
   }
+  /** One published version, read once (versions are immutable files). */
+  private async cachedVersion(meetingId: string, n: number) {
+    const key = `${meetingId}:${n}`;
+    const hit = this.cache.get(key);
+    if (hit) return hit;
+    const loaded = await this.options.versions.get(meetingId, n);
+    if (loaded) this.cache.set(key, loaded);
+    return loaded;
+  }
 
   /**
-   * "plan ›" on a project's items (§4 "Plans"): for each item, the newest published plan of any of these meetings that is
-   * linked to it, by a "For" tag or a step that became that to-do.
+   * "plan ›" on a project's items (§4 "Plans"): for each item, the newest plan, in the newest version of any of these meetings,
+   * linked to it by a "For" tag or a step that became that to-do. Newest by when that plan itself was published (a plan carried
+   * over by Explore further keeps its own time). `run` names the plan for the page, as plan ids are reused by Plan again.
    */
-  async linkedPlans(project: string, meetingIds: string[]): Promise<Record<string, { meetingId: string; plan: string; at: number }>> {
-    const out: Record<string, { meetingId: string; plan: string; at: number }> = {};
+  async linkedPlans(project: string, meetingIds: string[]): Promise<Record<string, { meetingId: string; plan: string; run: string; at: number }>> {
+    const out: Record<string, { meetingId: string; plan: string; run: string; at: number }> = {};
+    const items = itemsById(this.options.memory, project);
+    const byMeeting = projectLinks(this.options.memory, project, items);
     for (const meetingId of meetingIds) {
-      const latest = (await this.versions(meetingId).catch(() => [])).at(-1);
+      const n = (await this.options.versions.list(meetingId).catch(() => [] as number[])).at(-1);
+      const latest = n === undefined ? null : await this.cachedVersion(meetingId, n).catch(() => null);
       if (!latest) continue;
       const record = await this.options.notes.file(meetingId).load().catch(() => null);
-      const links = this.links(project, meetingId, record);
+      const links = this.links(project, meetingId, record, { items, byMeeting });
       const todos = this.options.todos.states(latest, project);
       for (const plan of latest.plans) {
         const ids = new Set(links.plan(plan).map(t => t.id));
@@ -176,7 +191,10 @@ export class PlanJobs {
           const tag = t && 'todo' in t ? links.todo(t.todo, t.project) : null;
           if (tag) ids.add(tag.id);
         }
-        for (const id of ids) if (!out[id] || out[id].at < latest.publishedAt) out[id] = { meetingId, plan: plan.id, at: latest.publishedAt };
+        if (!ids.size) continue;
+        const made = plan.origin.version && plan.origin.version !== latest.version ? await this.cachedVersion(meetingId, plan.origin.version).catch(() => null) : latest;
+        const at = made?.publishedAt ?? latest.publishedAt;
+        for (const id of ids) if (!out[id] || out[id].at < at) out[id] = { meetingId, plan: plan.id, run: plan.origin.run, at };
       }
     }
     return out;

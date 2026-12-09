@@ -1331,7 +1331,7 @@ export async function startServer(options: {
           const projectId = projects.projectOf(meetingId);
           const items = projectId ? itemsById(memory, projectId) : null;
           const tags = projectId && items && status.notes ? bulletTags(status.notes, meetingLinks(memory, projectId, meetingId, items), items) : {};
-          send(res, 200, { ...status, tags, enabled: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off') }); return;
+          send(res, 200, { ...status, tags, tagsProject: projectId, enabled: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off') }); return;
         }
         if (req.method === 'GET' && action === 'notes.md') {
           const status = await notesJobs.status(meetingId);

@@ -25,7 +25,12 @@ async function fixture() {
     const items = itemsById(memory, P);
     return bulletTags(record, meetingLinks(memory, P, meetingId, items), items);
   };
-  return { memory, apply, tags, async close() { store.close(); await rm(directory, { recursive: true, force: true }); } };
+  /** What a plan reads its tags from, with the notes shown. */
+  const context = (record: ReturnType<typeof notes>) => {
+    const items = itemsById(memory, P), links = meetingLinks(memory, P, 'm1', items);
+    return { tags: bulletTags(record, links, items), links, items };
+  };
+  return { memory, apply, tags, context, async close() { store.close(); await rm(directory, { recursive: true, force: true }); } };
 }
 
 test('line overlap is shared lines over the smaller set', () => {
@@ -98,7 +103,7 @@ test('a plan is "For" the items of its bullets: by index, by text for old plans,
     f.apply([{ op: 'create', type: 'todo', text: 'Label the clips', confirmed: true, source: from(1, 'actions', 0, ['s1']) }]);
     f.apply([{ op: 'create', type: 'question', text: 'Does 22 kHz cut the calls?', confirmed: true, source: from(1, 'openQuestions', 0, ['s4']) }]);
     const v1 = notes(1, [{ text: 'Label the clips.', cites: ['s1'] }], [{ text: 'Does 22 kHz cut the calls?', cites: ['s4'] }]);
-    const tags = f.tags(v1);
+    const tags = f.context(v1);
     const both = [{ section: 'openQuestions', text: 'Does 22 kHz cut the calls?', index: 0, cites: ['s4'] }, { section: 'actions', text: 'Label the clips.', index: 0, cites: ['s1'] }];
     assert.deepEqual(planTags(v1, 1, both, tags).map(t => t.id), ['Q-1', 'T-1']);
     // A plan made before the index was kept: by section and exact text, in the version it was made from.
@@ -107,9 +112,26 @@ test('a plan is "For" the items of its bullets: by index, by text for old plans,
     assert.deepEqual(planTags(v1, 1, [{ section: 'transcript', text: 's1' }], tags), []);
     // Notes rewritten since the plan: by its cited lines; an old plan without them shows no tag.
     const v2 = notes(2, [{ text: 'Marta labels the clips.', cites: ['s1', 's7'] }]);
-    const tags2 = f.tags(v2);
+    const tags2 = f.context(v2);
     assert.deepEqual(planTags(v2, 1, [both[1]], tags2).map(t => t.id), ['T-1']);
     assert.deepEqual(planTags(v2, 1, [{ section: 'actions', text: 'Label the clips.' }], tags2), []);
     assert.deepEqual(planTags(null, 1, both, tags), []);
+  } finally { await f.close(); }
+});
+
+test('a plan from earlier notes never takes a tag another old bullet carried to the same new bullet', async () => {
+  const f = await fixture();
+  try {
+    // v1: "Order cable" was added; "Book room" was not. v2 merges both into one bullet citing a line of each.
+    f.apply([{ op: 'create', type: 'todo', text: 'Order cable', confirmed: true, source: from(1, 'actions', 0, ['s1']) }]);
+    const v2 = notes(2, [{ text: 'Order cable and book the room.', cites: ['s1', 's2'] }]);
+    assert.deepEqual(f.tags(v2), { 'actions:0': [{ id: 'T-1', label: 'T-1' }] }, 'Notes shows the carried tag on the merged bullet');
+    const room = { section: 'actions', text: 'Book room.', index: 1, cites: ['s2'] };
+    const cable = { section: 'actions', text: 'Order cable.', index: 0, cites: ['s1'] };
+    assert.deepEqual(planTags(v2, 1, [room], f.context(v2)), [], 'the room plan gets nothing');
+    assert.deepEqual(planTags(v2, 1, [cable], f.context(v2)).map(t => t.id), ['T-1'], 'the cable plan keeps its own link');
+    // A link made on v2 to the bullet the room bullet became counts for the room plan too.
+    f.apply([{ op: 'create', type: 'todo', text: 'Book the room', confirmed: true, source: from(2, 'actions', 0, ['s1', 's2']) }]);
+    assert.deepEqual(planTags(v2, 1, [room], f.context(v2)).map(t => t.id), ['T-2']);
   } finally { await f.close(); }
 });
