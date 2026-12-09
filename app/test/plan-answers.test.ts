@@ -50,8 +50,8 @@ test('plan answers: waiting ones follow the plans; one answered, refused or with
   const store = new MeetingStore(directory); t.after(() => store.close());
   const project = 'project-1';
   const memory = new Memory(store);
-  let projectOfMeeting: string | null = project;
-  const proposals = new Proposals(store, memory, { directory, runner: null, clock: Date.now, projectOf: () => projectOfMeeting, notesFor: async () => null });
+  let m1Project: string | null = project;
+  const proposals = new Proposals(store, memory, { directory, runner: null, clock: Date.now, projectOf: id => id === 'm1' ? m1Project : project, notesFor: async () => null });
   t.after(() => proposals.close());
   memory.apply(project, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: 'Where does the robot dock?', confirmed: true, source: { kind: 'app' } }] });
   const one = want([plan('p1', [{ section: 'openQuestions', index: 0 }])]);
@@ -70,7 +70,8 @@ test('plan answers: waiting ones follow the plans; one answered, refused or with
   proposals.syncPlanAnswers(project, 'm1', again);
   assert.equal(proposals.list(project).length, 0);
   // Other meetings' answers are left alone.
-  proposals.syncPlanAnswers(project, 'm2', one.map(p => ({ ...p, key: p.key.replace(':m1:', ':m2:') })));
+  proposals.syncPlanAnswers(project, 'm2', one.map(p => ({ ...p, key: p.key.replace(':m1:', ':m2:'), source: { ...p.source, meetingId: 'm2' } as never,
+    changes: p.changes.map(c => ({ ...c, source: { ...(c as { source: object }).source, meetingId: 'm2' } })) as never })));
   proposals.syncPlanAnswers(project, 'm1', []);
   assert.equal(proposals.list(project).length, 1);
   // A notes run for the meeting withdraws the suggestions of bullets that are gone, never a plan's answer.
@@ -81,8 +82,10 @@ test('plan answers: waiting ones follow the plans; one answered, refused or with
   // No, then the meeting moves to another project, then Undo: the reopened answer is withdrawn with the next sweep.
   const [waiting] = proposals.list(project).filter(p => p.meetingId === 'm1');
   proposals.reject(project, waiting.id);
-  projectOfMeeting = 'project-2';
+  m1Project = 'project-2';
   proposals.reopen(project, waiting.id);
   proposals.withdrawStale(project);
   assert.equal(proposals.list(project).some(p => p.id === waiting.id), false);
+  // Only the moved meeting's: m2 stays in the project, and its answer waits.
+  assert.deepEqual(proposals.list(project).map(p => p.meetingId), ['m2']);
 });
