@@ -3622,7 +3622,8 @@ async function undoResolution(p, resolved) {
   const { projectBase, post } = projectAccess(p);
   if (resolved.state === 'accepted') await post(`${projectBase()}/memory/undo`, { batch: resolved.batch, requestId: requestId() });
   else await post(`${projectBase()}/proposals/${p.id}/reopen`, {});
-  projectView.resolved.delete(p.id);
+  // Only the result this Undo was for: a later answer to the same suggestion keeps its own Undo.
+  if (projectView.resolved.get(p.id) === resolved) projectView.resolved.delete(p.id);
 }
 async function acceptOne(p, rowKey, source) {
   const { projectBase, post, check } = projectAccess(p);
