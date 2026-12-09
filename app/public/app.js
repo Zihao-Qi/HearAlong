@@ -3191,7 +3191,7 @@ function resetProjectView() {
   projectView.resolvedEdits.clear();
   projectView.sources.clear();
   projectView.wordings.clear();
-  Object.assign(projectView, { wordingOpen: null, quietOpen: false, briefOpen: false });
+  Object.assign(projectView, { wordingOpen: null, quietOpen: false, briefOpen: false, suggOpen: false });
   $('ok-rows').replaceChildren(); $('memory-lists').replaceChildren();
   $('needs-ok').hidden = true; $('brief').hidden = true; $('lists-bar').hidden = true; $('project-empty').hidden = true;
   $('tell-result').hidden = true; $('tell-input').value = ''; $('project-state').textContent = '';
@@ -3229,8 +3229,8 @@ async function refreshProject() {
     projectView.run = run.run;
     projectView.owner = owner;
     if (projectView.filter === null) {
-      // After a meeting the view opens on that meeting's changes until they are all confirmed or undone (§2).
-      projectView.filter = hasOpenChanges() ? 'changes' : 'all';
+      // The lists open on every item; what a meeting suggests is in the suggestions above (right-pane redesign §8).
+      projectView.filter = 'all';
       $('project-filter').value = projectView.filter;
     }
     renderProject();
@@ -3249,14 +3249,6 @@ function changesMeeting() {
   const earlier = (status?.meetings ?? []).filter(m => m.id !== meetingId && m.projectId === projectView.project?.id && m.createdAt < created).sort((a, b) => b.createdAt - a.createdAt);
   return earlier.find(m => has(m.id))?.id ?? meetingId;
 }
-/** Something from that meeting still waits: an OK, or an AI-recorded item or link not yet confirmed. */
-function hasOpenChanges() {
-  const d = projectView.data;
-  if (!d) return false;
-  const from = changesMeeting();
-  if (d.proposals.some(p => p.meetingId === from)) return true;
-  return d.items.some(i => deletedMeetingChanges(i) || fromThisMeeting(i) && (!i.confirmed || d.info[i.id]?.unconfirmed.some(u => u.meetingId === from)));
-}
 const deletedMeeting = id => typeof id === 'string' && status?.meetings && !status.meetings.some(m => m.id === id);
 function deletedMeetingChanges(item) {
   const info = projectView.data?.info[item.id];
@@ -3267,10 +3259,10 @@ const fromThisMeeting = item => Boolean(projectView.data?.info[item.id]?.meeting
 function updateProjectBadge() {
   const d = projectView.data;
   // What needs a decision; an agent's note that led to nothing does not.
-  const count = projectView.project && d ? d.proposals.length + d.captures.filter(c => c.problems).length + (d.inbox ?? []).filter(n => n.state === 'failed').length : 0;
-  for (const badge of [$('project-badge'), $('cproject-badge')]) { badge.hidden = !count; badge.textContent = String(count); badge.title = `${count} change(s) need your OK`; }
-  $('ctab-project').setAttribute('aria-label', count ? `Project, ${count} change(s) need your OK` : 'Project');
-  $('tab-project').setAttribute('aria-label', count ? `Project, ${count} change(s) need your OK` : 'Project');
+  const count = projectView.project && d ? pendingCount(d) : 0;
+  for (const badge of [$('project-badge'), $('cproject-badge')]) { badge.hidden = !count; badge.textContent = String(count); badge.title = `${count} suggestion(s)`; }
+  $('ctab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
+  $('tab-project').setAttribute('aria-label', count ? `Project, ${count} suggestion(s)` : 'Project');
 }
 $('project-filter').onchange = () => { projectView.filter = $('project-filter').value; renderProject(); };
 
@@ -3343,8 +3335,18 @@ function keepFocus(container, render) {
 }
 const focusKey = (node, key) => { node.dataset.focus = key; return node; };
 
-// Needs your OK: changes to existing items, unsure matches, edits found in files, guessed sources (§4.2, §6). One filled
-// button per row (Accept); Change ▾ and Reject are text actions. Rows keep their place when resolved, with Undo for 15 s.
+// Suggestions: everything the AI found waits here until the user answers (right-pane redesign §2, §6). One filled button per
+// row (Add or Yes); Skip/No and Change ▾ are text actions. Rows keep their place when resolved, with Undo for 15 s.
+/** What needs a decision (as the tab's count): suggestions, edits that could not be read, agent notes that failed. */
+function pendingCount(d) {
+  return d.proposals.length + d.captures.filter(c => c.problems).length + (d.inbox ?? []).filter(n => n.state === 'failed').length;
+}
+/** The meeting a suggestion came from, or null for files, agents and commits (inbox notes carry "inbox:…" as their meeting). */
+const meetingOf = p => p.source.kind === 'meeting' && p.meetingId && !p.meetingId.startsWith('inbox:') ? p.meetingId : null;
+/**
+ * Suggestions (right-pane redesign §6): folded under one grey line, grouped by where they came from — this meeting, earlier
+ * meetings newest first, then files and agents. Nothing changes until the user answers; a resolved row keeps its Undo for 15 s.
+ */
 function renderNeedsOk() {
   const d = projectView.data;
   const now = Date.now();
@@ -3352,33 +3354,93 @@ function renderNeedsOk() {
   for (const [id, r] of projectView.resolvedEdits) if (now - r.at > RESOLVED_MS) projectView.resolvedEdits.delete(id);
   const entries = [...d.proposals.filter(p => !projectView.resolved.has(p.id)).map(p => ({ p })), ...[...projectView.resolved.values()].map(r => ({ p: r.proposal, resolved: r }))]
     .sort((a, b) => a.p.createdAt - b.p.createdAt || a.p.id.localeCompare(b.p.id));
-  // The changes found in one file edit are one block: one source, one "Accept all".
-  const blocks = [];
+  const groups = new Map();
+  const group = (key, title, order) => {
+    if (!groups.has(key)) groups.set(key, { key, title, order, rows: [], fresh: [] });
+    return groups.get(key);
+  };
+  const files = () => group('files', 'From files and agents', Infinity);
+  const meetingGroup = id => {
+    const meeting = status?.meetings.find(m => m.id === id);
+    if (id === meetingId) return group(id, 'This meeting', -Infinity);
+    return group(id, meeting ? `${meeting.title} · ${day(meeting.createdAt)}` : 'A deleted meeting', -(meeting?.createdAt ?? 0));
+  };
+  // The changes found in one file edit are one block: one source, one "Yes to all".
   const edits = new Map();
   for (const entry of entries) {
-    if (!entry.p.capture) { blocks.push(entry); continue; }
-    let block = edits.get(entry.p.capture);
-    if (!block) { block = { capture: entry.p.capture, entries: [] }; edits.set(entry.p.capture, block); blocks.push(block); }
-    block.entries.push(entry);
+    if (entry.p.capture) {
+      let block = edits.get(entry.p.capture);
+      if (!block) { block = { capture: entry.p.capture, entries: [] }; edits.set(entry.p.capture, block); files().rows.push(() => editBlock(block)); }
+      block.entries.push(entry);
+      continue;
+    }
+    const m = meetingOf(entry.p);
+    const g = m ? meetingGroup(m) : files();
+    g.rows.push(() => okRow(entry.p, entry.resolved));
+    if (m && !entry.resolved && entry.p.kind === 'new' && !entry.p.flags.length && !isStale(entry.p) && !projectView.menu?.choices?.has(entry.p.id) && !projectView.wordings.has(entry.p.id)) g.fresh.push(entry.p);
   }
   const notes = d.inbox ?? [];
-  const rows = [...d.captures.filter(c => c.problems).map(captureRow), ...notes.filter(n => n.state === 'failed').map(inboxRow),
-    ...blocks.map(b => b.capture ? editBlock(b) : okRow(b.p, b.resolved))];
+  const problems = [...d.captures.filter(c => c.problems).map(c => () => captureRow(c)), ...notes.filter(n => n.state === 'failed').map(n => () => inboxRow(n))];
+  if (problems.length) files().rows.unshift(...problems);
   // Agent notes that led to nothing need no decision: one quiet line, not a row each.
   const quiet = notes.filter(n => n.state === 'empty');
-  if (quiet.length) rows.push(quietNotes(quiet));
-  $('needs-ok').hidden = !rows.length;
-  keepFocus($('ok-rows'), () => $('ok-rows').replaceChildren(...rows));
+  if (quiet.length) files().rows.push(() => quietNotes(quiet));
+  const count = pendingCount(d);
+  const shown = groups.size > 0;
+  // Folded again once nothing is left, so the next suggestions arrive folded too.
+  if (!shown) {
+    projectView.suggOpen = false;
+    if ($('needs-ok').contains(document.activeElement)) ($('lists-bar').hidden ? $('tell-input') : $('project-filter')).focus();
+  }
+  const open = Boolean(projectView.suggOpen) && shown;
+  $('needs-ok').hidden = !shown;
+  const toggle = $('sugg-toggle');
+  // With nothing to decide (only answered rows in their Undo time, or agent notes that led to nothing) the line has no count.
+  toggle.textContent = open ? 'Hide suggestions' : count ? `${count} suggestion${count === 1 ? '' : 's'} ›` : 'Suggestions ›';
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.onclick = () => { projectView.suggOpen = !open; renderNeedsOk(); };
+  $('ok-rows').hidden = !open;
+  const sections = !open ? [] : [...groups.values()].sort((a, b) => a.order - b.order).map(g => {
+    const section = el('section', undefined, 'project-section ok-group');
+    section.dataset.group = g.key;
+    section.setAttribute('aria-label', g.title);
+    const head = el('div', undefined, 'ok-group-head');
+    head.append(el('h3', g.title, 'project-heading'));
+    // "Add all new" adds only this meeting's new items; matches and status changes always need their own Yes.
+    if (g.fresh.length > 1) {
+      const all = focusKey(el('button', `Add all new (${g.fresh.length})`, 'link-button'), `add-all:${g.key}`);
+      all.setAttribute('aria-label', `Add all ${g.fresh.length} new items from ${g.title}`);
+      all.onclick = guarded(() => addAllNew(g.fresh));
+      head.append(all);
+    }
+    const list = el('div', undefined, 'ok-rows');
+    list.append(...g.rows.map(build => build()));
+    section.append(head, list);
+    return section;
+  });
+  const hadFocus = $('ok-rows').contains(document.activeElement);
+  keepFocus($('ok-rows'), () => $('ok-rows').replaceChildren(...sections));
+  // The focused Undo expired: focus goes to a row still waiting, else to the suggestions line.
+  if (hadFocus && open && !$('ok-rows').contains(document.activeElement)) ($('ok-rows').querySelector('[data-row] .button.primary') ?? toggle).focus();
   if (projectView.resolved.size || projectView.resolvedEdits.size) setTimeout(() => { if (projectView.data === d) renderNeedsOk(); }, RESOLVED_MS + 100);
+}
+async function addAllNew(list) {
+  const { projectBase, post } = projectAccess(list[0]);
+  const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id) });
+  for (const p of list) if (result.batches[p.id]) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], item: result.created[p.id], at: Date.now() });
+  await refreshProject();
+  // The button is gone: focus moves to the first row still waiting, else to the suggestions line.
+  const next = $('ok-rows').querySelector('[data-row] .button.primary');
+  (next ?? (!$('needs-ok').hidden ? $('sugg-toggle') : !$('lists-bar').hidden ? $('project-filter') : $('tell-input'))).focus();
 }
 /** After a row is resolved: focus goes to the next row still waiting (below it, else above), else to the lists. */
 function focusNextRow(rowKey) {
   requestAnimationFrame(() => {
-    const rows = [...$('ok-rows').children];
+    const rows = [...$('ok-rows').querySelectorAll('[data-row]')];
     const at = rows.findIndex(r => r.dataset.row === rowKey);
     const waiting = r => r.querySelector('.button.primary');
     const next = rows.slice(at + 1).find(waiting) ?? rows.slice(0, Math.max(0, at)).reverse().find(waiting);
-    (next ? waiting(next) : $('project-filter')).focus();
+    (next ? waiting(next) : !$('needs-ok').hidden ? $('sugg-toggle') : !$('lists-bar').hidden ? $('project-filter') : $('tell-input')).focus();
   });
 }
 const textAction = (label, key) => focusKey(el('button', label, 'text-action'), key);
@@ -3480,10 +3542,22 @@ function sourceValue(key, suggested) {
   const choice = sourceChoice(key, suggested);
   return choice.startsWith('commit:') ? { commit: choice.slice(7) } : choice;
 }
-function proposalTitle(p) {
-  if (p.kind === 'new') return `New ${ITEM_WORD[p.changes.find(c => c.op === 'create')?.type] ?? 'item'}`;
-  if (p.kind === 'same') return p.flags.includes('AI unsure') ? 'Raised again, or new?' : 'Raised again';
-  return 'Change to an existing item';
+/** A suggestion's first line, as a question (right-pane redesign §6.1): "New to-do · …", "Same as T-2 · …?", "Mark T-1 done?". */
+function questionFor(p) {
+  const d = projectView.data;
+  const text = id => d.items.find(i => i.id === id)?.text ?? '';
+  const create = p.changes.find(c => c.op === 'create');
+  if (p.kind === 'new') return `New ${ITEM_WORD[create?.type] ?? 'item'} · ${create?.text ?? p.sourceText}`;
+  const target = Object.keys(p.targets)[0];
+  if (p.kind === 'same') return `Same as ${target} · ${text(target)}?`;
+  const status = p.changes.find(c => c.op === 'status');
+  const answer = p.changes.find(c => c.op === 'answer');
+  const supersede = p.changes.find(c => c.op === 'supersede');
+  const merge = p.changes.find(c => c.op === 'merge');
+  const ask = status ? `Mark ${status.item} ${status.to}?` : answer ? `Mark ${answer.item} answered?` : supersede ? `Replace ${supersede.item}?`
+    : merge ? `Merge ${merge.item} into ${merge.into}?` : target ? `Change ${target}?` : `${p.summary}?`;
+  const about = status?.item ?? answer?.item ?? supersede?.item ?? merge?.item ?? target;
+  return about && text(about) ? `${ask} · ${text(about)}` : ask;
 }
 /** The item a proposal currently points at (the user may have picked another with Change ▾). */
 function chosenTarget(p) { return projectView.menu?.choices?.get(p.id) ?? Object.keys(p.targets)[0] ?? 'new'; }
@@ -3528,9 +3602,16 @@ function staleLine(p) {
   const now = d.items.find(i => i.id === id);
   return textEl('span', `Changed since proposed: ${id} is now ${now?.status ?? 'gone'} · ${now?.text ?? ''}`, 'ok-flag');
 }
+function resolvedWord(p, resolved) {
+  if (resolved.state !== 'accepted') return 'Skipped';
+  if (!p.changes) return 'Done'; // a file edit's changes, answered together
+  const target = chosenTarget(p);
+  if (target === 'new') return resolved.item ? `Added ${resolved.item}` : 'Added';
+  return p.kind === 'update' ? 'Done' : `Linked to ${target}`;
+}
 function resolvedActions(p, resolved, onUndo) {
   const actions = el('div', undefined, 'ok-actions');
-  actions.append(el('span', resolved.state === 'accepted' ? '✓ Accepted' : 'Rejected', resolved.state === 'accepted' ? 'ok-done' : 'ok-rejected-word'));
+  actions.append(el('span', resolvedWord(p, resolved), resolved.state === 'accepted' ? 'ok-done' : 'ok-rejected-word'));
   const undo = focusKey(el('button', 'Undo', 'link-button'), `undo:${p.id}`);
   undo.setAttribute('aria-label', `Undo: ${resolved.state} ${p.summary}`);
   undo.onclick = guarded(onUndo);
@@ -3541,13 +3622,14 @@ async function undoResolution(p, resolved) {
   const { projectBase, post } = projectAccess(p);
   if (resolved.state === 'accepted') await post(`${projectBase()}/memory/undo`, { batch: resolved.batch, requestId: requestId() });
   else await post(`${projectBase()}/proposals/${p.id}/reopen`, {});
-  projectView.resolved.delete(p.id);
+  // Only the result this Undo was for: a later answer to the same suggestion keeps its own Undo.
+  if (projectView.resolved.get(p.id) === resolved) projectView.resolved.delete(p.id);
 }
 async function acceptOne(p, rowKey, source) {
   const { projectBase, post, check } = projectAccess(p);
   try {
     const result = await post(`${projectBase()}/proposals/${p.id}/accept`, { requestId: requestId(), ...acceptBody(p), source });
-    projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batch, at: Date.now() });
+    projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batch, item: Object.values(result.created ?? {})[0], at: Date.now() });
   } catch (error) {
     check();
     projectView.menu?.reviewed?.delete(p.id);
@@ -3569,9 +3651,9 @@ function rejectButton(p, rowKey) {
   const d = projectView.data;
   const status = p.changes.find(c => c.op === 'status');
   const keeps = status ? ` (keeps ${status.item} ${d.items.find(i => i.id === status.item)?.status ?? 'as it is'})` : '';
-  const reject = textAction('Reject', `reject:${p.id}`);
-  reject.title = `Reject this change${keeps}`;
-  reject.setAttribute('aria-label', `Reject: ${p.summary}${keeps}`);
+  const reject = textAction(p.kind === 'new' && !p.capture ? 'Skip' : 'No', `reject:${p.id}`);
+  reject.title = `Leave it${keeps}`;
+  reject.setAttribute('aria-label', `${p.kind === 'new' && !p.capture ? 'Skip' : 'No'}: ${p.summary}${keeps}`);
   reject.onclick = guarded(() => rejectOne(p, rowKey));
   return reject;
 }
@@ -3579,21 +3661,32 @@ function rejectButton(p, rowKey) {
 function okRow(p, resolved) {
   const row = el('div', undefined, `ok-row${resolved ? ' resolved' : ''}${resolved?.state === 'rejected' ? ' rejected' : ''}`);
   row.dataset.row = `proposal:${p.id}`;
+  // Answered: the row shrinks to its result and Undo for 15 s ("Added T-5 · Undo").
+  if (resolved) {
+    row.title = questionFor(p);
+    row.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); requestAnimationFrame(() => $('ok-rows').querySelector(`[data-focus="accept:${p.id}"], [data-focus="review:${p.id}"]`)?.focus()); }));
+    return row;
+  }
+  // First line: the question. Second line, grey: the evidence (the words said and their time, or the note or file).
   const head = el('span', undefined, 'ok-head');
-  head.append(el('strong', proposalTitle(p)), ' · ', sourceLine(p));
-  const flags = p.flags.filter(f => f !== 'AI unsure' || p.kind !== 'same');
+  head.append(textEl('span', questionFor(p), 'ok-question'));
+  // Flags say what to check; how sure the AI was is not shown (right-pane redesign §6.1).
+  const flags = p.flags.filter(f => f !== 'AI unsure');
   if (flags.length) head.append(' · ', textEl('span', flags.join('; '), 'ok-flag'));
   row.append(head);
-  // What was said (a meeting, an agent's or the user's note).
-  if (p.source.kind !== 'commit') row.append(el('p', `“${p.sourceText}”`, 'ok-said'));
-  // A new item in the note's own words says nothing the title and the quote have not said already.
-  const ownWords = !projectView.menu?.choices?.has(p.id) && !projectView.wordings.has(p.id) && p.kind === 'new' && p.changes.find(c => c.op === 'create')?.text === p.sourceText && p.source.kind === 'meeting';
+  // The words said (the note's quote of the transcript), else the note or file line itself.
+  const evidence = el('span', undefined, 'ok-evidence');
+  const said = p.source.kind === 'meeting' && p.source.quote ? p.source.quote : p.sourceText;
+  if (p.source.kind !== 'commit') evidence.append(textEl('span', `“${said}”`, 'ok-said'), ' · ');
+  evidence.append(sourceLine(p));
+  row.append(evidence);
+  // What Yes will record, when the question does not say it already: a new wording, owner or answer, or the user's reshaping.
   const proposed = proposedText(p);
-  if (!ownWords) row.append(textEl('span', proposed, 'ok-proposed'));
-  const stale = !resolved && isStale(p);
+  const told = p.kind !== 'update' || p.changes.every(c => c.op === 'status' || c.op === 'addSource');
+  if (!told || projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id)) row.append(textEl('span', proposed, 'ok-proposed'));
+  const stale = isStale(p);
   if (stale) row.append(staleLine(p));
-  if (!resolved && p.source.kind === 'agent') row.append(sourcePicker(p.id, 'The note itself', p.suggested));
-  if (resolved) { row.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); requestAnimationFrame(() => $('ok-rows').querySelector(`[data-focus="accept:${p.id}"], [data-focus="review:${p.id}"]`)?.focus()); })); return row; }
+  if (p.source.kind === 'agent') row.append(sourcePicker(p.id, 'The note itself', p.suggested));
   if (projectView.wordingOpen === p.id) row.append(wordingForm(p));
   const actions = el('div', undefined, 'ok-actions');
   if (stale) {
@@ -3605,13 +3698,13 @@ function okRow(p, resolved) {
     };
     actions.append(review);
   } else {
-    const accept = focusKey(el('button', 'Accept', 'button small-button primary'), `accept:${p.id}`);
-    accept.setAttribute('aria-label', `Accept: ${proposed.replace(/^(Proposed|Will be recorded as): /, '')}`);
+    const accept = focusKey(el('button', p.kind === 'new' && chosenTarget(p) === 'new' ? 'Add' : 'Yes', 'button small-button primary'), `accept:${p.id}`);
+    accept.setAttribute('aria-label', `${accept.textContent}: ${proposed.replace(/^(Proposed|Will be recorded as): /, '')}`);
     accept.onclick = guarded(() => acceptOne(p, row.dataset.row, p.source.kind === 'agent' ? sourceValue(p.id, p.suggested) : 'original'));
     actions.append(accept);
     const options = changeOptions(p);
     if (options.length) {
-      const change = focusKey(el('button', 'Change ▾', 'text-action'), `change:${p.id}`);
+      const change = focusKey(el('button', p.kind === 'same' ? 'Other item…' : 'Change ▾', 'text-action quiet-action'), `change:${p.id}`);
       change.dataset.match = p.id;
       change.setAttribute('aria-haspopup', 'menu');
       const open = projectView.menu?.change === p.id;
@@ -3630,12 +3723,15 @@ function okRow(p, resolved) {
 function changeOptions(p) {
   const matchable = p.source.kind !== 'commit' && (p.kind !== 'update' || Object.keys(p.targets).length);
   const type = ITEM_WORD[p.changes.find(c => c.op === 'create')?.type ?? projectView.data.items.find(i => i.id === Object.keys(p.targets)[0])?.type] ?? 'item';
-  return [
+  const options = [
     ...(wordable(p) ? [['Edit wording', () => { projectView.wordingOpen = p.id; projectView.focusEditor = `wording:${p.id}`; }]] : []),
     ...(matchable ? [['Belongs to another item…', () => { projectView.menu.open = p.id; projectView.menu.justOpened = null; }]] : []),
     ...(matchable && p.kind !== 'new' && chosenTarget(p) !== 'new' ? [[`Record as a new ${type}`, () => { (projectView.menu.choices ??= new Map()).set(p.id, 'new'); }]] : []),
     ...(projectView.menu?.choices?.has(p.id) || projectView.wordings.has(p.id) ? [['Back to what was proposed', () => { projectView.menu.choices?.delete(p.id); projectView.wordings.delete(p.id); }]] : []),
   ];
+  // "Other item…" on a "Same as" row: picking another item comes first.
+  if (p.kind === 'same') options.sort((a, b) => Number(b[0] === 'Belongs to another item…') - Number(a[0] === 'Belongs to another item…'));
+  return options;
 }
 function changeMenu(p) {
   const menu = el('div', undefined, 'match-menu change-menu');
@@ -3693,7 +3789,7 @@ function wordingForm(p) {
 }
 /**
  * The changes found in one edit of a memory file: one block with one Source; each change can be accepted or rejected, and
- * several together with "Accept all" (all or none). One filled button: Accept for a single change, Accept all for several.
+ * several together with "Yes to all" (all or none). One filled button: Yes for a single change, Yes to all for several.
  */
 function editBlock(block) {
   const { projectBase, post } = projectAccess();
@@ -3714,7 +3810,7 @@ function editBlock(block) {
     const stale = !resolved && isStale(p);
     if (stale) change.append(staleLine(p));
     // Resolved together: the block shows the result once, below.
-    if (resolved && !together) change.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); }));
+    if (resolved && !together?.ids?.includes(p.id)) change.append(resolvedActions(p, resolved, async () => { await undoResolution(p, resolved); await refreshProject(); }));
     else if (!resolved) {
       const actions = el('div', undefined, 'ok-actions');
       if (stale) {
@@ -3722,8 +3818,8 @@ function editBlock(block) {
         review.onclick = () => { (projectView.menu ??= {}); (projectView.menu.reviewed ??= new Set()).add(p.id); renderNeedsOk(); };
         actions.append(review);
       } else {
-        const accept = focusKey(el('button', 'Accept', single ? 'button small-button primary' : 'text-action'), `accept:${p.id}`);
-        accept.setAttribute('aria-label', `Accept: ${p.summary}`);
+        const accept = focusKey(el('button', 'Yes', single ? 'button small-button primary' : 'text-action'), `accept:${p.id}`);
+        accept.setAttribute('aria-label', `Yes: ${p.summary}`);
         accept.onclick = guarded(() => acceptOne(p, key, sourceValue(key, first.suggested)));
         actions.append(accept);
       }
@@ -3733,36 +3829,64 @@ function editBlock(block) {
     row.append(change);
   }
   if (together) {
-    row.append(resolvedActions({ id: key, summary: `${block.entries.length} changes in ${first.source.file}` }, together, async () => {
-      for (const { p } of block.entries) { const r = projectView.resolved.get(p.id); if (r) await undoResolution(p, r); }
-      projectView.resolvedEdits.delete(block.capture);
-      await refreshProject();
+    if (together.error) row.append(el('p', together.error, 'inline-error error small'));
+    row.append(resolvedActions({ id: key, summary: `${together.ids?.length ?? block.entries.length} changes in ${first.source.file}` }, together, async () => {
+      // Only what this "to all" answered: a change answered on its own before keeps its own Undo.
+      // One by one: what was undone leaves the group, so after a failure the group counts only what is left.
+      // A change edited since cannot be undone; the others still are, and the first problem is shown afterwards.
+      // What to undo is taken at the click: the 15 s window may close while the requests run.
+      const answered = block.entries.filter(e => together.ids?.includes(e.p.id)).map(e => [e.p, projectView.resolved.get(e.p.id)]).filter(([, r]) => r);
+      // One Undo at a time for the group, also across rerenders (a rebuilt button has no busy mark of its own).
+      if (together.undoing) return;
+      together.undoing = true;
+      const { check } = projectAccess(first);
+      let problem = null;
+      try {
+        for (const [p, r] of answered) {
+          try {
+            await undoResolution(p, r);
+            together.ids = together.ids.filter(id => id !== p.id);
+          } catch (error) { problem ??= error; }
+        }
+        // The row is rebuilt by the refresh, so the problem is kept with the group and shown there while it is shown;
+        // it is also in Activity. (Nothing is put back into the view: the user may have switched project meanwhile.)
+        together.error = problem?.message ?? null;
+        // Only this group's entry: a newer answer to the same edit keeps its own Undo.
+        if (!problem && projectView.resolvedEdits.get(block.capture) === together) projectView.resolvedEdits.delete(block.capture);
+      } finally {
+        together.undoing = false;
+        // The project changed meanwhile: its view is not this one's to refresh.
+        let current = true;
+        try { check(); } catch { current = false; }
+        if (current) await refreshProject();
+      }
+      if (problem) throw problem;
     }));
   } else if (!single && pending.length > 1) {
     const actions = el('div', undefined, 'ok-actions');
     // All or nothing, in one transaction; a change made stale since must be reviewed on its own first.
     if (!pending.some(isStale)) {
-      const all = focusKey(el('button', 'Accept all', 'button small-button primary'), `accept-all:${block.capture}`);
-      all.setAttribute('aria-label', `Accept all ${pending.length} changes from this edit of ${first.source.file}`);
+      const all = focusKey(el('button', 'Yes to all', 'button small-button primary'), `accept-all:${block.capture}`);
+      all.setAttribute('aria-label', `Yes to all ${pending.length} changes from this edit of ${first.source.file}`);
       all.onclick = guarded(async () => {
         const source = sourceValue(key, first.suggested);
         const items = pending.map(p => ({ id: p.id, source, ...(projectView.menu?.reviewed?.has(p.id) ? { expect: currentVersions(p) } : {}) }));
         try {
           const result = await post(`${projectBase()}/proposals/accept-all`, { requestId: requestId(), items });
           for (const p of pending) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], at: Date.now() });
-          projectView.resolvedEdits.set(block.capture, { state: 'accepted', at: Date.now() });
+          projectView.resolvedEdits.set(block.capture, { state: 'accepted', at: Date.now(), ids: pending.map(p => p.id) });
         } finally { await refreshProject(); }
         focusNextRow(key);
       });
       actions.append(all);
     }
-    const none = textAction('Reject all', `reject-all:${block.capture}`);
-    none.setAttribute('aria-label', `Reject all ${pending.length} changes from this edit of ${first.source.file}`);
+    const none = textAction('No to all', `reject-all:${block.capture}`);
+    none.setAttribute('aria-label', `No to all ${pending.length} changes from this edit of ${first.source.file}`);
     none.onclick = guarded(async () => {
       try {
         await post(`${projectBase()}/proposals/reject-all`, { ids: pending.map(p => p.id) });
         for (const p of pending) projectView.resolved.set(p.id, { proposal: p, state: 'rejected', at: Date.now() });
-        projectView.resolvedEdits.set(block.capture, { state: 'rejected', at: Date.now() });
+        projectView.resolvedEdits.set(block.capture, { state: 'rejected', at: Date.now(), ids: pending.map(p => p.id) });
       } finally { await refreshProject(); }
       focusNextRow(key);
     });
@@ -3949,13 +4073,12 @@ function renderMemoryLists() {
   const { projectBase, post } = projectAccess();
   const d = projectView.data;
   const items = visibleItems();
-  const waiting = new Set(d.proposals.flatMap(p => Object.keys(p.targets)));
   const sections = TYPE_ORDER.map(([type, title]) => {
     const list = items.filter(i => i.type === type);
     if (!list.length) return null;
     const section = el('section', undefined, 'project-section');
     section.setAttribute('aria-label', title);
-    section.append(el('h3', `${title} (${list.length})`, 'project-heading'), ...list.flatMap(item => memoryRow(item, waiting.has(item.id))));
+    section.append(el('h3', `${title} (${list.length})`, 'project-heading'), ...list.flatMap(item => memoryRow(item)));
     return section;
   }).filter(Boolean);
   keepFocus($('memory-lists'), () => {
@@ -3974,7 +4097,7 @@ function renderMemoryLists() {
   $('confirm-all').onclick = guarded(async () => { await post(`${projectBase()}/memory`, { requestId: requestId(), changes: pending }); await refreshProject(); $('project-filter').focus(); });
   if ([...(projectView.recent?.values() ?? [])].some(r => Date.now() - r.at < RESOLVED_MS)) setTimeout(() => { if (projectView.data === d) renderMemoryLists(); }, RESOLVED_MS + 100);
 }
-function memoryRow(item, waiting) {
+function memoryRow(item) {
   const { projectBase, post } = projectAccess(item);
   const d = projectView.data;
   const info = d.info[item.id];
@@ -3987,8 +4110,9 @@ function memoryRow(item, waiting) {
     box.type = 'checkbox';
     box.dataset.item = item.id;
     box.checked = item.status === 'done';
-    box.disabled = waiting || item.status === 'dropped';
-    box.setAttribute('aria-label', waiting ? `${item.id} is waiting for your OK` : box.checked ? `Reopen ${item.id}: ${item.text}` : `Mark ${item.id} done: ${item.text}`);
+    // No lock while a suggestion about the item waits: the user's own tick wins, and the suggestion is withdrawn if it no longer applies.
+    box.disabled = item.status === 'dropped';
+    box.setAttribute('aria-label', box.checked ? `Reopen ${item.id}: ${item.text}` : `Mark ${item.id} done: ${item.text}`);
     box.onchange = guarded(async () => {
       const to = box.checked ? 'done' : 'open';
       const result = await post(`${projectBase()}/memory`, { requestId: requestId(), changes: [{ op: 'status', item: item.id, to, ...(to === 'open' ? { reason: 'reopened in the app' } : {}) }], expect: { [item.id]: item.version } });
@@ -4010,7 +4134,7 @@ function memoryRow(item, waiting) {
   text.setAttribute('aria-expanded', String(open));
   text.onclick = () => toggleItem(item.id);
   line.append(chev, text);
-  // Under the text: since when (older items only), its status if closed, what is new and when, one Undo, waiting for an OK.
+  // Under the text: since when (older items only), its status if closed, what is new and when, one Undo.
   const unconfirmed = unconfirmedOf(item);
   const meta = el('div', undefined, 'mem-meta');
   const add = (...parts) => meta.append(...(meta.childNodes.length ? [' · '] : []), ...parts);
@@ -4042,7 +4166,6 @@ function memoryRow(item, waiting) {
     });
     meta.append(button);
   }
-  if (waiting) add(el('span', 'waiting for your OK ↑', 'waiting'));
   if (meta.childNodes.length) main.append(meta);
   row.append(main);
   const out = [row];
@@ -4369,7 +4492,7 @@ $('copy-agents-line').onclick = guarded(async () => { await navigator.clipboard.
 $('check-repo').onclick = guarded(async () => {
   const { projectBase, post } = projectAccess();
   const result = await post(`${projectBase()}/repo/check`, {});
-  log(result.proposed ? `${result.proposed} to-do(s) may be done; see Needs your OK in the Project tab.` : `Checked ${result.commits} commit(s); nothing looks finished${result.more ? ' (older commits were not read)' : ''}.`);
+  log(result.proposed ? `${result.proposed} to-do(s) may be done; see the suggestions in the Project tab.` : `Checked ${result.commits} commit(s); nothing looks finished${result.more ? ' (older commits were not read)' : ''}.`);
   await refreshProject();
 });
 const seenSkippedFiles = new Set();

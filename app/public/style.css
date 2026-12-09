@@ -657,8 +657,18 @@ body.layout-compact .compact-tabs { grid-template-columns: repeat(var(--tab-coun
 .use-glossary { padding-left: 10px; }
 .project-section { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
 .project-heading { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-.needs-ok { box-shadow: inset 0 0 0 1px var(--accent); gap: 10px; }
-.needs-ok .project-heading { color: var(--accent-ink); }
+/* Suggestions: one quiet grey line until opened (right-pane redesign §6.2). */
+.suggestions { margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.sugg-toggle { align-self: flex-start; min-height: 44px; color: var(--muted); font-size: 13px; text-decoration: none; }
+.sugg-toggle:hover { color: var(--ink); text-decoration: underline; }
+.ok-groups { display: flex; flex-direction: column; }
+.ok-groups .ok-group { gap: 8px; }
+.ok-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ok-group-head .link-button { font-size: 13px; }
+.ok-question { font-size: 14px; color: var(--ink); }
+.ok-evidence { font-size: 13px; color: var(--muted); }
+.ok-evidence .ok-said { margin: 0; padding: 0; border: 0; font: 13px/1.45 var(--serif); color: var(--muted); }
+.ok-actions .quiet-action { color: var(--muted); }
 .ok-rows { display: flex; flex-direction: column; }
 .ok-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .ok-row:first-child { border-top: none; padding-top: 0; }

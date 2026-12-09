@@ -344,14 +344,15 @@ export class Memory {
     return (this.db.prepare('SELECT version, actor, text, at FROM memory_brief WHERE project=? ORDER BY version DESC').all(project) as Record<string, unknown>[]).map(r => ({ ...r }));
   }
   /** A new brief version; `basedOn` is the version the writer started from (an AI rewrite must not replace a newer edit). */
-  saveBrief(project: string, text: string, actor: Actor, source: Source | null, basedOn: number | null) {
+  /** `asOf`: when the writer read memory (an AI rewrite takes a while; what changed meanwhile is not in it). */
+  saveBrief(project: string, text: string, actor: Actor, source: Source | null, basedOn: number | null, asOf?: number) {
     return this.transaction(() => {
       const current = this.brief(project);
       if ((current?.version ?? null) !== basedOn) throw fail(409, 'The brief changed meanwhile.', { current });
       const body = String(text ?? '').trim().slice(0, 4000);
       const version = (current?.version ?? 0) + 1;
       this.db.prepare('INSERT INTO memory_brief (project,version,text,actor,source,basedOn,at) VALUES (?,?,?,?,?,?,?)')
-        .run(project, version, body, actor, source ? JSON.stringify(source) : null, basedOn, this.clock());
+        .run(project, version, body, actor, source ? JSON.stringify(source) : null, basedOn, Math.min(asOf ?? Infinity, this.clock()));
       return this.brief(project)!;
     });
   }

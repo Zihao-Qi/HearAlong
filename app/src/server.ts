@@ -388,12 +388,13 @@ export async function startServer(options: {
     const notesJobs = startup.notes = new NotesJobs({ store, directory, runner: notesRunner, clock, glossaryFor, onSaved: id => afterNotes(id), cooldowns });
     // Memory proposals use sol with no tools (as notes); "Tell the project…" uses the quick model for a sentence.
     const proposals = startup.proposals = new Proposals(store, memory, { runner: notesRunner, briefRunner: notesRunner, directory, clock,
-      notesFor: id => notesJobs.forPrompt(id), projectOf: id => projects.projectOf(id), onChange: id => files.touch(id), cooldowns });
+      notesFor: id => notesJobs.forPrompt(id), projectOf: id => projects.projectOf(id), onChange: id => { files.resolveCaptures(id); files.touch(id); }, cooldowns });
     const tellRunner: NotesRunner | null = cloud && options.heavy !== null ? piNotesRunner(() => ai.require('quick')) : options.notes ?? null;
     // The memory files in each project's repo (§3.3, §6); the quick model reads agents' notes and guesses sources.
     const files: MemoryFiles = startup.files = new MemoryFiles(store, memory, proposals, { directory, clock, project: id => projects.get(id), projects: () => projects.list(),
       meetingTitle: id => { try { return store!.meeting(id).title; } catch { return 'a meeting'; } }, interpreter: tellRunner, guesser: tellRunner, log: message => console.warn(message) });
-    for (const project of projects.list()) files.touch(project.id, 0);
+    // Suggestions an earlier version left that are no longer possible or already done go before the first look.
+    for (const project of projects.list()) { proposals.withdrawStale(project.id); files.resolveCaptures(project.id); files.touch(project.id, 0); }
     const lastOpened = new Map<string, number>();
     /** The source an Accept records: 'suggested' (the guess), a commit the user picked from the repo (checked to exist), or the original. */
     const acceptSource = async (projectId: string, value: unknown): Promise<import('./proposals.ts').AcceptSource> => {
@@ -410,12 +411,15 @@ export async function startServer(options: {
       const db = store!.db;
       const value = (sql: string) => Object.values(db.prepare(sql).get(projectId) as Record<string, unknown>).join('/');
       return [value('SELECT count(*), max(at) FROM memory_batches WHERE project=?'),
-        value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END) FROM memory_proposals WHERE project=?"),
+        value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END), sum(CASE WHEN status='pending' THEN length(payload) END) FROM memory_proposals WHERE project=?"),
         value('SELECT max(version) FROM memory_brief WHERE project=?'), value("SELECT count(*), max(at) FROM memory_captures WHERE project=?"),
         value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state].join(':');
     };
     /** After any change to a project's memory: edits read back can resolve, and the files are regenerated. */
-    const changed = (projectId: string) => { files.resolveCaptures(projectId); files.touch(projectId); };
+    // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).
+    /** The meeting a suggestion came from, for the brief's summary; agent notes and files have none. */
+    const meetingOfProposal = (projectId: string, id: string) => { const p = proposals.get(projectId, id); return p.source.kind === 'meeting' ? p.meetingId : null; };
+    const changed = (projectId: string) => { proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId); };
     // Only notes written after the meeting update memory by themselves; drafts written while it is still being recorded,
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
@@ -639,7 +643,7 @@ export async function startServer(options: {
     let seenPage = false;
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0);
+    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0) || Boolean(startup.proposals?.briefPending());
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
@@ -1083,7 +1087,7 @@ export async function startServer(options: {
           }
           throw new HttpError(405, 'Method not allowed.');
         }
-        const memoryRoute = url.pathname.match(/^\/api\/projects\/([a-f0-9-]{36})\/(memory|memory\/undo|brief|tell|tell\/apply|files\/sync|repo\/check|captures\/[a-f0-9-]{36}\/dismiss|proposals|commits|proposals\/(?:accept-all|reject-all)|proposals\/([a-f0-9-]{36})\/(accept|reject|reopen)|memory\/items\/([TDQ]-\d+)|inbox\/([a-f0-9]{64})\/(retry|dismiss))$/);
+        const memoryRoute = url.pathname.match(/^\/api\/projects\/([a-f0-9-]{36})\/(memory|memory\/undo|brief|tell|tell\/apply|files\/sync|repo\/check|captures\/[a-f0-9-]{36}\/dismiss|proposals|commits|proposals\/(?:accept-all|accept-each|reject-all)|proposals\/([a-f0-9-]{36})\/(accept|reject|reopen)|memory\/items\/([TDQ]-\d+)|inbox\/([a-f0-9]{64})\/(retry|dismiss))$/);
         if (memoryRoute) {
           const [, projectId, part, proposalId, verb, itemId, inboxHash, inboxVerb] = memoryRoute;
           projects.get(projectId);
@@ -1134,6 +1138,7 @@ export async function startServer(options: {
               return { ...undone, ...proposals.undone(projectId, String(value.batch)) };
             });
             changed(projectId);
+            proposals.briefSoon(projectId, null);
             send(res, 200, result); return;
           }
           // The repo's recent commits, for "Source" on changes that came without one (read-only git log).
@@ -1149,7 +1154,19 @@ export async function startServer(options: {
             for (const i of value.items) items.push({ id: String(i.id), expect: i.expect, source: await acceptSource(projectId, i.source) });
             const batches = proposals.acceptAll(projectId, items, String(value.requestId ?? ''));
             changed(projectId);
+            proposals.briefSoon(projectId, null);
             send(res, 200, { batches }); return;
+          }
+          // "Add all new" for one meeting: each new item on its own; stale ones are skipped (right-pane redesign §6.2).
+          if (req.method === 'POST' && part === 'proposals/accept-each') {
+            const value = await json(req);
+            if (!Array.isArray(value.ids) || !value.ids.length) throw new HttpError(400, 'Give the suggestions to add.');
+            const ids = value.ids.map(String);
+            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''));
+            changed(projectId);
+            const first = Object.keys(result.batches)[0];
+            if (first) proposals.briefSoon(projectId, meetingOfProposal(projectId, first));
+            send(res, 200, result); return;
           }
           if (req.method === 'POST' && part === 'proposals/reject-all') {
             const value = await json(req);
@@ -1163,6 +1180,7 @@ export async function startServer(options: {
             if (verb === 'accept') {
               const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source: await acceptSource(projectId, value.source) });
               changed(projectId);
+              proposals.briefSoon(projectId, meetingOfProposal(projectId, proposalId));
               send(res, 200, result); return;
             }
             if (verb === 'reject') proposals.reject(projectId, proposalId); else proposals.reopen(projectId, proposalId);

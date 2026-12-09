@@ -43,7 +43,7 @@ This folder is written by the Meeting Research Assistant from its database. It s
   2. rename it to \`.md\` when it is complete.
 - One note per file, in plain words, and always say what it is based on (a commit, a file, a link, or "the user said so"). For example:
   \`T-5 done — implemented in commit abc123 (src/plug.py)\`
-- The app reads the note, records what it can, and asks the user about anything that changes an existing item.
+- The app reads the note and shows the user what it suggests; nothing changes until the user says yes.
 `;
 
 export type Line = { id: string | null; checked: boolean | null; text: string; dropped: boolean; raw: string };
@@ -251,7 +251,12 @@ export class MemoryFiles {
     if (!names || !names.length) return true;
     if ((await readMemoryFile(folder, 'README.md') ?? '').startsWith('# Project memory\n\nThis folder is written by the Meeting Research Assistant')) return true;
     const todos = await readMemoryFile(folder, 'todos.md');
-    return todos !== null && this.known(project.id, 'todos.md', hash(todos));
+    // An edit the app read and resolved (waiting to be rewritten) is still the app's file.
+    return todos !== null && (this.known(project.id, 'todos.md', hash(todos))
+      || (() => { // only the latest edit counts, as when the file is written
+        const latest = this.store.db.prepare("SELECT hash, status FROM memory_captures WHERE project=? AND file='todos.md' ORDER BY rowid DESC LIMIT 1").get(project.id) as { hash: string; status: string } | undefined;
+        return latest?.status === 'regenerating' && latest.hash === hash(todos);
+      })());
   }
   private published(projectId: string, file: string) {
     return this.store.db.prepare('SELECT hash, content FROM memory_files WHERE project=? AND file=? AND current=1').get(projectId, file) as { hash: string; content: string } | undefined;
@@ -397,6 +402,8 @@ export class MemoryFiles {
         .run(plans.length || problems.length ? 'pending' : 'regenerating', problems.length ? JSON.stringify(problems) : null, id);
       this.proposals.propose(project.id, `capture:${id}`, plans, { capture: id });
     });
+    // Memory may have changed while the model read the edit (the user ticked the item meanwhile).
+    if (this.proposals.withdrawStale(project.id)) { this.resolveCaptures(project.id); this.touch(project.id); }
   }
 
   /**
@@ -437,7 +444,7 @@ export class MemoryFiles {
         // A note that names its commit has its source; only a note that cites none gets a guess (one quick call saved).
         if (!/\b[0-9a-f]{7,40}\b/.test(text)) await this.suggestSources(project, plans.filter(p => p.lane === 'ok'));
         transaction(this.store.db, () => {
-          const outcome = this.proposals.publish(project.id, run, run, plans, new Set(plans.map(p => p.key)), `agent:${name.replace(/\.md$/, '').slice(0, 60)}`);
+          const outcome = this.proposals.publish(project.id, run, run, plans, new Set(plans.map(p => p.key)));
           this.store.db.prepare('INSERT OR REPLACE INTO memory_inbox (project,name,hash,text,state,result,at) VALUES (?,?,?,?,?,?,?)')
             .run(project.id, name, h, text, outcome.auto + outcome.ok ? 'read' : 'empty', JSON.stringify(outcome), this.options.clock());
         });

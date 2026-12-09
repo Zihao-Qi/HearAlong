@@ -208,9 +208,9 @@
       </form>
       <div id="tell-result" class="tell-result" hidden></div>
       <p id="project-state" class="project-state" role="status" aria-live="polite"></p>
-      <section id="needs-ok" class="project-section needs-ok" aria-labelledby="needs-ok-title" hidden>
-        <h3 id="needs-ok-title" class="project-heading">Needs your OK</h3>
-        <div id="ok-rows" class="ok-rows"></div>
+      <section id="needs-ok" class="suggestions" aria-label="Suggestions" hidden>
+        <button id="sugg-toggle" class="link-button sugg-toggle" type="button" aria-expanded="false" aria-controls="ok-rows"></button>
+        <div id="ok-rows" class="ok-groups" hidden></div>
       </section>
       <section id="brief" class="project-section" aria-labelledby="brief-title" hidden>
         <h3 id="brief-title" class="project-heading">Brief</h3>
@@ -233,7 +233,7 @@
         <button id="confirm-all" class="button small-button" type="button" hidden>Confirm all new</button>
       </div>
       <div id="memory-lists" class="memory-lists"></div>
-      <p id="project-empty" class="board-empty" hidden>Nothing recorded yet. Memory fills in after the first meeting's notes.</p>
+      <p id="project-empty" class="board-empty" hidden>Nothing recorded yet. Suggestions appear after the first meeting's notes.</p>
       <div id="memory-popover" class="memory-popover" role="dialog" aria-label="Memory item" hidden></div>
     </div>
   </aside>
