@@ -394,6 +394,14 @@ test('a reworded note whose legacy item is taken back is offered as new, not los
     f.proposals.withdrawStale(P);
     assert.deepEqual(f.proposals.get(P, second.id).flags, []);
     assert.deepEqual(f.proposals.get(P, second.id).alternatives.filter(a => a === Object.values(added.created)[0]), []);
+    // The match shown stays while it still qualifies: a weaker one appearing later does not replace it.
+    const exact = f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Sort the dice by colour again.', source: { kind: 'app' } }] });
+    const exactId = Object.values(exact.created)[0];
+    f.proposals.withdrawStale(P);
+    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${exactId}`]);
+    f.memory.apply(P, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'todo', text: 'Sort the dice by size again.', source: { kind: 'app' } }] });
+    f.proposals.withdrawStale(P);
+    assert.deepEqual(f.proposals.get(P, second.id).flags, [`possible duplicate of ${exactId}`]);
     f.proposals.acceptEach(P, [label.id], 'r2');
     assert.equal(f.proposals.get(P, label.id).flags.filter(x => x.startsWith('possible duplicate')).length, 1, 'said once');
   } finally { await f.close(); }

@@ -443,12 +443,14 @@ export class Proposals {
   private flagDuplicates(project: string, only?: string) {
     const items = this.memory.items(project).filter(i => i.status !== 'merged' && i.fields.reason !== 'undone');
     const flag = (id: string) => `possible duplicate of ${id}`;
-    for (const p of this.list(project)) {
-      if (p.kind !== 'new' || (only && p.id !== only)) continue;
+    for (const p of only ? [this.get(project, only)].filter(p => p.status === 'pending') : this.list(project)) {
+      if (p.kind !== 'new') continue;
       const raw = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(p.id) as { payload: string }).payload)) as
         Plan & { live?: { item: string; alternative: boolean } };
       const create = raw.changes.find(c => c.op === 'create') as { type: ItemType; text: string } | undefined;
-      const found = create && items.find(i => i.type === create.type && overlap(create.text, i.text) >= 0.5)?.id;
+      // The match shown so far while it still qualifies, else the closest one.
+      const matches = create ? items.filter(i => i.type === create.type).map(i => ({ id: i.id, score: overlap(create.text, i.text) })).filter(m => m.score >= 0.5) : [];
+      const found = matches.find(m => m.id === raw.live?.item)?.id ?? matches.sort((a, b) => b.score - a.score)[0]?.id;
       // Planning already warned about this one: nothing to add.
       const now = found && !(raw.flags.includes(flag(found)) && raw.live?.item !== found) ? found : undefined;
       if (now === raw.live?.item) continue;
