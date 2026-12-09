@@ -885,13 +885,20 @@ function itemTag(tag, key, prefix, project) {
  * "plan ›": opens the plan in Plans, outlined; a plan of another meeting opens that meeting (not while recording). `run` is
  * the run that made it: Plan again reuses plan ids, so a replaced plan is not shown in its place.
  */
-async function openPlan(owner, planId, run) {
+async function openPlan(owner, planId, run, item) {
   if (owner !== meetingId) {
-    if ($('new-meeting').disabled) { log('Stop the recording first to open another meeting’s plan.', true); return; }
+    const locked = () => $('new-meeting').disabled; // a recording (or its start) keeps this meeting
+    if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     // Still a meeting of this project now (the link may be older than a move): checked before leaving this meeting.
-    const project = projectView.project?.id, from = meetingId;
-    const detail = await api(`/api/meetings/${owner}`).catch(() => null);
-    if (from !== meetingId || projectView.project?.id !== project) return;
+    const project = projectView.project?.id, from = meetingId, generation = selectionGeneration;
+    let detail;
+    try { detail = await api(`/api/meetings/${owner}`); }
+    catch (error) { log(`Could not open that plan: ${error.message}`, true); return; }
+    // Nothing changed meanwhile: the same meeting and project, the same link, and no recording started.
+    const link = projectView.data?.plans?.[item];
+    if (from !== meetingId || generation !== selectionGeneration || projectView.project?.id !== project) return;
+    if (!link || link.meetingId !== owner || link.plan !== planId || link.run !== run) return;
+    if (locked()) { log('Stop the recording first to open another meeting’s plan.', true); return; }
     if (!project || detail?.project?.id !== project) { log('That plan’s meeting is no longer in this project.'); void refreshProject(); return; }
     selectMeeting(owner);
   }
@@ -4219,7 +4226,7 @@ function memoryRow(item) {
     const go = focusKey(el('button', 'plan ›', 'link-button mem-plan'), `plan:${item.id}`);
     go.type = 'button';
     go.setAttribute('aria-label', `Open the plan for ${item.id}`);
-    go.onclick = guarded(() => openPlan(plan.meetingId, plan.plan, plan.run));
+    go.onclick = guarded(() => openPlan(plan.meetingId, plan.plan, plan.run, item.id));
     line.append(go);
   }
   // Under the text: since when (older items only), its status if closed, what is new and when, one Undo.
