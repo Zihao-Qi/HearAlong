@@ -40,7 +40,15 @@ try {
       const r = await navigator.serviceWorker.getRegistration();
       return { installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null, active: r?.active?.state ?? null, caches: await caches.keys() };
     }), 5_000).then(state => JSON.stringify(state), error => String(error));
-    const wait = (ms: number) => until(() => within(settled(), 5_000).catch(() => false), ms).then(() => true, () => false);
+    // Each read is cut off at the time left, and a result after the deadline does not count.
+    const wait = (ms: number) => {
+      const end = performance.now() + ms;
+      return until(async () => {
+        const left = end - performance.now();
+        if (left <= 0) return false;
+        return await within(settled(), Math.min(5_000, left)).catch(() => false) && performance.now() <= end;
+      }, ms).then(() => true, () => false);
+    };
     await ask();
     if (await wait(20_000)) return;
     warnings.push(`WARN ${name}: not settled 20 s after the update was asked for; the browser had ${await had()}. Asked once more.`);
