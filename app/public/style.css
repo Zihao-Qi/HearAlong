@@ -384,9 +384,6 @@ body.layout-compact #notes-progress { margin: 14px 12px 12px; }
 
 /* ---------- Board (M4) ---------- */
 .board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 20px 8px; }
-.stage-filter { display: flex; flex-wrap: wrap; gap: 4px; }
-.stage-filter button { min-height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); font: 12px var(--sans); color: var(--muted); cursor: pointer; }
-.stage-filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #FFF; }
 .board-cards { padding: 0 20px; display: flex; flex-direction: column; }
 .board-group-title { margin: 14px 0 6px; padding: 0 0; }
 #requests-title { margin: 16px 20px 6px; }
@@ -427,8 +424,6 @@ body:not(.layout-compact) .para:has(.listen-time:focus-visible) .para-mark { vis
 .board-card .action-head { padding-right: 26px; }
 .board-card .dismiss { position: absolute; top: 8px; right: 8px; }
 /* M5: at the 400 px board the five pills do not fit one row; they wrap to a second row instead of squeezing or hiding off-edge. */
-.stage-filter { flex-wrap: wrap; max-width: 100%; }
-.stage-filter button { flex: 0 0 auto; white-space: nowrap; padding: 0 8px; }
 .board-group > summary { list-style: revert; }
 
 /* Start menu (M5 step 3): the choice of sources, with the consent note in place of a dialog (the tab picker needs the click). */
@@ -926,7 +921,6 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 /* A long unbroken word (an id, a path) wraps inside the pane instead of widening it. */
 .mem-line, .mem-text { min-width: 0; max-width: 100%; }
 .mem-text, .card-text, .note-quote, .brief-text, .tell-result { overflow-wrap: anywhere; }
-.board-none { margin: 8px 0; }
 
 /* Tags from stored links (right-pane redesign §4): a linked project item as it is now; it opens the item in Project. */
 /* The button is the 44×44 px target; the pill inside is what shows. Negative block margins keep a line of text its height. */
@@ -949,6 +943,9 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 
 /* ---------- Small Board cards (right-pane redesign §7) ---------- */
 .board-card { padding: 6px 4px 6px 12px; }
+/* The card's head comes last in the page (Tab reaches the text first) and is shown on top. */
+.board-card { display: flex; flex-direction: column; }
+.board-card > .action-head { order: -1; }
 .board-card .card-when { font: 13px var(--mono); color: var(--muted); }
 .board-card .card-tags:empty { display: inline-flex; }
 .card-line { display: flex; align-items: center; gap: 8px; }
@@ -968,4 +965,6 @@ dialog .button::after { content: ""; position: absolute; inset: -2px -4px; }
 .checklist-label:hover { text-decoration: underline; text-decoration-color: var(--line-strong); }
 .checklist-folded { min-height: 44px; padding: 0; color: var(--muted); font-size: 13px; }
 .after-meeting .link-button { min-height: 44px; }
+/* The Fold link keeps its 44 px hit area but takes the title's 32 px: the list does not grow when it appears. */
+.checklist-head .link-button { margin: -6px 0; }
 body.layout-compact .after-meeting { margin: 10px 20px 4px; }

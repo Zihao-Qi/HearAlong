@@ -666,6 +666,12 @@ test('plan answers: a complete, checked answer for a linked open question waits 
     await s.until(async () => (await waiting()).some(p => p.source.run !== first.source.run), 'the new run\'s answer suggestion');
     const [second] = await waiting();
     assert.equal((await waiting()).length, 1);
+    // Yes on the old answer in the moment before its withdrawal arrives (here: put back as waiting by hand) is refused.
+    s.app.store.db.prepare("UPDATE memory_proposals SET status='pending' WHERE id=?").run(first.id);
+    const late = await s.call(`/api/projects/${project.id}/proposals/${first.id}/accept`, 'POST', { requestId: randomUUID() });
+    assert.equal(late.status, 409);
+    assert.match(late.body.error, /plan changed/);
+    assert.equal(memory.items(project.id).find(i => i.id === 'Q-1')!.status, 'open', 'the old answer was not recorded');
     // Yes: the question is answered from the plan, and nothing more is suggested for it.
     assert.equal((await s.call(`/api/projects/${project.id}/proposals/${second.id}/accept`, 'POST', { requestId: randomUUID() })).status, 200);
     const q = memory.items(project.id).find(i => i.id === 'Q-1')!;

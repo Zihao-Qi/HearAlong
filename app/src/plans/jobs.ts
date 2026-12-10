@@ -78,6 +78,8 @@ export class PlanJobs {
    * Project reads its "plan ›" links again.
    */
   publications = 0;
+  /** Publications in progress: a new version can be readable before its publish call ends (plan answers read again meanwhile). */
+  publishing = 0;
   private manifests = new Map<string, { at: number; key: string; digest: Promise<string> }>();
   private progress = new Map<string, PlanProgress>();
   private submitting = new Map<string, Promise<unknown>>();
@@ -456,10 +458,12 @@ export class PlanJobs {
         ctx.signal.throwIfAborted();
         await saveRunPlans(ctx.folder, doc);
         ctx.signal.throwIfAborted();
-        const published = await o.versions.publish(meetingId, doc, ctx.commit);
+        this.publishing++;
+        let published: Awaited<ReturnType<typeof o.versions.publish>> | undefined;
+        // Counted as published in the same step as it stops being in progress: a reader never sees neither.
+        try { published = await o.versions.publish(meetingId, doc, ctx.commit); } finally { this.publishing--; if (published && 'published' in published) this.publications++; }
         if (kind === 'plan' && ('published' in published || 'conflict' in published)) await history.record('plans', o.clock() - progress.startedAt).catch(error => console.warn('Plans duration:', error));
         if ('published' in published) {
-          this.publications++;
           try { o.published?.(meetingId); } catch (error) { console.warn(`After plans: ${(error as Error).message}`); }
           return { outcome: 'published', version: published.published.version };
         }
