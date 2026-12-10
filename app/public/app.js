@@ -750,6 +750,7 @@ function showCompactTab(tab, jumping = false) {
   if (leavingFocus) $(`ctab-${tab}`)?.focus?.();
   if (!jumping) restoreScroll();
   updateBoardBadge();
+  renderChecklist(); // after the Board pane is revealed: what the list shows now counts as seen
 }
 for (const id of ['live', 'board', 'notes', 'plans', 'project']) $(`ctab-${id}`).onclick = () => showCompactTab(id);
 $('compact-tabs').addEventListener('keydown', event => {
