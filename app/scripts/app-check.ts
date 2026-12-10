@@ -12,6 +12,7 @@ import { dashboardSetup } from '../test/helpers/dashboard-setup.ts';
 import { until } from '../test/helpers/until.ts';
 
 const results: string[] = [];
+const warnings: string[] = []; // printed, not counted: what a slow machine needed
 const check = (name: string, ok: boolean, detail = '') => { results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`); };
 const directory = await mkdtemp(join(tmpdir(), 'meeting-app-'));
 const publicRoot = join(directory, 'public');
@@ -28,27 +29,24 @@ const context = await chromium.launchPersistentContext(profile, { executablePath
 try {
   const page = await context.newPage();
   /**
-   * Waits for a service worker update to settle. On a loaded machine the first update check can be lost (a failed fetch while
-   * installing keeps the old worker), so the update is asked for again every 2 s; a timeout says what the browser had.
+   * Asks once for a service worker update and waits for it to settle (each read cut off after 5 s: a stuck page call cannot
+   * hold the wait). Not settled in 20 s: says what the browser had as a WARN line and asks once more, as an open tab would at
+   * its next navigation; still not settled: fails with what the browser had.
    */
   const updateUntil = async (name: string, settled: () => Promise<boolean>) => {
-    let asked = -Infinity;
-    try {
-      await until(async () => {
-        if (await settled()) return true;
-        if (performance.now() - asked > 2000) {
-          asked = performance.now();
-          await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {}));
-        }
-        return false;
-      }, 30_000);
-    } catch (error) {
-      const had = await page.evaluate(async () => {
-        const r = await navigator.serviceWorker.getRegistration();
-        return { installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null, active: r?.active?.state ?? null, caches: await caches.keys() };
-      }).catch(e => String(e));
-      throw new Error(`${name}: ${(error as Error).message}; the browser had ${JSON.stringify(had)}`);
-    }
+    const within = <T>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<never>((_, no) => setTimeout(() => no(new Error('timed out')), ms).unref())]);
+    const ask = () => within(page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => { if (r) r.update().catch(() => {}); })), 5_000).catch(() => {});
+    const had = () => within(page.evaluate(async () => {
+      const r = await navigator.serviceWorker.getRegistration();
+      return { installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null, active: r?.active?.state ?? null, caches: await caches.keys() };
+    }), 5_000).then(state => JSON.stringify(state), error => String(error));
+    const wait = (ms: number) => until(() => within(settled(), 5_000).catch(() => false), ms).then(() => true, () => false);
+    await ask();
+    if (await wait(20_000)) return;
+    warnings.push(`WARN ${name}: not settled 20 s after the update was asked for; the browser had ${await had()}. Asked once more.`);
+    await ask();
+    if (await wait(20_000)) return;
+    throw new Error(`${name}: not settled after a second update; the browser had ${await had()}`);
   };
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -149,6 +147,6 @@ try {
   await rm(directory, { recursive: true, force: true });
   await rm(profile, { recursive: true, force: true });
 }
-console.log(results.join('\n'));
+console.log([...results, ...warnings].join('\n'));
 console.log(`${results.filter(r => r.startsWith('PASS')).length}/${results.length} passed`);
 if (results.some(r => r.startsWith('FAIL'))) process.exitCode = 1;
