@@ -3417,7 +3417,8 @@ function checklistShown() {
   // The transcript snapshot says whether a replay runs: none read yet for this meeting, no list.
   if (lastSnapshot?.meetingId !== meetingId) return false;
   const replay = lastSnapshot.replay;
-  return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length) && !(capture || requestingMic || status?.recordingAnywhere)
+  // Something said: audio whose speech came out empty (silence) has nothing to write notes from.
+  return Boolean(meetingId && detail?.meeting?.id === meetingId && detail.chunks?.length && lastSnapshot.segments?.length) && !(capture || requestingMic || status?.recordingAnywhere)
     && !(replay && replay.positionMs < replay.durationMs);
 }
 /** Wide: above the tabs; compact (< 900 px): at the top of the Board tab. */

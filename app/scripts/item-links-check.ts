@@ -32,9 +32,13 @@ const LINES = [
 ];
 const recognition = (text: string): Recognition => ({ text, words: [], backend: 't', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, timestampKind: 'none', retries: 0 });
 const directory = await mkdtemp(join(tmpdir(), 'item-links-'));
-let meetingId = '';
+let meetingId = '', silentId = '';
 {
   const store = new MeetingStore(directory);
+  // A recording whose speech came out empty (silence): audio, no transcript.
+  const silent = store.createMeeting('Silent recording');
+  silentId = silent.id;
+  for (let i = 0; i < 3; i++) store.completeChunk((await store.addPcm(silent.id, 'mic:t', i, i * 30_000, 16000, Buffer.alloc(16000 * 4))).id, recognition(''));
   const meeting = store.createMeeting('Greenhouse check-in');
   meetingId = meeting.id;
   for (const [i, line] of LINES.entries()) {
@@ -216,6 +220,20 @@ try {
     } catch (error) {
       check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
       await page.screenshot({ path: join(out, `error-${size.name}.png`) }).catch(() => {});
+    } finally { await context.close(); }
+  }
+  // A recording with no transcribed speech has nothing to write notes from: no list.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); }, silentId);
+    const page = await context.newPage();
+    try {
+      await page.goto(app.url);
+      await page.locator('#transcript .empty', { hasText: 'Waiting for transcribed speech' }).waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(3500); // past one poll
+      check('silent recording: no after-meeting list', await page.locator('#after-meeting').isHidden());
+    } catch (error) {
+      check('silent recording: ran to the end', false, (error as Error).message.split('\n')[0]);
     } finally { await context.close(); }
   }
   // All done while you watch: the list stays open (nothing moves under the pointer) with its Fold link; Fold folds it.
