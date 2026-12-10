@@ -23,7 +23,7 @@ function stalls() {
 test('notes: a stalled read times out after 10 s and the next poll runs', async () => {
   const s = stalls(); const calls: any[] = [];
   const nodes: Record<string, any> = {};
-  const context: Record<string, any> = { AbortSignal: s.AbortSignal, meetingId: 'meeting', notesView: { busy: false, sequence: 0 }, plansView: null, renderNotes() {}, applyNoteTags() {},
+  const context: Record<string, any> = { AbortSignal: s.AbortSignal, meetingId: 'meeting', notesView: { busy: false, sequence: 0 }, plansView: null, renderNotes() {}, applyNoteTags() {}, renderChecklist() {},
     $: (id: string) => nodes[id] ??= {}, api: (path: string, options?: { signal?: AbortSignal }) => { calls.push(path); return s.hang(options?.signal); } };
   runInNewContext(between(app, 'async function refreshNotes()', '// ---------- Notes options'), context);
   const first = context.refreshNotes();
@@ -68,7 +68,7 @@ test('notes: a timed-out poll shows nothing; another error shows until the next 
   const nodes: Record<string, any> = {};
   let reply: () => Promise<any> = async () => { throw Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }); };
   const rendered: any[] = [];
-  const context: Record<string, any> = { AbortSignal, meetingId: 'meeting', notesView: { busy: false, sequence: 0, owner: 'meeting', signature: null }, plansView: null, applyNoteTags() {},
+  const context: Record<string, any> = { AbortSignal, meetingId: 'meeting', notesView: { busy: false, sequence: 0, owner: 'meeting', signature: null }, plansView: null, applyNoteTags() {}, renderChecklist() {},
     renderNotes(data: any) { rendered.push(data); Object.assign(context.$('notes-status'), { hidden: true, textContent: '' }); },
     $: (id: string) => nodes[id] ??= { hidden: true, textContent: '' }, api: () => reply() };
   runInNewContext(between(app, 'async function refreshNotes()', '// ---------- Notes options'), context);

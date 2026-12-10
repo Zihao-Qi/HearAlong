@@ -41,6 +41,12 @@ try {
   const other = app.store.createMeeting('Supplier check-in');
   for (const width of [1280, 390]) for (const kind of ['notes', 'plans']) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
+    // measures the tab row itself, so the list is left out of the layout.
+    // (An inline style set from script: the page's content security policy refuses added style elements.)
+    await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('after-meeting')?.style.setProperty('display', 'none', 'important');
+    }));
     try {
       await context.addInitScript(({ id, kind }) => {
         if (!sessionStorage.getItem('initial-snapshot-seeded')) {
@@ -65,6 +71,7 @@ try {
         if (target) { targetPolls++; for (const done of pollWaiters) done(); }
       });
       await page.goto(`${app.url}/?plans-fixture=plans`);
+      assert.equal(await page.locator('#after-meeting').evaluate(node => getComputedStyle(node).display), 'none', 'the checklist is out of the measured layout');
       const prefix = width < 900 ? 'ctab' : 'tab';
       const badge = width < 900 ? 'compact-badge' : 'board-badge';
       await page.locator(`#${prefix}-${kind}`).click();
@@ -90,6 +97,12 @@ try {
   }
   for (const width of [1280, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // The after-meeting checklist above the tabs changes height with its own state (it folds once all is done); this check
+    // measures the tab row itself, so the list is left out of the layout.
+    // (An inline style set from script: the page's content security policy refuses added style elements.)
+    await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('after-meeting')?.style.setProperty('display', 'none', 'important');
+    }));
     try {
       await context.addInitScript(({ id }) => {
         if (!sessionStorage.getItem('pane-head-seeded')) {
@@ -107,6 +120,7 @@ try {
         await route.fulfill({ json: { ...data, cards } });
       });
       await page.goto(`${app.url}/?plans-fixture=plans`);
+      assert.equal(await page.locator('#after-meeting').evaluate(node => getComputedStyle(node).display), 'none', 'the checklist is out of the measured layout');
       const prefix = width < 900 ? 'ctab' : 'tab';
       const badge = width < 900 ? 'compact-badge' : 'board-badge';
       const tab = (id: string) => page.locator(`#${prefix}-${id}`);

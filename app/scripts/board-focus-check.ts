@@ -99,10 +99,10 @@ try {
   // Start at the revealed card, then Tab to its first button, as a keyboard user would.
   await page.locator('[data-card="fictional-card"]').evaluate(card => { (card as HTMLElement).tabIndex = -1; (card as HTMLElement).focus(); });
   await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement?.className), 'cite card-time');
+  assert.equal(await page.evaluate(() => document.activeElement?.className), 'dismiss');
   revision++; // Also rebuild the card, not just detach/reinsert its existing node.
   await twoRefreshes();
-  check('card button keeps focus across two Board refreshes (including replacement)', await page.evaluate(() => document.activeElement?.className === 'cite card-time'));
+  check('card button keeps focus across two Board refreshes (including replacement)', await page.evaluate(() => document.activeElement?.className === 'dismiss'));
 
   step('card field focus, value and caret');
   await page.getByRole('button', { name: 'Ask about this', exact: true }).click();
@@ -138,8 +138,8 @@ try {
   // A removed card is not a reason to send focus to a different card or control.
   await page.locator('#close-settings').click();
   await page.locator('#tab-board').click();
-  await page.locator('[data-card="fictional-card"] .card-time').focus();
-  assert.equal(await page.evaluate(() => document.activeElement?.className), 'cite card-time');
+  await page.locator('[data-card="fictional-card"] .card-jump').focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.className), 'card-jump');
   showCard = false;
   await twoRefreshes();
   check('removed card: no replacement focus is invented', await page.evaluate(() => document.activeElement === document.body));

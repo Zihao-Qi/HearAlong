@@ -11,7 +11,7 @@ test('recording controls distinguish recorded, empty, absent and replay meetings
     const nodes: Record<string, any> = {};
     const $ = (id: string) => nodes[id] ??= { classList: { toggle() {} }, querySelectorAll: () => [], setAttribute() {} };
     const meeting = kind === 'none' ? undefined : { id: 'owner', recorded: kind === 'recorded', replay: kind === 'replay' ? 'file' : null };
-    const context = { $, document: { body: { classList: { toggle() {} } } }, capture: null, busy: false, requestingMic: false,
+    const context = { $, renderChecklist() {}, document: { body: { classList: { toggle() {} } } }, capture: null, busy: false, requestingMic: false,
       quitView: { seen: false }, meetingId: meeting?.id ?? null, status: { config: { available: !unavailable }, meetings: meeting ? [meeting] : [], recordingAnywhere: true },
       lastSnapshot: { meetingId: meeting?.id, replay: false }, callMenuAnchor: null, closeStartMenu() {} };
     runInNewContext(`${controls}\ncontrols();`, context);
@@ -36,7 +36,7 @@ test('finished replay enables New recording, and unchanged controls preserve the
   const $ = (id: string) => nodes[id] ??= { classList: { toggle() {} }, querySelectorAll: () => [], setAttribute() {} };
   let html = '', child = {}, writes = 0;
   Object.defineProperty($('start'), 'innerHTML', { get: () => html, set(value) { html = value; child = {}; writes++; } });
-  const context = { $, document: { body: { classList: { toggle() {} } } }, capture: null, busy: false, requestingMic: false,
+  const context = { $, renderChecklist() {}, document: { body: { classList: { toggle() {} } } }, capture: null, busy: false, requestingMic: false,
     quitView: { seen: false }, meetingId: 'owner', status: { config: { available: true }, meetings: [{ id: 'owner', recorded: true, replay: 'file' }] },
     lastSnapshot: { meetingId: 'owner', replay: { positionMs: 1000, durationMs: 1000 } }, callMenuAnchor: null };
   runInNewContext(`${controls}\ncontrols();`, context);

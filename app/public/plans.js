@@ -342,6 +342,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
       if (clearRefusal || (changed && v.notice && Date.now() - v.notice.at > 2000)) v.notice = null;
       if (progressOnly && !clearRefusal && content.querySelector('.job-progress')) updateProgress(data.run, content.querySelector('.job-progress'));
       else if (changed || clearRefusal) render();
+      if (changed) hooks.onData?.(); // the after-meeting checklist's Plans line
     } catch (error) {
       // A server without the plans routes (404) shows no section; any other error is logged once, not on every poll.
       if (sequence === v.sequence && error.status === 404) { v.data = null; v.signature = null; render(); }
@@ -1014,5 +1015,12 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     return true;
   }
 
-  return { refresh, reset, render, closeMenu, outline, get data() { return v.data; } };
+  /** Plan, as the Plans tab's own button does (the after-meeting checklist's Start). */
+  async function start() {
+    const epoch = v.epoch;
+    // Plans made meanwhile (here or in another window), or a run already going: nothing to start.
+    if (!(await refresh(true)) || epoch !== v.epoch || !v.data?.enabled || ACTIVE.has(v.data.run?.state) || v.data.current) return;
+    await startPlan(epoch);
+  }
+  return { refresh, reset, render, closeMenu, outline, start, get data() { return v.data; }, get owner() { return v.owner; } };
 }
