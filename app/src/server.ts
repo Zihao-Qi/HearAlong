@@ -571,9 +571,16 @@ export async function startServer(options: {
       if (p.source.kind !== 'planAnswer' || p.status !== 'pending') return;
       const meetingId = p.source.meetingId;
       await answerSyncs.get(meetingId)?.done;
-      if (projects.projectOf(meetingId) !== projectId) return; // a moved meeting's answers are withdrawn with the move
-      const wanted = await planJobs.answerPlans(projectId, meetingId);
-      if (projects.projectOf(meetingId) === projectId) proposals.syncPlanAnswers(projectId, meetingId, wanted);
+      // Read again if a plan was published during the read (its answers may not be in what was read).
+      for (let tries = 0; ; tries++) {
+        if (projects.projectOf(meetingId) !== projectId) throw new HttpError(409, 'This meeting moved to another project, so its plan answers are no longer suggested here.');
+        const published = planJobs.publications;
+        const wanted = await planJobs.answerPlans(projectId, meetingId);
+        if (planJobs.publications !== published && tries < 5) continue;
+        if (projects.projectOf(meetingId) !== projectId) continue;
+        proposals.syncPlanAnswers(projectId, meetingId, wanted);
+        break;
+      }
       if (proposals.get(projectId, proposalId).status === 'withdrawn') throw new HttpError(409, 'The plan changed since this answer was offered, so it is no longer suggested.');
     };
     const planJobs = new PlanJobs({ store, directory, clock, explorations, cooldowns, memory, projects, notes: notesJobs, pdfText,

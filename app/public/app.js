@@ -43,7 +43,7 @@ const actionsView = { owner: null, jobs: [], materials: false, web: null, enable
 // Plans (M7b): its own meeting tab, and the API object it uses (the real routes, or fixtures with ?plans-fixture=).
 let plansApi = null;
 let plansView = null;
-/** The after-meeting checklist: unfolded by the user although all is done, per meeting; `watched` is the meeting whose list showed
+/** The after-meeting checklist: `unfolded` holds the meeting unfolded by the user although all is done (this visit); `watched` is the meeting whose list showed
  * something left during this visit (it stays open once all is done, so nothing moves under the pointer; it folds on the next visit);
  * `signature` keeps a poll from rebuilding an unchanged list. */
 const checklistView = { unfolded: new Set(), signature: null, read: null, watched: null };
@@ -535,7 +535,7 @@ function selectMeeting(id) {
   void refreshBoard();
   resetProjectView();
   checklistView.read = null; // the next tick reads the new meeting's notes and plans for its list
-  checklistView.watched = null; // a new visit: a list that is all done folds
+  checklistView.watched = null; checklistView.unfolded.clear(); // a new visit: a list that is all done folds
   renderChecklist(); // the old meeting's list goes at once (its detail is not loaded yet)
   void refreshSegments();
   void refreshDetail();
@@ -1705,7 +1705,6 @@ async function refreshActions() {
 // ---------- Board (M4): cards proposed by the quick model ----------
 
 const GROUPS = [['Questions', ['question']], ['Claims to check', ['claim']], ['Decisions & actions', ['decision', 'action']], ['Other matters', ['other']]];
-const STAGE_LABELS = { suggested: 'Suggested', investigating: 'Investigating', answered: 'Answered', meeting: 'From the meeting' };
 
 function cardJobs(card) { return card.attempts.map(id => actionsView.jobs.find(j => j.id === id)).filter(Boolean); }
 function stageOf(card) {
@@ -1764,7 +1763,8 @@ function boardCard(card, owner) {
   jump.type = 'button';
   // What was said is in the transcript the text jumps to; a card raised again says when, on hover and to screen readers.
   const again = card.occurrences.length > 1 ? `Raised again at ${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')}` : '';
-  jump.setAttribute('aria-label', `${card.text} — go to ${stamp(card.firstMs)} in the transcript${again ? `. ${again}` : ''}`);
+  // The head (type, confidence) is read after the card for the keyboard's sake: the text says what the card is.
+  jump.setAttribute('aria-label', `${TYPE_LABELS[card.type]}${card.confidence === 'low' ? ', low confidence' : ''}: ${card.text} — go to ${stamp(card.firstMs)} in the transcript${again ? `. ${again}` : ''}`);
   jump.title = again;
   jump.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, occ.lines[0].id); };
   line.append(jump);
@@ -2025,11 +2025,10 @@ function renderPinned(owner) {
   const newest = newestCard(owner);
   button.hidden = !newest;
   if (!newest) return;
-  const signature = JSON.stringify([newest.id, newest.text, stageOf(newest)]);
+  const signature = JSON.stringify([newest.id, newest.text]);
   if (button.dataset.signature === signature) return;
   button.dataset.signature = signature;
-  const stage = stageOf(newest);
-  const tag = `${TYPE_LABELS[newest.type]} · ${stamp(newest.firstMs)}${stage === 'meeting' ? '' : ` · ${STAGE_LABELS[stage]}`}`;
+  const tag = `${TYPE_LABELS[newest.type]} · ${stamp(newest.firstMs)}`; // like the cards: type and time, no stage
   button.replaceChildren(el('span', tag, 'pinned-tag'), el('span', newest.text, 'pinned-text'));
   button.title = `Newest card: ${newest.text}`;
   button.setAttribute('aria-label', `Newest card, ${tag}: ${newest.text}. Opens it on the Board.`);
@@ -3442,7 +3441,8 @@ function checklistSteps() {
     // "Update memory from this meeting's notes", offered here.
     const unread = written && run?.state !== 'running' && (!run || run.state === 'failed' || (run.notesVersion ?? 0) < notes.notes.version);
     // What waits for an answer comes first; then notes not yet read for this project.
-    steps.push({ id: 'project', label: 'Project', ...(!written ? { note: 'after notes' } : !d ? { note: '' } : run?.state === 'running' ? { note: 'reviewing…' }
+    // Notes not read yet: the later lines are loading too (not "after notes", which would count as something left).
+    steps.push({ id: 'project', label: 'Project', ...(!notes ? { note: '' } : !written ? { note: 'after notes' } : !d ? { note: '' } : run?.state === 'running' ? { note: 'reviewing…' }
       : waiting ? { button: `${waiting} to review`, run: async () => { if (!here()) return; projectView.suggOpen = true; openPane('project'); renderNeedsOk(); } }
       : unread ? { button: 'Review for this project', run: async () => { if (!here()) return; await post(`/api/meetings/${owner}/memory/update`, {}); if (here()) await refreshProject(); } }
       : { note: 'reviewed', done: true }) });
@@ -3451,7 +3451,7 @@ function checklistSteps() {
   // Plans off (no AI models): no line, as there is nothing to start.
   if (!plans || plans.enabled) {
     const active = plans?.run?.state === 'waiting' || plans?.run?.state === 'running';
-    steps.push({ id: 'plans', label: 'Plans', ...(!written ? { note: 'after notes' } : active ? { note: 'planning…' } : plans?.current ? { note: 'done', done: true }
+    steps.push({ id: 'plans', label: 'Plans', ...(!notes ? { note: '' } : !written ? { note: 'after notes' } : active ? { note: 'planning…' } : plans?.current ? { note: 'done', done: true }
       : plans ? { button: 'Start', run: async () => { if (here() && plansView.owner === owner) await plansView.start(); renderChecklist(); } } : { note: '' }) });
   }
   return steps;
@@ -3461,8 +3461,8 @@ function renderChecklist() {
   const shown = checklistShown();
   const steps = shown ? checklistSteps() : [];
   const allDone = steps.length > 0 && steps.every(s => s.done);
-  // A line still loading (no note, no button) is not "something left".
-  if (shown && !allDone && steps.every(s => s.button || s.note)) checklistView.watched = meetingId;
+  // Something left that is on screen (a line still loading, with no note or button, is not).
+  if (shown && steps.some(s => !s.done && (s.button || s.note))) checklistView.watched = meetingId;
   const open = !allDone || checklistView.unfolded.has(meetingId) || checklistView.watched === meetingId;
   const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary])]);
   if (signature === checklistView.signature) return;
