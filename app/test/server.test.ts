@@ -169,6 +169,8 @@ test('segments snapshot, glossary build/edit, and correction run through the API
     for (let i = 0; i < 50 && !glossary?.glossary; i++) { await new Promise(r => setTimeout(r, 20)); glossary = await (await fixture.request(`${base}/glossary`)).json(); }
     assert.equal(glossary.glossary.terms[0].term, 'Texts');
     assert.ok(views[0], 'the build had its own view of the PDF text');
+    // The glossary is readable a moment before the build's cleanup has removed its view.
+    for (let i = 0; i < 100 && existsSync(views[0]); i++) await new Promise(r => setTimeout(r, 20));
     assert.equal(existsSync(views[0]), false, 'removed when the build ended');
 
     const source = `mic:${randomUUID()}`;
