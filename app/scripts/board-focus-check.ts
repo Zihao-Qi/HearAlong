@@ -99,10 +99,14 @@ try {
   // Start at the revealed card, then Tab to its first button, as a keyboard user would.
   await page.locator('[data-card="fictional-card"]').evaluate(card => { (card as HTMLElement).tabIndex = -1; (card as HTMLElement).focus(); });
   await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement?.className), 'dismiss');
+  // The text first (the head with ✕ comes last for the keyboard, though it is shown on top).
+  assert.equal(await page.evaluate(() => document.activeElement?.className), 'card-jump');
+  await page.keyboard.press('Tab');
+  assert.notEqual(await page.evaluate(() => document.activeElement?.className), 'dismiss', 'the second Tab reaches the action, not ✕');
+  await page.keyboard.press('Shift+Tab');
   revision++; // Also rebuild the card, not just detach/reinsert its existing node.
   await twoRefreshes();
-  check('card button keeps focus across two Board refreshes (including replacement)', await page.evaluate(() => document.activeElement?.className === 'dismiss'));
+  check('card button keeps focus across two Board refreshes (including replacement)', await page.evaluate(() => document.activeElement?.className === 'card-jump'));
 
   step('card field focus, value and caret');
   await page.getByRole('button', { name: 'Ask about this', exact: true }).click();

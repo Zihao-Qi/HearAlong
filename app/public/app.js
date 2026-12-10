@@ -38,13 +38,15 @@ const nativeMini = () => Boolean(window.hearalong?.desktop || lastSnapshot?.mini
 // Dismissal belongs to this page load, not localStorage. Restart owns the strip until navigation or its failure line.
 const updateView = { dismissed: false, phase: 'ready', accepted: false };
 const quitView = { seen: false }; // a quit has begun (see quitting)
-const boardView = { drafts: new Map(), owner: null, data: null, sort: store.get('board-sort') === 'type' ? 'type' : 'time', stage: 'all', showDismissed: false, nodes: new Map(), groups: new Map(), seen: new Set(), unread: new Set(), away: new Set(), undo: new Map(), sequence: 0, initialised: false };
+const boardView = { drafts: new Map(), owner: null, data: null, sort: store.get('board-sort') === 'type' ? 'type' : 'time', showDismissed: false, nodes: new Map(), groups: new Map(), seen: new Set(), unread: new Set(), away: new Set(), undo: new Map(), sequence: 0, initialised: false };
 const actionsView = { owner: null, jobs: [], materials: false, web: null, enabled: false, sequence: 0, cards: new Map(), forms: new Map(), expanded: new Map(), seenDone: new Set(), unseen: false, initialised: false };
 // Plans (M7b): its own meeting tab, and the API object it uses (the real routes, or fixtures with ?plans-fixture=).
 let plansApi = null;
 let plansView = null;
-/** The after-meeting checklist: unfolded by the user although all is done, per meeting; `signature` keeps a poll from rebuilding an unchanged list. */
-const checklistView = { unfolded: new Set(), signature: null, read: null };
+/** The after-meeting checklist: unfolded by the user although all is done, per meeting; `watched` is the meeting whose list showed
+ * something left during this visit (it stays open once all is done, so nothing moves under the pointer; it folds on the next visit);
+ * `signature` keeps a poll from rebuilding an unchanged list. */
+const checklistView = { unfolded: new Set(), signature: null, read: null, watched: null };
 const notesView = { tab: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board', data: null, owner: null, busy: false, sequence: 0 };
 // Project memory (M6): the project of the shown meeting, what the Project tab shows, and rows resolved in the last 15 s.
 const projectView = { owner: null, project: null, data: null, run: null, filter: null, expanded: new Map(), editing: null, resolved: new Map(), resolvedEdits: new Map(), sources: new Map(), wordings: new Map(), commits: null, commitsFor: null, menu: null, sequence: 0, tell: null, menuProject: undefined, projects: [] };
@@ -533,6 +535,7 @@ function selectMeeting(id) {
   void refreshBoard();
   resetProjectView();
   checklistView.read = null; // the next tick reads the new meeting's notes and plans for its list
+  checklistView.watched = null; // a new visit: a list that is all done folds
   renderChecklist(); // the old meeting's list goes at once (its detail is not loaded yet)
   void refreshSegments();
   void refreshDetail();
@@ -1711,15 +1714,6 @@ function stageOf(card) {
   if (!job) return 'suggested';
   return job.state === 'queued' || job.state === 'running' ? 'investigating' : job.state === 'done' ? 'answered' : 'suggested';
 }
-/** Whether a card is shown under a Show filter: "From the meeting" is where a card came from; the other stages follow its latest job, so a
- * decision card being asked about is also under Investigating, and its answer under Answered. */
-function matchesStage(card, stage) {
-  if (stage === 'all') return true;
-  if (stage === 'meeting') return stageOf(card) === 'meeting';
-  if (stage === 'suggested') return stageOf(card) === 'suggested';
-  const job = cardJobs(card).at(-1);
-  return stage === 'investigating' ? job?.state === 'queued' || job?.state === 'running' : job?.state === 'done';
-}
 /** Card evidence as a selection for "Ask about this" / "Look into it": the cited lines and the literal quote. */
 const cardSelection = (card, owner) => ({ owner, text: card.occurrences[0].quote, segmentIds: card.occurrences[0].lines.map(l => l.id) });
 
@@ -1753,8 +1747,10 @@ function boardCard(card, owner) {
     await refreshBoard();
   });
   head.append(dismiss);
-  node.append(head);
+  // The head is shown first but comes last for the keyboard: Tab reaches the text and its action before the tags and ✕ (an
+  // Enter meant for the text never dismisses the card).
   if (boardView.undo.has(card.id) && card.dismissed) {
+    node.append(head);
     const bar = el('div', undefined, 'undo-bar');
     const undo = el('button', 'Undo', 'link-button');
     undo.onclick = guarded(async () => { boardView.undo.delete(card.id); await post(`/api/meetings/${owner}/board/cards/${card.id}/restore`); await refreshBoard(); });
@@ -1764,7 +1760,7 @@ function boardCard(card, owner) {
   }
   const occ = card.occurrences[0];
   const line = el('div', undefined, 'card-line');
-  const jump = el('button', card.text, 'card-jump');
+  const jump = focusKey(el('button', card.text, 'card-jump'), `card-jump:${card.id}`); // keeps focus when the card is rebuilt with new text
   jump.type = 'button';
   // What was said is in the transcript the text jumps to; a card raised again says when, on hover and to screen readers.
   const again = card.occurrences.length > 1 ? `Raised again at ${card.occurrences.slice(1).map(o => stamp(o.lines[0].startMs)).join(', ')}` : '';
@@ -1819,6 +1815,7 @@ function boardCard(card, owner) {
       node.append(fold);
     } else node.append(holder);
   }
+  node.append(head);
   return node;
 }
 
@@ -1886,7 +1883,7 @@ function renderBoard(owner) {
   const dismissedCount = all.filter(c => c.dismissed && !boardView.undo.has(c.id)).length;
   $('show-dismissed').hidden = !dismissedCount && !boardView.showDismissed;
   $('show-dismissed').textContent = boardView.showDismissed ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`;
-  const visible = all.filter(c => (!c.dismissed || boardView.showDismissed || boardView.undo.has(c.id)) && matchesStage(c, boardView.stage));
+  const visible = all.filter(c => (!c.dismissed || boardView.showDismissed || boardView.undo.has(c.id)));
   // The first snapshot is the meeting's baseline; only later cards get dots and arrival counts.
   for (const c of all) if (!boardView.seen.has(c.id)) {
     boardView.seen.add(c.id);
@@ -1939,13 +1936,6 @@ function renderBoard(owner) {
       children.push(group(title, `${title} · ${cards.length}${fresh ? ` (+${fresh} new)` : ''}`, cards, title !== 'Other matters'));
     }
   }
-  if (all.length && !visible.length && boardView.stage !== 'all') {
-    const none = el('p', `No ${boardView.stage === 'meeting' ? 'cards from the meeting' : `${STAGE_LABELS[boardView.stage]?.toLowerCase() ?? ''} cards`} `, 'muted small board-none');
-    const back = el('button', 'Show all', 'link-button');
-    back.onclick = () => { boardView.stage = 'all'; $('stage-filter').value = 'all'; renderBoard(owner); };
-    none.append('· ', back);
-    children.push(none);
-  }
   container.replaceChildren(...children);
   // Focus is restored only once the card is attached in its final place (moving a node drops focus).
   if (boardView.refocus) { const refocus = boardView.refocus; boardView.refocus = null; refocus(); }
@@ -1975,8 +1965,7 @@ function renderBoard(owner) {
   ] : [el('p', 'Cards need AI models, which are off. The transcript and your notes stay on this Mac.', 'muted')]));
   $('scan-board').disabled = !data.enabled;
   $('scan-board').hidden = !data.enabled;
-  // The filters and order only matter once there are cards.
-  $('stage-filter').closest('.board-filter').hidden = !all.length;
+  // The order only matters once there are cards.
   $('board-sort').hidden = notesView.tab !== 'board' || !all.length; // a board control, on the Board tab only
   $('scan-board').title = "Let the quick model read this meeting's transcript and propose cards";
   renderAutoAnswers();
@@ -2017,18 +2006,12 @@ async function refreshBoard() {
     renderBoard(owner);
   } catch (error) { if (owner === meetingId && sequence === boardView.sequence) $('board-state').textContent = error.message; }
 }
-/** Opens the Board (the compact Board tab too) at a card, showing all stages if a filter hides it. */
+/** Opens the Board (the compact Board tab too) at a card. */
 function revealCard(owner, cardId) {
   closePanel();
   const switched = layoutView.compact ? layoutView.tab !== 'board' : notesView.tab !== 'board';
   openPane('board', true);
-  let node = $('board-cards').querySelector(`[data-card="${CSS.escape(cardId)}"]`);
-  if (!node && boardView.stage !== 'all') {
-    boardView.stage = 'all';
-    $('stage-filter').value = 'all';
-    renderBoard(owner);
-    node = $('board-cards').querySelector(`[data-card="${CSS.escape(cardId)}"]`);
-  }
+  const node = $('board-cards').querySelector(`[data-card="${CSS.escape(cardId)}"]`);
   if (!node) { log('That card is dismissed; use "Show dismissed" to see it.', true); return; }
   for (let d = node.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
   node.scrollIntoView({ block: 'center', behavior: switched ? 'auto' : 'smooth' });
@@ -2066,10 +2049,6 @@ $('board-panel').addEventListener('scroll', () => {
   if ($('board-panel').scrollTop < 40 && boardView.unread.size) { boardView.unread.clear(); if (boardView.data) renderBoard(boardView.owner); }
 });
 $('new-cards').onclick = () => { $('board-panel').scrollTo({ top: 0, behavior: 'smooth' }); };
-$('stage-filter').onchange = () => {
-  boardView.stage = $('stage-filter').value;
-  if (boardView.data) renderBoard(boardView.owner);
-};
 // One toggle (it fits on the tabs' line): it shows the current order and switches to the other.
 const setSort = sort => {
   boardView.sort = sort;
@@ -3482,7 +3461,9 @@ function renderChecklist() {
   const shown = checklistShown();
   const steps = shown ? checklistSteps() : [];
   const allDone = steps.length > 0 && steps.every(s => s.done);
-  const open = !allDone || checklistView.unfolded.has(meetingId);
+  // A line still loading (no note, no button) is not "something left".
+  if (shown && !allDone && steps.every(s => s.button || s.note)) checklistView.watched = meetingId;
+  const open = !allDone || checklistView.unfolded.has(meetingId) || checklistView.watched === meetingId;
   const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary])]);
   if (signature === checklistView.signature) return;
   checklistView.signature = signature;
@@ -3503,7 +3484,7 @@ function renderChecklist() {
     if (allDone) {
       const fold = focusKey(el('button', 'Fold', 'link-button'), 'checklist:fold');
       fold.setAttribute('aria-expanded', 'true');
-      fold.onclick = () => { checklistView.unfolded.delete(meetingId); renderChecklist(); };
+      fold.onclick = () => { checklistView.unfolded.delete(meetingId); checklistView.watched = null; renderChecklist(); };
       head.append(fold);
     }
     box.append(head);

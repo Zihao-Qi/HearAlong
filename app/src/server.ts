@@ -425,6 +425,7 @@ export async function startServer(options: {
     const meetingOfProposal = (projectId: string, id: string) => { const p = proposals.get(projectId, id); return p.source.kind === 'meeting' ? p.meetingId : null; };
     // Set once the plans exist (below).
     let syncAnswers = (_meetingId: string) => {};
+    let settleAnswer = async (_projectId: string, _proposalId: string) => {};
     const meetingStore = store;
     const changed = (projectId: string) => {
       proposals.withdrawStale(projectId); files.resolveCaptures(projectId); files.touch(projectId);
@@ -562,6 +563,18 @@ export async function startServer(options: {
         .catch(error => console.warn(`Plan answers: ${(error as Error).message}`))
         .finally(() => { if (answerSyncs.get(meetingId) === next) answerSyncs.delete(meetingId); });
       answerSyncs.set(meetingId, next);
+    };
+    // Yes on a plan's answer reads the meeting's answers as they are now first: Plan again may have replaced that plan a moment
+    // ago, before its sync withdrew the old answer. The caller accepts right after, with nothing awaited in between.
+    settleAnswer = async (projectId: string, proposalId: string) => {
+      const p = proposals.get(projectId, proposalId);
+      if (p.source.kind !== 'planAnswer' || p.status !== 'pending') return;
+      const meetingId = p.source.meetingId;
+      await answerSyncs.get(meetingId)?.done;
+      if (projects.projectOf(meetingId) !== projectId) return; // a moved meeting's answers are withdrawn with the move
+      const wanted = await planJobs.answerPlans(projectId, meetingId);
+      if (projects.projectOf(meetingId) === projectId) proposals.syncPlanAnswers(projectId, meetingId, wanted);
+      if (proposals.get(projectId, proposalId).status === 'withdrawn') throw new HttpError(409, 'The plan changed since this answer was offered, so it is no longer suggested.');
     };
     const planJobs = new PlanJobs({ store, directory, clock, explorations, cooldowns, memory, projects, notes: notesJobs, pdfText,
       versions: new PlanVersions(directory, clock), todos: new PlanTodos(store, memory, clock), auto: new AutoPlanning(store, clock),
@@ -1219,7 +1232,9 @@ export async function startServer(options: {
           if (req.method === 'POST' && proposalId) {
             const value = await json(req);
             if (verb === 'accept') {
-              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source: await acceptSource(projectId, value.source) });
+              const source = await acceptSource(projectId, value.source);
+              await settleAnswer(projectId, proposalId);
+              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source });
               changed(projectId);
               proposals.briefSoon(projectId, meetingOfProposal(projectId, proposalId));
               send(res, 200, result); return;

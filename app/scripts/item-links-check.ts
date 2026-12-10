@@ -218,8 +218,28 @@ try {
       await page.screenshot({ path: join(out, `error-${size.name}.png`) }).catch(() => {});
     } finally { await context.close(); }
   }
-  // All done: the checklist folds to one grey line, which unfolds.
-  for (const p of (await call(`/api/projects/${project.id}/proposals`)).proposals) await call(`/api/projects/${project.id}/proposals/${p.id}/reject`, 'POST', {});
+  // All done while you watch: the list stays open (nothing moves under the pointer) with its Fold link; Fold folds it.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); }, meetingId);
+    const page = await context.newPage();
+    try {
+      await page.goto(app.url);
+      await page.locator('#after-meeting .checklist-row[data-step="project"] .button').waitFor({ timeout: 10_000 });
+      const tabsBefore = await page.locator('#tab-board').boundingBox();
+      for (const p of (await call(`/api/projects/${project.id}/proposals`)).proposals) await call(`/api/projects/${project.id}/proposals/${p.id}/reject`, 'POST', {});
+      const reviewed = await page.locator('#after-meeting .checklist-row[data-step="project"] .checklist-note', { hasText: 'reviewed' }).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+      await page.waitForTimeout(3500); // one more poll
+      const tabsAfter = await page.locator('#tab-board').boundingBox();
+      check('done while watching: the list stays open and the tabs stay put', reviewed && await page.locator('#after-meeting .checklist-folded').count() === 0
+        && tabsBefore?.y === tabsAfter?.y, `${reviewed} ${tabsBefore?.y} → ${tabsAfter?.y}`);
+      await page.locator('#after-meeting .checklist-head button', { hasText: 'Fold' }).click();
+      check('done while watching: Fold folds it', await page.locator('#after-meeting .checklist-folded').waitFor({ timeout: 5_000 }).then(() => true, () => false));
+    } catch (error) {
+      check('done while watching: ran to the end', false, (error as Error).message.split('\n')[0]);
+    } finally { await context.close(); }
+  }
+  // Opened when all is done: the checklist folds to one grey line, which unfolds.
   {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); }, meetingId);

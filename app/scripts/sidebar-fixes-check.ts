@@ -90,7 +90,8 @@ try {
   const page = await context.newPage(); page.setDefaultTimeout(8000);
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   const card = (type: string) => page.locator(`#board-cards .board-card.type-${type}`).first();
-  const filter = (value: string) => page.locator('#stage-filter').selectOption(value);
+  /** Rebuilds the Board: the order toggle there and back. */
+  const rebuild = async () => { await page.locator('#board-sort').click(); await page.locator('#board-sort').click(); };
 
   await check('opening a meeting with cards never shows the "nothing yet" text, and the cards come before the 3 s poll', async () => {
     await page.addInitScript(() => {
@@ -124,43 +125,33 @@ try {
     await travel.getByRole('button', { name: 'Look into it' }).click();
   });
 
-  await check('a question typed into a card survives another Show filter, and the empty filter says so', async () => {
-    await filter('meeting');
+  await check('a question typed into a card survives a Board rebuild, and a dropped question stays dropped', async () => {
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     const text = 'Does this also hold for the alpine site? '.repeat(10);
     await card('decision').locator(':scope > form.follow-form input').fill(text);
-    await filter('investigating');
-    await page.locator('#board-cards .board-none', { hasText: 'No investigating cards' }).waitFor();
-    await filter('meeting');
+    await rebuild();
     assert.equal(await card('decision').locator(':scope > form.follow-form input').inputValue(), text);
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), true);
-    // Closed without sending: the question is dropped, and a filter round trip leaves the form closed.
+    // Closed without sending: the question is dropped, and a rebuild leaves the form closed.
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await card('decision').getByRole('button', { name: 'Ask about this' }).click(); // the same form, opened again: the starting prompt
     assert.match(await card('decision').locator(':scope > form.follow-form input').inputValue(), /^About this decision: .* — $/);
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
-    await filter('answered'); await filter('meeting');
+    await rebuild();
     assert.equal(await card('decision').locator(':scope > form.follow-form').isVisible(), false, 'a dropped question came back');
-    await filter('investigating');
-    await page.locator('#board-cards .board-none button', { hasText: 'Show all' }).click();
-    assert.equal(await page.locator('#stage-filter').inputValue(), 'all');
+    assert.equal(await page.locator('#stage-filter').count(), 0, 'the Board has no stage menu');
   });
 
-  await check("a decision's own request shows under Investigating while it runs and under Answered after", async () => {
-    await filter('meeting');
+  await check("a decision's own request shows on its card while it runs and its answer after", async () => {
     if (!await card('decision').locator(':scope > form.follow-form').isVisible()) await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await card('decision').locator(':scope > form.follow-form input').fill('Per site or per season?');
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
-    await filter('investigating');
-    await card('decision').waitFor();
+    await card('decision').locator('.action-state').first().waitFor();
     await releaseNext();
-    await filter('answered');
-    await card('decision').waitFor({ timeout: 10000 });
-    await filter('all');
+    await card('decision').filter({ hasText: 'Per site is clearer.' }).waitFor({ timeout: 10000 });
   });
 
   await check('a request that fails while the Board is off screen lights the Board badge', async () => {
-    await filter('meeting');
     await card('decision').getByRole('button', { name: 'Ask about this' }).click();
     await card('decision').locator(':scope > form.follow-form input').fill('please fail');
     await card('decision').locator(':scope > form.follow-form button[type=submit]').click();
@@ -170,7 +161,6 @@ try {
     assert.equal(await page.locator('#board-badge').getAttribute('title'), 'A request failed');
     await page.locator('#tab-board').click();
     await page.locator('#board-badge[hidden]').waitFor({ state: 'attached' });
-    await filter('all');
   });
 
   await check('a long unbroken word in a project item wraps inside the pane', async () => {
