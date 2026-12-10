@@ -619,6 +619,7 @@ function showTab(tab) {
   if (tab === 'notes' && typeof syncNotesBarTuck === 'function') syncNotesBarTuck();
   updateBoardBadge();
   if (tab === 'project') void refreshProject();
+  renderChecklist(); // on screen now (compact: at the top of the Board tab), so what it shows counts as seen
 }
 // Arrow keys move between the tabs, as in the compact layout.
 document.querySelector('.board-pane .tabs').addEventListener('keydown', event => {
@@ -3461,8 +3462,9 @@ function renderChecklist() {
   const shown = checklistShown();
   const steps = shown ? checklistSteps() : [];
   const allDone = steps.length > 0 && steps.every(s => s.done);
-  // Something left that is on screen (a line still loading, with no note or button, is not).
-  if (shown && steps.some(s => !s.done && (s.button || s.note))) checklistView.watched = meetingId;
+  // Something left that is on screen (a line still loading, with no note or button, is not; nor a list on a compact tab not shown).
+  const onScreen = shown && (box.parentElement?.getClientRects().length ?? 0) > 0;
+  if (onScreen && steps.some(s => !s.done && (s.button || s.note))) checklistView.watched = meetingId;
   const open = !allDone || checklistView.unfolded.has(meetingId) || checklistView.watched === meetingId;
   const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary])]);
   if (signature === checklistView.signature) return;

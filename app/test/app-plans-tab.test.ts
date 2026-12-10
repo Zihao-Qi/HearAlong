@@ -23,7 +23,7 @@ test('Plans belongs to both tab lists, persists, selects its panel only on reque
   const context = {
     $, document: { querySelector: () => tabs }, notesView: { tab: 'board' }, layoutView: { compact: false, tab: 'live' },
     store: { set: (k: string, v: string) => saved.set(k, v) }, projectView: { project: { id: 'p' } as { id: string } | null },
-    closeNotesMenu() {}, plansView: { refresh() {}, closeMenu() {} }, refreshNotes() {}, refreshProject() {}, updateBoardBadge() {},
+    closeNotesMenu() {}, plansView: { refresh() {}, closeMenu() {} }, refreshNotes() {}, refreshProject() {}, updateBoardBadge() {}, renderChecklist() {},
     closePanel() {}, closeSelectionMenu() {}, saveScroll() {}, restoreScroll() {},
   };
   runInNewContext(app.slice(app.indexOf('const SECTION_TITLES ='), app.indexOf('// ---------- Layouts:')), context);

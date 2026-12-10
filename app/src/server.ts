@@ -571,13 +571,14 @@ export async function startServer(options: {
       if (p.source.kind !== 'planAnswer' || p.status !== 'pending') return;
       const meetingId = p.source.meetingId;
       await answerSyncs.get(meetingId)?.done;
-      // Read again if a plan was published during the read (its answers may not be in what was read).
+      // Read again if a plan was being published or was published during the read (its answers may not be in what was read).
       for (let tries = 0; ; tries++) {
+        if (tries >= 20) throw new HttpError(409, 'Plans are being published; try again in a moment.');
         if (projects.projectOf(meetingId) !== projectId) throw new HttpError(409, 'This meeting moved to another project, so its plan answers are no longer suggested here.');
+        if (planJobs.publishing) { await new Promise(r => setTimeout(r, 100)); continue; }
         const published = planJobs.publications;
         const wanted = await planJobs.answerPlans(projectId, meetingId);
-        if (planJobs.publications !== published && tries < 5) continue;
-        if (projects.projectOf(meetingId) !== projectId) continue;
+        if (planJobs.publishing || planJobs.publications !== published || projects.projectOf(meetingId) !== projectId) continue;
         proposals.syncPlanAnswers(projectId, meetingId, wanted);
         break;
       }
