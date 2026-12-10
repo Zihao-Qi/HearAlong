@@ -27,6 +27,29 @@ const profile = await mkdtemp(join(tmpdir(), 'meeting-app-profile-'));
 const context = await chromium.launchPersistentContext(profile, { executablePath: testBrowser(), headless: true, viewport: { width: 1280, height: 860 } });
 try {
   const page = await context.newPage();
+  /**
+   * Waits for a service worker update to settle. On a loaded machine the first update check can be lost (a failed fetch while
+   * installing keeps the old worker), so the update is asked for again every 2 s; a timeout says what the browser had.
+   */
+  const updateUntil = async (name: string, settled: () => Promise<boolean>) => {
+    let asked = -Infinity;
+    try {
+      await until(async () => {
+        if (await settled()) return true;
+        if (performance.now() - asked > 2000) {
+          asked = performance.now();
+          await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {}));
+        }
+        return false;
+      }, 30_000);
+    } catch (error) {
+      const had = await page.evaluate(async () => {
+        const r = await navigator.serviceWorker.getRegistration();
+        return { installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null, active: r?.active?.state ?? null, caches: await caches.keys() };
+      }).catch(e => String(e));
+      throw new Error(`${name}: ${(error as Error).message}; the browser had ${JSON.stringify(had)}`);
+    }
+  };
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(app.url);
@@ -61,11 +84,11 @@ try {
   await cp(new URL('../public/sw.js', import.meta.url), join(publicRoot, 'sw.js'));
   app = await startServer({ directory, port, publicRoot, setup, quick: null, heavy: null, recognizer: null, drafts: null });
   await page.reload();
-  await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())!.update(); });
-  await until(() => page.evaluate(async () => {
+  await updateUntil('development worker update', () => page.evaluate(async () => {
     const keys = await caches.keys();
+    if (!keys.includes('starting-v3') || keys.includes('starting-v2')) return false; // (caches.open would create the cache)
     const script = await (await caches.open('starting-v3')).match('/starting.js');
-    return keys.includes('starting-v3') && !keys.includes('starting-v2') && Boolean(script && (await script.text()).includes('npm start'));
+    return Boolean(script && (await script.text()).includes('npm start'));
   }));
   check('development worker refreshes the old helper cache', await page.evaluate(async () => (await (await caches.match('/starting.js'))!.text()).includes('npm start')));
   await app.close();
@@ -82,8 +105,7 @@ try {
   await page.reload();
   await page.locator('#update-text').filter({ hasText: notice }).waitFor();
   check('packaged browser shows the migration line without controls', await page.locator('#update-bar button:visible').count() === 0);
-  await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())!.update(); });
-  await until(() => page.evaluate(async () => (await caches.keys()).length === 0));
+  await updateUntil('packaged worker update', () => page.evaluate(async () => (await caches.keys()).length === 0));
   check('normal sw.js update replaces the development worker and clears its caches', true);
   // A navigation must always reach the server, never an indefinitely cached shell.
   await page.reload();
