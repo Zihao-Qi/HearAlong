@@ -250,7 +250,8 @@ body.layout-compact .notes-menu { width: min(280px, calc(100vw - 24px)); }
 .notes-list { margin: 0; padding: 0 0 0 20px; list-style: disc; color: var(--ink); }
 .notes-body .notes-list > .note { padding: 4px 0; font-size: 15px; line-height: 1.45; }
 .note-owner-tail { white-space: nowrap; }
-.note-sentence { padding: 1px 2px; margin: 0 -2px; border-radius: 4px; color: inherit; text-decoration: none; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* Positioned, so a word wins a click over a tag target that reaches up from the bullet's next line (the target keeps the rest). */
+.note-sentence { position: relative; padding: 1px 2px; margin: 0 -2px; border-radius: 4px; color: inherit; text-decoration: none; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .note-sentence:hover { background: var(--accent-tint); color: var(--accent-ink); }
 .note-sentence.lit { background: var(--mark); }
 .note-sentence:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

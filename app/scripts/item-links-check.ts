@@ -144,14 +144,20 @@ try {
       const noteTag = page.locator('#notes-body .note-tags .item-tag', { hasText: 'Q-1' });
       await noteTag.waitFor({ timeout: 10_000 });
       await page.locator('#notes-body .note-tags .item-tag', { hasText: 'Q-2' }).waitFor({ timeout: 10_000 });
-      // Each tag's 44 px target stays inside its own bullet, so a click near its edge never opens the next bullet's item.
+      // Each tag's 44 px target stays inside its own bullet, so a click near its edge never opens the next bullet's item; and where it
+      // reaches up over the line above in its own bullet (Q-1 wraps), a click on a word there is the word's.
       // (Waits up to 3 s for the tab to settle; an overlap stays, so a real one still fails.)
       const measure = () => [...document.querySelectorAll('#notes-body .note-tags .item-tag')].map(tag => {
-        const r = tag.getBoundingClientRect(), li = tag.closest('li')!.getBoundingClientRect(), x = r.left + r.width / 2;
-        const hit = (y: number) => document.elementFromPoint(x, y)?.closest('.item-tag') === tag;
-        return { tag: tag.textContent, w: r.width, h: r.height, inside: r.top >= li.top - 0.5 && r.bottom <= li.bottom + 0.5, edges: hit(r.top + 1) && hit(r.bottom - 1) };
+        const r = tag.getBoundingClientRect(), item = tag.closest('li')!, li = item.getBoundingClientRect(), x = r.left + r.width / 2;
+        const at = (px: number, y: number) => document.elementFromPoint(px, y);
+        const words = [...item.querySelectorAll('.note-sentence')].flatMap(s => [...s.getClientRects()].map(w => ({ s, w })))
+          .filter(({ w }) => w.right > r.left + 2 && w.left < r.right - 2 && w.bottom > r.top + 2 && w.top < r.bottom - 2);
+        const wordsWin = words.every(({ s, w }) => at((Math.max(w.left, r.left) + Math.min(w.right, r.right)) / 2, (Math.max(w.top, r.top) + Math.min(w.bottom, r.bottom)) / 2)?.closest('.note-sentence') === s);
+        return { tag: tag.textContent, w: r.width, h: r.height, inside: r.top >= li.top - 0.5 && r.bottom <= li.bottom + 0.5,
+          edges: at(x, r.top + r.height / 2)?.closest('.item-tag') === tag && at(x, r.bottom - 1)?.closest('.item-tag') === tag, overWords: words.length, wordsWin };
       });
-      const fine = (list: ReturnType<typeof measure>) => list.length === 2 && list.every(x => x.w >= 43.5 && x.h >= 43.5 && x.inside && x.edges);
+      const fine = (list: ReturnType<typeof measure>) => list.length === 2 && list.every(x => x.w >= 43.5 && x.h >= 43.5 && x.inside && x.edges && x.wordsWin)
+        && list[0].overWords > 0;
       const settled = await page.waitForFunction(`(${fine.toString()})((${measure.toString()})())`, undefined, { timeout: 3000 }).then(() => true, () => false);
       check(`${t}: Notes tags are 44 px targets inside their own bullets`, settled, JSON.stringify(await page.evaluate(measure)));
       await page.screenshot({ path: join(out, `notes-${size.name}.png`) });
