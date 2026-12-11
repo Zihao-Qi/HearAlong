@@ -1,7 +1,7 @@
 import { piPackages } from './check-env.ts';
 import { testBrowser } from './test-browser.ts';
 import { checkAudio } from './check-audio.ts';
-import { chromium } from 'playwright-core';
+import { chromium, type Route } from 'playwright-core';
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -109,7 +109,7 @@ try {
     assert.equal(await page.locator('#start-new').isDisabled(), playing);
     assert.equal(await page.locator('#start').isDisabled(), startDisabled);
     if (showStart) {
-      assert.equal(await page.locator('#start').textContent(), `${kind === 'recorded' ? 'Continue' : 'Start'}\u00a0recording`);
+      assert.equal(await page.locator('#start').textContent(), kind === 'recorded' ? 'Continue' : 'Start\u00a0recording');
       assert.equal(await page.locator('#start').getAttribute('class'), kind === 'recorded' ? 'button' : 'button primary');
       assert.equal(await page.locator('#start').getAttribute('title'), kind === 'recorded' ? 'Record more in this meeting' : 'Record in this meeting');
     }
@@ -152,6 +152,13 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
   };
   const recordingScreens = async (kind: 'recorded' | 'empty' | 'none') => {
+    // In the empty meeting, transcript polls are held, so only the resize itself can change the line naming the button.
+    const held: Route[] = [];
+    const hold = (route: Route) => { held.push(route); };
+    if (kind === 'empty') {
+      await page.locator('#transcript > p.empty', { hasText: 'Ready to record.' }).waitFor();
+      await page.route('**/segments*', hold);
+    }
     for (const width of [1280, 640, 600, 440]) {
       await page.setViewportSize({ width, height: 900 });
       const compact = width < 900;
@@ -166,23 +173,31 @@ try {
       { compact, narrow, tiny, expectMore });
       await recordingButtons(kind);
       if (kind !== 'none' && !(kind === 'recorded' && tiny)) {
-        assert.equal((await page.locator('#start').innerText()).replace(/\s+/g, ' ').trim(), compact ? kind === 'recorded' ? 'Continue' : 'Start' : `${kind === 'recorded' ? 'Continue' : 'Start'} recording`);
+        assert.equal((await page.locator('#start').innerText()).replace(/\s+/g, ' ').trim(), kind === 'recorded' ? 'Continue' : compact ? 'Start' : 'Start recording');
       }
       if (kind !== 'empty') {
         assert.equal((await page.locator('#start-new').innerText()).replace(/\s+/g, ' ').trim(), compact ? 'New' : 'New recording');
+      }
+      if (kind === 'empty') {
+        // The empty transcript names the button as shown at this width, right after the resize (not on the next poll).
+        const hint = `Ready to record. Press ${compact ? 'Start' : 'Start recording'} to begin.`;
+        assert.ok(await page.waitForFunction(text => document.querySelector('#transcript > p.empty')?.textContent === text, hint, { timeout: 2000 }).then(() => true, () => false),
+          `${width}: ${await page.locator('#transcript > p.empty').textContent()}`);
       }
       const height = await page.locator(kind === 'empty' ? '#start' : '#start-new').evaluate(n => n.getBoundingClientRect().height);
       assert.equal(height, compact ? 44 : 40);
       assert.equal(await page.locator('#meeting-button').evaluate(n => n.getBoundingClientRect().height), height, `${width}: meeting control height`);
       assert.equal(Math.round(await page.locator('.topbar').evaluate(n => n.getBoundingClientRect().height)), 61, `${width}: fixed 61 px top bar`);
-      const firstRightSelector = kind === 'recorded' ? (tiny ? '#topbar-more' : '#start') : kind === 'empty' ? '#start' : '#start-new';
+      const firstRightSelector = kind === 'empty' ? '#start' : '#start-new'; // New recording comes first
       const meetingBox = (await page.locator('#meeting-button').boundingBox())!, firstRightBox = (await page.locator(firstRightSelector).boundingBox())!;
       assert.ok(meetingBox.x + meetingBox.width < firstRightBox.x, `${width}: meeting button and right-hand controls do not overlap`);
       if (kind === 'recorded') {
-        const leftControl = firstRightBox, fresh = (await page.locator('#start-new').boundingBox())!, settings = (await page.locator('#open-system').boundingBox())!;
-        assert.equal(Math.round(fresh.x - leftControl.x - leftControl.width), compact ? 8 : 10);
-        assert.equal(Math.round(settings.x - fresh.x - fresh.width), compact ? 8 : 10);
-        if (tiny) assert.equal(Math.round(leftControl.height), 44, `${width}: #topbar-more is 44 px tall`);
+        // New recording, then Continue (in ⋯ below 480 px), then Settings as the gear alone.
+        const fresh = firstRightBox, second = (await page.locator(tiny ? '#topbar-more' : '#start').boundingBox())!, settings = (await page.locator('#open-system').boundingBox())!;
+        assert.equal(Math.round(second.x - fresh.x - fresh.width), compact ? 8 : 10);
+        assert.equal(Math.round(settings.x - second.x - second.width), compact ? 8 : 10);
+        assert.equal(Math.round(settings.width), compact ? 44 : 40, `${width}: Settings is the gear alone, a square`);
+        if (tiny) assert.equal(Math.round(second.height), 44, `${width}: #topbar-more is 44 px tall`);
       }
       if (compact) {
         // One row: the meeting at the left, fixed-slot actions and Settings at the right (Tab order),
@@ -224,6 +239,10 @@ try {
         await page.screenshot({ path: join(outDir, `recording-new-menu-${width}.png`) });
         await page.keyboard.press('Escape');
       }
+    }
+    if (kind === 'empty') {
+      await page.unroute('**/segments*', hold);
+      for (const route of held.splice(0)) await route.continue().catch(() => {});
     }
     await page.setViewportSize({ width: 900, height: 900 });
     // Measure the wide layout at the 900 px threshold: left and right clusters share one row.
@@ -389,6 +408,18 @@ try {
   assert.equal(await page.locator('#start-new').isVisible(), false);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: join(outDir, 'recording-active-1280.png') });
+  // While recording, Stop takes New recording's place and Add online call takes Continue's; the ⋯ menu (Mini view below 620 px)
+  // and Settings come after them, so the two recording slots stay side by side at every width.
+  const topbarOrder = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.topbar-right > *')]
+    .flatMap(n => n.matches('button') ? [n] : [...n.querySelectorAll<HTMLElement>(':scope > button')])
+    .filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').sort((x, y) => x.getBoundingClientRect().x - y.getBoundingClientRect().x).map(n => n.id));
+  const mini = await page.locator('#mini-view').isVisible();
+  assert.deepEqual(await topbarOrder(), [...(mini ? ['mini-view'] : []), 'stop', 'add-tab', 'open-system'], 'recording order at 1280');
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForFunction(() => document.body.classList.contains('topbar-narrow') && !document.body.classList.contains('topbar-tiny'));
+  await page.waitForFunction(mini => document.getElementById('topbar-more-wrap')!.hidden === !mini, mini);
+  assert.deepEqual(await topbarOrder(), ['stop', 'add-tab', ...(mini ? ['topbar-more'] : []), 'open-system'], 'recording order at 600');
+  await page.setViewportSize({ width: 1280, height: 900 });
   // Narrow (< 480 px) while recording: visible "Rec" chip with full status for assistive tech, plus Add online call and Mini view in ⋯.
   let miniOpened = false;
   await page.route('**/api/live/apps', route => route.fulfill({ json: { available: true, apps: [{ id: 'fictional.call.one', name: 'Fictional Call One' }] } }));

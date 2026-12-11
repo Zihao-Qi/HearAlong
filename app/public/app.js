@@ -19,6 +19,7 @@ let meetingId = store.get('meeting-id') || null;
 let status;
 let detail;
 let capture;
+let captureEndedAt = 0; // when this page's last recording ended (performance.now(), immune to clock changes): an older snapshot predates its last audio
 let lastSnapshot;
 let requestingMic = false;
 let busy = false;
@@ -26,7 +27,7 @@ let glossaryOwner = null; // the meeting whose glossary is open in the editor
 let selectionGeneration = 0;
 let statusSequence = 0;
 const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => listen.open(ms), changed: updateJump,
-  emptyText: () => meetingId ? 'Waiting for transcribed speech…' : 'Start a new recording, or replay a recording from the meeting menu (top left).' });
+  emptyText: snapshot => emptyTranscriptText(snapshot) });
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
   request: api, hear: ms => view.hear(ms) });
@@ -296,12 +297,14 @@ async function refreshSegments() {
   const savesBefore = mini.saves;
   try {
     const have = segmentsPoll.have(requested);
+    const askedAt = performance.now();
     // Local reads only (no model wait), but a long meeting still scans the full transcript. Allow 10 s,
     // including the JSON body, so a stalled poll releases the guard and cannot block page startup forever.
     const reply = await api(`/api/meetings/${requested}/segments${have ? `?have=${encodeURIComponent(have)}` : ''}`, { signal: AbortSignal.timeout(10000) });
     if (requested !== meetingId || generation !== selectionGeneration) { segmentsPoll.reset(); return; }
     const snapshot = segmentsPoll.merge(requested, reply);
     if (!snapshot) return; // a stale answer for another meeting
+    snapshot.askedAt = askedAt;
     lastSnapshot = snapshot;
     renderChecklist(); // a replay started or ended
     if (listen.opened) void refreshStatus();
@@ -541,6 +544,35 @@ function selectMeeting(id) {
   void refreshDetail();
 }
 
+/**
+ * The transcript's text while it has no lines: what is happening, then what to do (never a "no").
+ * The state comes from the same transcript snapshot it is drawn with, so a Stop's last audio still counts as coming; the step
+ * names the top bar's own button only while it is shown and usable (not disabled, not tucked into ⋯), in its own words.
+ */
+function emptyTranscriptText(snapshot) {
+  if (!meetingId) return 'Start a new recording, or replay a recording from the meeting menu (top left).';
+  const waiting = 'Waiting for transcribed speech…';
+  const meeting = status?.meetings.find(m => m.id === meetingId);
+  const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
+  if (!meeting || !audio || audio.coming || audio.failed || capture || requestingMic) return waiting;
+  // Asked before this page's recording ended, or before any audio arrived in a meeting that has been recorded (status can be newer
+  // than the transcript): its last audio may not be counted yet.
+  if (!(snapshot.askedAt >= captureEndedAt) || (!audio.pieces && meeting.recorded)) return waiting;
+  const start = $('start');
+  const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.innerText.replace(/\s+/g, ' ').trim() : null; // as shown: "Start" when narrow
+  if (!audio.pieces && !meeting.recorded) {
+    if (!status.config?.available) return 'Set up speech in Settings to record.';
+    return button ? `Ready to record. Press ${button} to begin.` : 'Ready to record.';
+  }
+  return button && !meeting.replay ? `This recording was silent. Press ${button} to record more.` : 'This recording was silent.';
+}
+/**
+ * Redraws the empty transcript's line when the top bar changes between polls (a resize, a button disabled or relabelled), through
+ * the transcript view, which waits while the pointer is down (a drag selecting the line).
+ */
+function refreshEmptyTranscript() {
+  if ($('transcript').querySelector(':scope > p.empty') && lastSnapshot?.meetingId === meetingId) renderTranscript(lastSnapshot.segments ?? [], lastSnapshot);
+}
 function focusRecordingButton() {
   [$('start-new'), $('start')].find(button => !button.hidden && button.classList.contains('primary'))?.focus();
 }
@@ -556,7 +588,8 @@ function controls() {
   const ready = Boolean(status?.config.available && meetingId) && !busy && !requestingMic && !quitView.seen;
   const meeting = status?.meetings.find(m => m.id === meetingId);
   $('start').hidden = recording || !meeting || Boolean(meeting.replay);
-  const label = `${meeting?.recorded ? 'Continue' : 'Start'}<span class="wide-only">&nbsp;recording</span>`;
+  // Next to New recording, "Continue" is clear; alone in an empty meeting, Start says what it starts.
+  const label = meeting?.recorded ? 'Continue' : 'Start<span class="wide-only">&nbsp;recording</span>';
   const className = meeting?.recorded ? 'button' : 'button primary';
   const title = meeting?.recorded ? 'Record more in this meeting' : 'Record in this meeting';
   if ($('start').innerHTML !== label) $('start').innerHTML = label;
@@ -2392,7 +2425,7 @@ function renderStatusDot() {
   $('status-dot').hidden = kind === 'ok' || kind === 'local';
   $('status-word').textContent = word;
   $('open-system').setAttribute('aria-label', `Settings: ${label}`);
-  $('open-system').title = label;
+  $('open-system').title = `Settings: ${label}`; // the button is the gear alone (with a word only for a problem)
 }
 $('replay').onclick = guarded(async () => {
   const file = $('replay-file').files[0];
@@ -2606,7 +2639,7 @@ async function finishSession(session) {
   document.removeEventListener('resume', session.onResume);
   stopLevel();
   await session.context.close().catch(() => {});
-  if (capture === session) capture = undefined;
+  if (capture === session) { capture = undefined; captureEndedAt = performance.now(); }
   closeMini();
   await refreshStatus();
   controls();
@@ -2735,7 +2768,8 @@ function startMenuStep(apps) {
   for (const id of ['call-heading', 'call-tab', 'call-apps']) $(id).hidden = !apps;
   if (window.hearalong?.desktop) $('call-tab').hidden = true;
   $('call-empty').hidden = true;
-  $('start-menu').setAttribute('aria-label', callMenuAnchor === 'add-tab' ? 'Where is the call?' : callMenuAnchor === 'start-new' ? 'New recording' : $('start').textContent.replace(/\s+/g, ' ').trim());
+  $('start-menu').setAttribute('aria-label', callMenuAnchor === 'add-tab' ? 'Where is the call?' : callMenuAnchor === 'start-new' ? 'New recording'
+    : status?.meetings.find(m => m.id === meetingId)?.recorded ? 'Continue recording' : 'Start recording'); // the button says only "Continue"
 }
 async function refreshCallApps() {
   const anchor = callMenuAnchor;
@@ -2878,7 +2912,7 @@ async function startRecording(online, app = null, { fresh = false } = {}) {
     clearInterval(session?.suspensionTimer);
     if (session?.onResume) document.removeEventListener('resume', session.onResume);
     await context?.close().catch(() => {});
-    if (capture === session) capture = undefined;
+    if (session && capture === session) { capture = undefined; captureEndedAt = performance.now(); } // a refused microphone recorded nothing
     tabRequest?.then(outcome => outcome.stream?.getTracks().forEach(track => track.stop()));
     throw error;
   } finally { requestingMic = false; controls(); renderLive(lastSnapshot); }
@@ -3111,6 +3145,7 @@ function syncTopbarMore(previouslyFocused = null) {
       }
     }
   }
+  refreshEmptyTranscript(); // the button the empty transcript names may have moved, changed or been disabled
 }
 if (typeof ResizeObserver !== 'undefined') {
   const bar = document.querySelector('.topbar');

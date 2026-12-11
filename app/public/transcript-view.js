@@ -374,7 +374,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
       if (row.kind === 'active') firstActive = false;
       previous = node;
     }
-    if (!rows.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = emptyText(); box.append(empty); }
+    if (!rows.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = emptyText(next); box.append(empty); }
     syncDraftNote();
     // A shorter preview below a selection must not let the browser clamp scrollTop and move the selected line.
     // Keep that room through the clear/flush; later text consumes it, or an explicit scroll/follow releases it.
