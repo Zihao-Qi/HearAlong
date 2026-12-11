@@ -101,8 +101,7 @@ export async function serveMeetingAudio(req: IncomingMessage, res: ServerRespons
     const meeting = store.meeting(id);
     if (recording) { reply(409, { code: 'audio_recording' }); return; }
     const windows: Window[] = [...store.chunks(id), ...store.heldFrames(id).map(f => ({ ...f, seconds: f.samples / RATE, sampleRate: RATE, decodeStart: 0 }))]
-      // Recorded audio is gone after retention, or stale when its folder is missing (audioEmpty); imports live elsewhere.
-      .filter(w => Boolean(w.path) && (w.sampleRate === null || (meeting.audioRemovedAt === null && !meeting.audioEmpty))).flatMap(w => {
+      .filter(w => Boolean(w.path) && (meeting.audioRemovedAt === null || w.sampleRate === null)).flatMap(w => {
         // Imports are normally 20 s; split any longer legacy window to the same memory bound.
         if (w.sampleRate || w.seconds <= CHUNK_SECONDS) return [w];
         return Array.from({ length: Math.ceil(w.seconds / CHUNK_SECONDS) }, (_, i) => ({ ...w,
