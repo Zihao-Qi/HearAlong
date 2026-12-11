@@ -19,7 +19,7 @@ let meetingId = store.get('meeting-id') || null;
 let status;
 let detail;
 let capture;
-let captureEndedAt = 0; // when this page's last recording ended: an older transcript snapshot predates its last audio
+let captureEndedAt = 0; // when this page's last recording ended (performance.now(), immune to clock changes): an older snapshot predates its last audio
 let lastSnapshot;
 let requestingMic = false;
 let busy = false;
@@ -297,7 +297,7 @@ async function refreshSegments() {
   const savesBefore = mini.saves;
   try {
     const have = segmentsPoll.have(requested);
-    const askedAt = Date.now();
+    const askedAt = performance.now();
     // Local reads only (no model wait), but a long meeting still scans the full transcript. Allow 10 s,
     // including the JSON body, so a stalled poll releases the guard and cannot block page startup forever.
     const reply = await api(`/api/meetings/${requested}/segments${have ? `?have=${encodeURIComponent(have)}` : ''}`, { signal: AbortSignal.timeout(10000) });
@@ -2639,7 +2639,7 @@ async function finishSession(session) {
   document.removeEventListener('resume', session.onResume);
   stopLevel();
   await session.context.close().catch(() => {});
-  if (capture === session) { capture = undefined; captureEndedAt = Date.now(); }
+  if (capture === session) { capture = undefined; captureEndedAt = performance.now(); }
   closeMini();
   await refreshStatus();
   controls();
@@ -2912,7 +2912,7 @@ async function startRecording(online, app = null, { fresh = false } = {}) {
     clearInterval(session?.suspensionTimer);
     if (session?.onResume) document.removeEventListener('resume', session.onResume);
     await context?.close().catch(() => {});
-    if (capture === session) { capture = undefined; captureEndedAt = Date.now(); }
+    if (session && capture === session) { capture = undefined; captureEndedAt = performance.now(); } // a refused microphone recorded nothing
     tabRequest?.then(outcome => outcome.stream?.getTracks().forEach(track => track.stop()));
     throw error;
   } finally { requestingMic = false; controls(); renderLive(lastSnapshot); }

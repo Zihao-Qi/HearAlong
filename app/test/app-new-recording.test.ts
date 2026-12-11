@@ -82,9 +82,10 @@ test('finishing a recording focuses the primary only when no field has focus', a
     const document = { body, activeElement: focused === 'body' ? body : focused === 'input' ? input : null, removeEventListener() {} };
     const session = { finished: false, context: { close: async () => {} } };
     const context = { capture: session, clearInterval() {}, document, stopLevel() {}, closeMini() {}, refreshStatus: async () => {},
-      controls() {}, focusRecordingButton() { primaryFocused = true; }, renderLive() {}, lastSnapshot: null, log() {} };
+      controls() {}, focusRecordingButton() { primaryFocused = true; }, renderLive() {}, lastSnapshot: null, log() {}, performance: { now: () => 5000 }, captureEndedAt: 0 };
     await runInNewContext(`${finish}\nfinishSession(capture);`, context);
     assert.equal(primaryFocused, focused !== 'input', focused);
+    assert.equal(context.captureEndedAt, 5000, 'a transcript snapshot asked before this moment predates the last audio');
     if (focused === 'input') { assert.equal(document.activeElement, input); assert.equal(input.value, 'Notes in progress'); }
   }
 });
