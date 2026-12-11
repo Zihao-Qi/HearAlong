@@ -19,6 +19,7 @@ let meetingId = store.get('meeting-id') || null;
 let status;
 let detail;
 let capture;
+let captureEndedAt = 0; // when this page's last recording ended: an older transcript snapshot predates its last audio
 let lastSnapshot;
 let requestingMic = false;
 let busy = false;
@@ -296,12 +297,14 @@ async function refreshSegments() {
   const savesBefore = mini.saves;
   try {
     const have = segmentsPoll.have(requested);
+    const askedAt = Date.now();
     // Local reads only (no model wait), but a long meeting still scans the full transcript. Allow 10 s,
     // including the JSON body, so a stalled poll releases the guard and cannot block page startup forever.
     const reply = await api(`/api/meetings/${requested}/segments${have ? `?have=${encodeURIComponent(have)}` : ''}`, { signal: AbortSignal.timeout(10000) });
     if (requested !== meetingId || generation !== selectionGeneration) { segmentsPoll.reset(); return; }
     const snapshot = segmentsPoll.merge(requested, reply);
     if (!snapshot) return; // a stale answer for another meeting
+    snapshot.askedAt = askedAt;
     lastSnapshot = snapshot;
     renderChecklist(); // a replay started or ended
     if (listen.opened) void refreshStatus();
@@ -552,6 +555,9 @@ function emptyTranscriptText(snapshot) {
   const meeting = status?.meetings.find(m => m.id === meetingId);
   const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
   if (!meeting || !audio || audio.coming || audio.failed || capture || requestingMic) return waiting;
+  // Asked before this page's recording ended, or before any audio arrived in a meeting that has been recorded (status can be newer
+  // than the transcript): its last audio may not be counted yet.
+  if (!(snapshot.askedAt >= captureEndedAt) || (!audio.pieces && meeting.recorded)) return waiting;
   const start = $('start');
   const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.innerText.replace(/\s+/g, ' ').trim() : null; // as shown: "Start" when narrow
   if (!audio.pieces && !meeting.recorded) {
@@ -560,11 +566,12 @@ function emptyTranscriptText(snapshot) {
   }
   return button && !meeting.replay ? `This recording was silent. Press ${button} to record more.` : 'This recording was silent.';
 }
-/** Redraws the empty transcript's line when the top bar changes between polls (a resize, a button disabled or relabelled). */
+/**
+ * Redraws the empty transcript's line when the top bar changes between polls (a resize, a button disabled or relabelled), through
+ * the transcript view, which waits while the pointer is down (a drag selecting the line).
+ */
 function refreshEmptyTranscript() {
-  const empty = $('transcript').querySelector(':scope > p.empty');
-  const text = empty && emptyTranscriptText(lastSnapshot);
-  if (empty && empty.textContent !== text) empty.textContent = text;
+  if ($('transcript').querySelector(':scope > p.empty') && lastSnapshot?.meetingId === meetingId) renderTranscript(lastSnapshot.segments ?? [], lastSnapshot);
 }
 function focusRecordingButton() {
   [$('start-new'), $('start')].find(button => !button.hidden && button.classList.contains('primary'))?.focus();
@@ -2632,7 +2639,7 @@ async function finishSession(session) {
   document.removeEventListener('resume', session.onResume);
   stopLevel();
   await session.context.close().catch(() => {});
-  if (capture === session) capture = undefined;
+  if (capture === session) { capture = undefined; captureEndedAt = Date.now(); }
   closeMini();
   await refreshStatus();
   controls();
@@ -2905,7 +2912,7 @@ async function startRecording(online, app = null, { fresh = false } = {}) {
     clearInterval(session?.suspensionTimer);
     if (session?.onResume) document.removeEventListener('resume', session.onResume);
     await context?.close().catch(() => {});
-    if (capture === session) capture = undefined;
+    if (capture === session) { capture = undefined; captureEndedAt = Date.now(); }
     tabRequest?.then(outcome => outcome.stream?.getTracks().forEach(track => track.stop()));
     throw error;
   } finally { requestingMic = false; controls(); renderLive(lastSnapshot); }

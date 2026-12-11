@@ -123,8 +123,8 @@ test('an empty transcript says what is happening and what to do next, never "no"
     const meeting = { id: 'm', recorded: true, replay: null, ...m };
     const b = { text: 'Continue', hidden: false, disabled: false, shown: true, ...button };
     const start = { innerText: b.text, hidden: b.hidden, disabled: b.disabled, getClientRects: () => (b.shown ? [{}] : []) };
-    const snapshot = { meetingId: snapshotFor ?? 'm', ...(audio === null ? {} : { audio: { pieces: 2, coming: false, failed: false, ...audio } }) };
-    const context = { $: (id: string) => (id === 'start' ? start : null), meetingId: 'm', capture: null, requestingMic: false,
+    const snapshot = { meetingId: snapshotFor ?? 'm', askedAt: 2000, ...(audio === null ? {} : { audio: { pieces: 2, coming: false, failed: false, ...audio } }) };
+    const context = { $: (id: string) => (id === 'start' ? start : null), meetingId: 'm', capture: null, requestingMic: false, captureEndedAt: 1000,
       status: { config: { available: available ?? true }, meetings: [meeting] }, snapshot, ...rest };
     return runInNewContext(`${fn}\nemptyTranscriptText(snapshot);`, context) as string;
   };
@@ -148,4 +148,7 @@ test('an empty transcript says what is happening and what to do next, never "no"
   assert.equal(say({ requestingMic: true }), waiting);
   assert.equal(say({ audio: null }), waiting, 'a snapshot without the audio field (lines exist)');
   assert.equal(say({ snapshotFor: 'other' }), waiting, "another meeting's snapshot");
+  // Just after Stop the transcript snapshot can predate the recording's last audio: keep waiting until one asked after it.
+  assert.equal(say({ captureEndedAt: 3000 }), waiting, 'snapshot asked before this page stopped recording');
+  assert.equal(say({ audio: { pieces: 0 } }), waiting, 'status says recorded, the snapshot has no audio yet');
 });

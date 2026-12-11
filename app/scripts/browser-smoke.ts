@@ -1,7 +1,7 @@
 import { piPackages } from './check-env.ts';
 import { testBrowser } from './test-browser.ts';
 import { checkAudio } from './check-audio.ts';
-import { chromium } from 'playwright-core';
+import { chromium, type Route } from 'playwright-core';
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -152,6 +152,13 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
   };
   const recordingScreens = async (kind: 'recorded' | 'empty' | 'none') => {
+    // In the empty meeting, transcript polls are held, so only the resize itself can change the line naming the button.
+    const held: Route[] = [];
+    const hold = (route: Route) => { held.push(route); };
+    if (kind === 'empty') {
+      await page.locator('#transcript > p.empty', { hasText: 'Ready to record.' }).waitFor();
+      await page.route('**/segments*', hold);
+    }
     for (const width of [1280, 640, 600, 440]) {
       await page.setViewportSize({ width, height: 900 });
       const compact = width < 900;
@@ -174,7 +181,7 @@ try {
       if (kind === 'empty') {
         // The empty transcript names the button as shown at this width, right after the resize (not on the next poll).
         const hint = `Ready to record. Press ${compact ? 'Start' : 'Start recording'} to begin.`;
-        assert.ok(await page.waitForFunction(text => document.querySelector('#transcript > p.empty')?.textContent === text, hint, { timeout: 500 }).then(() => true, () => false),
+        assert.ok(await page.waitForFunction(text => document.querySelector('#transcript > p.empty')?.textContent === text, hint, { timeout: 2000 }).then(() => true, () => false),
           `${width}: ${await page.locator('#transcript > p.empty').textContent()}`);
       }
       const height = await page.locator(kind === 'empty' ? '#start' : '#start-new').evaluate(n => n.getBoundingClientRect().height);
@@ -232,6 +239,10 @@ try {
         await page.screenshot({ path: join(outDir, `recording-new-menu-${width}.png`) });
         await page.keyboard.press('Escape');
       }
+    }
+    if (kind === 'empty') {
+      await page.unroute('**/segments*', hold);
+      for (const route of held.splice(0)) await route.continue().catch(() => {});
     }
     await page.setViewportSize({ width: 900, height: 900 });
     // Measure the wide layout at the 900 px threshold: left and right clusters share one row.
