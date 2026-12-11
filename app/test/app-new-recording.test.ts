@@ -122,7 +122,7 @@ test('an empty transcript says what is happening and what to do next, never "no"
     const { meeting: m, audio, snapshotFor, available, button, ...rest } = over;
     const meeting = { id: 'm', recorded: true, replay: null, ...m };
     const b = { text: 'Continue', hidden: false, disabled: false, shown: true, ...button };
-    const start = { textContent: b.text, hidden: b.hidden, disabled: b.disabled, getClientRects: () => (b.shown ? [{}] : []) };
+    const start = { innerText: b.text, hidden: b.hidden, disabled: b.disabled, getClientRects: () => (b.shown ? [{}] : []) };
     const snapshot = { meetingId: snapshotFor ?? 'm', ...(audio === null ? {} : { audio: { pieces: 2, coming: false, failed: false, ...audio } }) };
     const context = { $: (id: string) => (id === 'start' ? start : null), meetingId: 'm', capture: null, requestingMic: false,
       status: { config: { available: available ?? true }, meetings: [meeting] }, snapshot, ...rest };
@@ -132,6 +132,7 @@ test('an empty transcript says what is happening and what to do next, never "no"
   assert.equal(say(), `${silent} Press Continue to record more.`);
   const fresh = { meeting: { recorded: false }, audio: { pieces: 0 }, button: { text: 'Start\u00a0recording' } };
   assert.equal(say(fresh), 'Ready to record. Press Start recording to begin.');
+  assert.equal(say({ ...fresh, button: { text: 'Start' } }), 'Ready to record. Press Start to begin.', 'narrow: the label as shown');
   assert.equal(say({ ...fresh, available: false, button: { text: 'Start recording', disabled: true } }), 'Set up speech in Settings to record.');
   assert.equal(say({ ...fresh, button: { text: 'Start recording', disabled: true } }), 'Ready to record.', 'busy: Start disabled for now');
   // The step names the button the user sees: never a hidden, disabled or tucked-away one.

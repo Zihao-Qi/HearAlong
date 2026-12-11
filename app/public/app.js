@@ -553,12 +553,18 @@ function emptyTranscriptText(snapshot) {
   const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
   if (!meeting || !audio || audio.coming || audio.failed || capture || requestingMic) return waiting;
   const start = $('start');
-  const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.textContent.replace(/\s+/g, ' ').trim() : null;
+  const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.innerText.replace(/\s+/g, ' ').trim() : null; // as shown: "Start" when narrow
   if (!audio.pieces && !meeting.recorded) {
     if (!status.config?.available) return 'Set up speech in Settings to record.';
     return button ? `Ready to record. Press ${button} to begin.` : 'Ready to record.';
   }
   return button && !meeting.replay ? `This recording was silent. Press ${button} to record more.` : 'This recording was silent.';
+}
+/** Redraws the empty transcript's line when the top bar changes between polls (a resize, a button disabled or relabelled). */
+function refreshEmptyTranscript() {
+  const empty = $('transcript').querySelector(':scope > p.empty');
+  const text = empty && emptyTranscriptText(lastSnapshot);
+  if (empty && empty.textContent !== text) empty.textContent = text;
 }
 function focusRecordingButton() {
   [$('start-new'), $('start')].find(button => !button.hidden && button.classList.contains('primary'))?.focus();
@@ -3132,6 +3138,7 @@ function syncTopbarMore(previouslyFocused = null) {
       }
     }
   }
+  refreshEmptyTranscript(); // the button the empty transcript names may have moved, changed or been disabled
 }
 if (typeof ResizeObserver !== 'undefined') {
   const bar = document.querySelector('.topbar');

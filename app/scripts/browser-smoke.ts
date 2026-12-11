@@ -171,6 +171,12 @@ try {
       if (kind !== 'empty') {
         assert.equal((await page.locator('#start-new').innerText()).replace(/\s+/g, ' ').trim(), compact ? 'New' : 'New recording');
       }
+      if (kind === 'empty') {
+        // The empty transcript names the button as shown at this width, right after the resize (not on the next poll).
+        const hint = `Ready to record. Press ${compact ? 'Start' : 'Start recording'} to begin.`;
+        assert.ok(await page.waitForFunction(text => document.querySelector('#transcript > p.empty')?.textContent === text, hint, { timeout: 500 }).then(() => true, () => false),
+          `${width}: ${await page.locator('#transcript > p.empty').textContent()}`);
+      }
       const height = await page.locator(kind === 'empty' ? '#start' : '#start-new').evaluate(n => n.getBoundingClientRect().height);
       assert.equal(height, compact ? 44 : 40);
       assert.equal(await page.locator('#meeting-button').evaluate(n => n.getBoundingClientRect().height), height, `${width}: meeting control height`);
