@@ -26,7 +26,7 @@ let glossaryOwner = null; // the meeting whose glossary is open in the editor
 let selectionGeneration = 0;
 let statusSequence = 0;
 const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => listen.open(ms), changed: updateJump,
-  emptyText: () => emptyTranscriptText() });
+  emptyText: snapshot => emptyTranscriptText(snapshot) });
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
   request: api, hear: ms => view.hear(ms) });
@@ -541,16 +541,20 @@ function selectMeeting(id) {
   void refreshDetail();
 }
 
-/** The transcript's text while it has no lines: what is happening, then what to do, in the buttons' own words (never a "no"). */
-function emptyTranscriptText() {
+/**
+ * The transcript's text while it has no lines: what is happening, then what to do, in the buttons' own words (never a "no").
+ * Read from the same transcript snapshot it is drawn with, so a Stop's last audio still counts as coming.
+ */
+function emptyTranscriptText(snapshot) {
   if (!meetingId) return 'Start a new recording, or replay a recording from the meeting menu (top left).';
   const waiting = 'Waiting for transcribed speech…';
   const meeting = status?.meetings.find(m => m.id === meetingId);
-  if (!meeting || meeting.replay || capture || requestingMic || status.recordingAnywhere) return waiting;
-  if (!meeting.recorded) return 'Ready to record. Press Start recording to begin.';
-  // Silent: every piece of audio is transcribed (none waiting or failed) and none had speech.
-  const chunks = detail?.meeting?.id === meetingId ? detail.chunks : null;
-  return chunks?.length && chunks.every(c => c.status === 'completed') ? 'This recording was silent. Press Continue to record more.' : waiting;
+  const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
+  if (!meeting || !audio || audio.coming || audio.failed || capture || requestingMic) return waiting;
+  const speech = Boolean(status.config?.available); // without it Start and Continue are disabled
+  if (!audio.pieces && !meeting.recorded) return speech ? 'Ready to record. Press Start recording to begin.' : 'Set up speech in Settings to record.';
+  if (meeting.replay || !speech) return 'This recording was silent.';
+  return 'This recording was silent. Press Continue to record more.';
 }
 function focusRecordingButton() {
   [$('start-new'), $('start')].find(button => !button.hidden && button.classList.contains('primary'))?.focus();

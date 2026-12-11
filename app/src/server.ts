@@ -1374,6 +1374,11 @@ export async function startServer(options: {
             })(),
             // Online meetings: speaker per line ("Me"/"Them", or null for unlabelled audio) and per draft source, in one fixed order.
             labelled,
+            // While the transcript is empty, what its pane should say: whether the meeting has audio, and whether more text can still come.
+            ...(visible.length ? {} : (() => {
+              const chunks = appStore.chunks(meetingId);
+              return { audio: { pieces: chunks.length, coming: stillComing(meetingId), failed: chunks.some(c => c.status === 'failed') } };
+            })()),
             ...delta,
             correction: { enabled: Boolean(corrector) && (options.quick !== undefined || ai.mode() !== 'off'), canBuild, glossary: glossary ? { version: glossary.version, origin: glossary.origin, terms: glossary.terms.length } : null,
               building: building.get(projects.scope(meetingId).glossaryScope) ?? null, state: corrector?.state(meetingId) ?? null },

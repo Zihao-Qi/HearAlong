@@ -116,22 +116,25 @@ test('a replay meeting is created with its default name marked as the app\'s, so
 });
 
 test('an empty transcript says what is happening and what to do next, never "no"', () => {
-  const fn = code.slice(code.indexOf('function emptyTranscriptText()'), code.indexOf('function focusRecordingButton()'));
-  const say = (over: Record<string, unknown>) => {
-    const meeting = { id: 'm', recorded: true, replay: null, ...(over.meeting as object) };
-    const context = { meetingId: 'm', capture: null, requestingMic: false, status: { recordingAnywhere: false, meetings: [meeting] },
-      detail: { meeting: { id: 'm' }, chunks: [{ status: 'completed' }, { status: 'completed' }] }, ...over };
-    return runInNewContext(`${fn}\nemptyTranscriptText();`, context) as string;
+  const fn = code.slice(code.indexOf('function emptyTranscriptText('), code.indexOf('function focusRecordingButton()'));
+  const say = (over: { meeting?: object; audio?: object | null; snapshotFor?: string; available?: boolean; [k: string]: unknown } = {}) => {
+    const { meeting: m, audio, snapshotFor, available, ...rest } = over;
+    const meeting = { id: 'm', recorded: true, replay: null, ...m };
+    const snapshot = { meetingId: snapshotFor ?? 'm', ...(audio === null ? {} : { audio: { pieces: 2, coming: false, failed: false, ...audio } }) };
+    const context = { meetingId: 'm', capture: null, requestingMic: false, status: { config: { available: available ?? true }, meetings: [meeting] }, snapshot, ...rest };
+    return runInNewContext(`${fn}\nemptyTranscriptText(snapshot);`, context) as string;
   };
   const waiting = 'Waiting for transcribed speech…', silent = 'This recording was silent. Press Continue to record more.';
-  assert.equal(say({}), silent);
-  assert.equal(say({ meeting: { recorded: false } }), 'Ready to record. Press Start recording to begin.');
+  assert.equal(say(), silent);
+  assert.equal(say({ meeting: { recorded: false }, audio: { pieces: 0 } }), 'Ready to record. Press Start recording to begin.');
+  assert.equal(say({ meeting: { recorded: false }, audio: { pieces: 0 }, available: false }), 'Set up speech in Settings to record.', 'Start is disabled');
+  assert.equal(say({ available: false }), 'This recording was silent.', 'Continue is disabled');
+  assert.equal(say({ meeting: { replay: 'file.wav' } }), 'This recording was silent.', 'a finished replay has no Continue');
   assert.equal(say({ meetingId: null }), 'Start a new recording, or replay a recording from the meeting menu (top left).');
+  assert.equal(say({ audio: { coming: true } }), waiting, 'recording, receiving, queued or running audio, or a replay playing');
+  assert.equal(say({ audio: { failed: true } }), waiting, 'a failed piece can be retried');
   assert.equal(say({ capture: {} }), waiting, 'recording here');
   assert.equal(say({ requestingMic: true }), waiting);
-  assert.equal(say({ status: { recordingAnywhere: true, meetings: [{ id: 'm', recorded: true }] } }), waiting, 'recording elsewhere');
-  assert.equal(say({ meeting: { replay: 'file.wav' } }), waiting);
-  for (const pending of ['queued', 'running', 'failed']) assert.equal(say({ detail: { meeting: { id: 'm' }, chunks: [{ status: 'completed' }, { status: pending }] } }), waiting, pending);
-  assert.equal(say({ detail: { meeting: { id: 'other' }, chunks: [{ status: 'completed' }] } }), waiting, "another meeting's detail");
-  assert.equal(say({ detail: undefined }), waiting, 'detail not loaded yet');
+  assert.equal(say({ audio: null }), waiting, 'a snapshot without the audio field (lines exist, or an older server)');
+  assert.equal(say({ snapshotFor: 'other' }), waiting, "another meeting's snapshot");
 });

@@ -391,6 +391,18 @@ try {
   assert.equal(await page.locator('#start-new').isVisible(), false);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: join(outDir, 'recording-active-1280.png') });
+  // While recording, Stop takes New recording's place and Add online call takes Continue's; the ⋯ menu (Mini view below 620 px)
+  // and Settings come after them, so the two recording slots stay side by side at every width.
+  const topbarOrder = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.topbar-right > *')]
+    .flatMap(n => n.matches('button') ? [n] : [...n.querySelectorAll<HTMLElement>(':scope > button')])
+    .filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').sort((x, y) => x.getBoundingClientRect().x - y.getBoundingClientRect().x).map(n => n.id));
+  const mini = await page.locator('#mini-view').isVisible();
+  assert.deepEqual(await topbarOrder(), [...(mini ? ['mini-view'] : []), 'stop', 'add-tab', 'open-system'], 'recording order at 1280');
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForFunction(() => document.body.classList.contains('topbar-narrow') && !document.body.classList.contains('topbar-tiny'));
+  await page.waitForFunction(mini => document.getElementById('topbar-more-wrap')!.hidden === !mini, mini);
+  assert.deepEqual(await topbarOrder(), ['stop', 'add-tab', ...(mini ? ['topbar-more'] : []), 'open-system'], 'recording order at 600');
+  await page.setViewportSize({ width: 1280, height: 900 });
   // Narrow (< 480 px) while recording: visible "Rec" chip with full status for assistive tech, plus Add online call and Mini view in ⋯.
   let miniOpened = false;
   await page.route('**/api/live/apps', route => route.fulfill({ json: { available: true, apps: [{ id: 'fictional.call.one', name: 'Fictional Call One' }] } }));
