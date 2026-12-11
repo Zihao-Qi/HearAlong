@@ -7,7 +7,7 @@ const stamp = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:$
 
 /** One player owned by the selected meeting, never shared with capture or the mini view. */
 export function createListenPlayer(pane, { owner, recording, request, hear }) {
-  let bar, audio, toggle, position, clock, speed, resize, generation = 0, controller, targetMs = 0;
+  let bar, audio, toggle, position, clock, speed, resize, generation = 0, controller, targetMs = 0, recordingRemovedAt;
   const button = (id, label, text) => {
     const b = document.createElement('button'); b.id = id; b.type = 'button'; b.setAttribute('aria-label', label); b.textContent = text; return b;
   };
@@ -80,6 +80,7 @@ export function createListenPlayer(pane, { owner, recording, request, hear }) {
       const result = await metadata(id, controller.signal);
       if (token !== generation || owner() !== id) return;
       if (!result.ok) { unavailable(result.data); return; }
+      recordingRemovedAt = result.data.recordingRemovedAt;
       const end = shell();
       toggle = button('listen-toggle', 'Play', ''); toggle.onclick = () => {
         if (!audio.paused) audio.pause(); else { if (audio.ended || audio.currentTime >= audio.duration) audio.currentTime = 0; play(); } sync();
@@ -101,5 +102,9 @@ export function createListenPlayer(pane, { owner, recording, request, hear }) {
     } catch (error) { if (token === generation && error.name !== 'AbortError') message('Couldn’t play this meeting’s audio. Try again.'); }
   }
   return { open, close, get opened() { return Boolean(bar); }, recording: active => { if (active && bar) message(recordingText); },
-    meeting: meeting => { if (bar && meeting?.id === owner() && meeting.audioRemovedAt != null) message(recording() ? recordingText : deletedText(meeting.audioRemovedAfter)); } };
+    meeting: (meeting, retainedImport) => {
+      if (!bar || meeting?.id !== owner() || meeting.audioRemovedAt == null) return;
+      if (!retainedImport) message(recording() ? recordingText : deletedText(meeting.audioRemovedAfter));
+      else if (audio && recordingRemovedAt !== meeting.audioRemovedAt) message('Recorded audio was removed. Select a timestamp to listen to the remaining imported audio.');
+    } };
 }

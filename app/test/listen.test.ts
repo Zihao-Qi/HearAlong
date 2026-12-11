@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { startServer } from '../src/server.ts';
 import { runBinary } from '../src/audio.ts';
+import { AUDIO_RETENTION } from '../src/audio-retention.ts';
 import { dashboardSetup } from './helpers/dashboard-setup.ts';
 
 const pcm = (seconds: number, value: number, rate = 16000) => Buffer.from(new Float32Array(seconds * rate).fill(value).buffer);
@@ -59,6 +60,41 @@ test('listen WAV endpoint with fictional multi-source audio', async t => {
       const full = Buffer.from(await (await fetch(importUrl, { headers })).arrayBuffer());
       const slice = await fetch(importUrl, { headers: { ...headers, Range: 'bytes=640037-672001' } });
       assert.deepEqual(Buffer.from(await slice.arrayBuffer()), full.subarray(640037, 672002));
+    });
+    await t.test('import-only audio remains playable after retention finds no owned recording files', async () => {
+      const imported = app.store.createMeeting('Imported tones');
+      const path = join(directory, 'import-only.wav'); await writeFile(path, wav);
+      app.store.addMedia(imported.id, path, 7);
+      for (const c of app.store.chunks(imported.id)) app.store.completeChunk(c.id, recognition);
+      await app.audioRetention.run(); assert.equal(app.store.meeting(imported.id).audioEmpty, 1);
+      const url = `${app.url}/api/meetings/${imported.id}/audio`;
+      const metadata = await fetch(`${url}?metadata=1`, { headers });
+      assert.equal(metadata.status, 200); assert.deepEqual(await metadata.json(), { seconds: 7 });
+      const response = await fetch(url, { headers: { ...headers, Range: 'bytes=32044-32045' } });
+      assert.equal(response.status, 206);
+      assert.ok(Math.abs(Buffer.from(await response.arrayBuffer()).readInt16LE() - wav.readInt16LE(32044)) <= 1);
+    });
+    await t.test('mixed meetings retain playable imports and silent recording positions after expiry', async () => {
+      const mixed = app.store.createMeeting('Mixed retention');
+      const prefix = await app.store.addPcm(mixed.id, 'mic:prefix', 0, 0, 16000, pcm(1, .5));
+      app.store.completeChunk(prefix.id, recognition);
+      const path = join(directory, 'retained-import.wav'); await writeFile(path, wav);
+      app.store.addMedia(mixed.id, path, 7);
+      for (const c of app.store.chunks(mixed.id)) app.store.completeChunk(c.id, recognition);
+      app.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, mixed.id);
+      await app.audioRetention.run();
+      const removedAt = app.store.meeting(mixed.id).audioRemovedAt; assert.ok(removedAt);
+      assert.equal(app.store.chunk(prefix.id)!.path, '');
+      const url = `${app.url}/api/meetings/${mixed.id}/audio`;
+      const metadata = await fetch(`${url}?metadata=1`, { headers });
+      assert.equal(metadata.status, 200);
+      assert.deepEqual(await metadata.json(), { seconds: 8, recordingRemovedAt: removedAt });
+      const detail = await (await fetch(`${app.url}/api/meetings/${mixed.id}`, { headers })).json();
+      assert.equal(detail.retainedImport, true);
+      const response = await fetch(url, { headers });
+      assert.equal(response.status, 200); const remaining = Buffer.from(await response.arrayBuffer());
+      assert.equal(remaining.readInt16LE(44 + 16000), 0, 'removed recording is silent');
+      assert.ok(Math.abs(remaining.readInt16LE(44 + 32000 + 16000) - wav.readInt16LE(44 + 16000)) <= 1);
     });
     await t.test('deleted setting survives in 410', async () => {
       app.store.db.prepare('UPDATE meetings SET audioRemovedAt=1, audioRemovedAfter=? WHERE id=?').run('1 week', m.id);
