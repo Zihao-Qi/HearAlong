@@ -542,8 +542,9 @@ function selectMeeting(id) {
 }
 
 /**
- * The transcript's text while it has no lines: what is happening, then what to do, in the buttons' own words (never a "no").
- * Read from the same transcript snapshot it is drawn with, so a Stop's last audio still counts as coming.
+ * The transcript's text while it has no lines: what is happening, then what to do (never a "no").
+ * The state comes from the same transcript snapshot it is drawn with, so a Stop's last audio still counts as coming; the step
+ * names the top bar's own button only while it is shown and usable (not disabled, not tucked into ⋯), in its own words.
  */
 function emptyTranscriptText(snapshot) {
   if (!meetingId) return 'Start a new recording, or replay a recording from the meeting menu (top left).';
@@ -551,10 +552,13 @@ function emptyTranscriptText(snapshot) {
   const meeting = status?.meetings.find(m => m.id === meetingId);
   const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
   if (!meeting || !audio || audio.coming || audio.failed || capture || requestingMic) return waiting;
-  const speech = Boolean(status.config?.available); // without it Start and Continue are disabled
-  if (!audio.pieces && !meeting.recorded) return speech ? 'Ready to record. Press Start recording to begin.' : 'Set up speech in Settings to record.';
-  if (meeting.replay || !speech) return 'This recording was silent.';
-  return 'This recording was silent. Press Continue to record more.';
+  const start = $('start');
+  const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.textContent.replace(/\s+/g, ' ').trim() : null;
+  if (!audio.pieces && !meeting.recorded) {
+    if (!status.config?.available) return 'Set up speech in Settings to record.';
+    return button ? `Ready to record. Press ${button} to begin.` : 'Ready to record.';
+  }
+  return button && !meeting.replay ? `This recording was silent. Press ${button} to record more.` : 'This recording was silent.';
 }
 function focusRecordingButton() {
   [$('start-new'), $('start')].find(button => !button.hidden && button.classList.contains('primary'))?.focus();

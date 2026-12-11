@@ -14,12 +14,17 @@ test('an empty transcript snapshot says whether the meeting has audio and whethe
   const app = await startServer({ directory, port: 0, quick: null, heavy: null, recognizer: { async transcribe() { await gate; return result(''); }, close() {} } });
   try {
     const cookie = (await fetch(app.url)).headers.get('set-cookie')!.split(';')[0];
-    const audio = async (id: string) => (await (await fetch(`${app.url}/api/meetings/${id}/segments`, { headers: { Cookie: cookie } })).json()).audio;
+    const snapshot = async (id: string) => {
+      const response = await fetch(`${app.url}/api/meetings/${id}/segments`, { headers: { Cookie: cookie } });
+      assert.equal(response.status, 200);
+      return await response.json() as { audio?: { pieces: number; coming: boolean; failed: boolean }; segments?: unknown[] };
+    };
+    const audio = async (id: string) => (await snapshot(id)).audio;
     const empty = app.store.createMeeting('Not recorded');
     assert.deepEqual(await audio(empty.id), { pieces: 0, coming: false, failed: false });
     const silent = app.store.createMeeting('Silent');
     const first = await app.store.addPcm(silent.id, 'mic:t', 0, 0, 16000, Buffer.alloc(64000));
-    assert.equal((await audio(silent.id)).coming, true, 'a queued or running piece may still bring text');
+    assert.equal((await audio(silent.id))?.coming, true, 'a queued or running piece may still bring text');
     app.store.completeChunk(first.id, result('') as never);
     assert.deepEqual(await audio(silent.id), { pieces: 1, coming: false, failed: false }, 'transcribed, no speech: silent');
     const second = await app.store.addPcm(silent.id, 'mic:t', 1, 30_000, 16000, Buffer.alloc(64000));
@@ -27,6 +32,8 @@ test('an empty transcript snapshot says whether the meeting has audio and whethe
     assert.deepEqual(await audio(silent.id), { pieces: 2, coming: false, failed: true });
     const spoken = app.store.createMeeting('Spoken');
     app.store.completeChunk((await app.store.addPcm(spoken.id, 'mic:t', 0, 0, 16000, Buffer.alloc(64000))).id, result('A line of speech.') as never);
-    assert.equal(await audio(spoken.id), undefined, 'with lines, the field is left out (no extra work on every poll)');
+    const lines = await snapshot(spoken.id);
+    assert.equal(lines.segments?.length, 1);
+    assert.equal(lines.audio, undefined, 'with lines, the field is left out (no extra work on every poll)');
   } finally { release(); await app.close(); await rm(directory, { recursive: true, force: true }); }
 });

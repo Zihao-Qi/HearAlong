@@ -23,7 +23,7 @@ import { ApiKeys, Keychain } from './setup/api-keys.ts';
 import { probeDuration, CHUNK_SECONDS } from './audio.ts';
 import { serveMeetingAudio } from './listen.ts';
 import { AudioRetention, isAudioRetention, type AudioRetentionSetting } from './audio-retention.ts';
-import { MeetingStore, type Mode } from './store.ts';
+import { MeetingStore, type Chunk, type Mode } from './store.ts';
 import { finishPendingMeetingDeletions } from './delete-meeting.ts';
 import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
@@ -522,10 +522,10 @@ export async function startServer(options: {
     const importing = new Set<string>();
     const isRecording = (meetingId: string) => Boolean(appStoreRef.heldFrames(meetingId).length
       || (recording.get(meetingId)?.size && clock() - (lastPcmAt.get(meetingId) ?? 0) < 60_000));
-    const stillComing = (meetingId: string) => {
+    const stillComing = (meetingId: string, chunks?: Chunk[]) => {
       const replay = appStoreRef.replay(meetingId);
       return receivingPcm.has(meetingId) || isRecording(meetingId) || Boolean(replay && appStoreRef.replayPositionMs(replay, clock()) < replay.durationMs)
-        || appStoreRef.chunks(meetingId).some(c => c.status === 'queued' || c.status === 'running');
+        || (chunks ?? appStoreRef.chunks(meetingId)).some(c => c.status === 'queued' || c.status === 'running');
     };
     // Explorations (M7b): the plan pass and Explore further, one at a time across the app, after any recording or replay and
     // after the meeting's own notes, memory update and actions. What a run computes comes with its request; this is its runtime.
@@ -1376,8 +1376,8 @@ export async function startServer(options: {
             labelled,
             // While the transcript is empty, what its pane should say: whether the meeting has audio, and whether more text can still come.
             ...(visible.length ? {} : (() => {
-              const chunks = appStore.chunks(meetingId);
-              return { audio: { pieces: chunks.length, coming: stillComing(meetingId), failed: chunks.some(c => c.status === 'failed') } };
+              const chunks = appStore.chunks(meetingId); // read once; an import still uploading or probing has no pieces yet
+              return { audio: { pieces: chunks.length, coming: importing.has(meetingId) || stillComing(meetingId, chunks), failed: chunks.some(c => c.status === 'failed') } };
             })()),
             ...delta,
             correction: { enabled: Boolean(corrector) && (options.quick !== undefined || ai.mode() !== 'off'), canBuild, glossary: glossary ? { version: glossary.version, origin: glossary.origin, terms: glossary.terms.length } : null,
