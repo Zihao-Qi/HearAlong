@@ -251,7 +251,8 @@ try {
     const page = await context.newPage();
     try {
       await page.goto(app.url);
-      await page.locator('#transcript .empty', { hasText: 'Waiting for transcribed speech' }).waitFor({ timeout: 10_000 });
+      // Its transcript says so, with the next step (not "Waiting for transcribed speech…": nothing more is coming).
+      await page.locator('#transcript .empty', { hasText: 'This recording was silent. Press Continue to record more.' }).waitFor({ timeout: 10_000 });
       await page.waitForTimeout(3500); // past one poll
       check('silent recording: no after-meeting list', await page.locator('#after-meeting').isHidden());
     } catch (error) {

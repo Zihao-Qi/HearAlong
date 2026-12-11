@@ -109,7 +109,7 @@ try {
     assert.equal(await page.locator('#start-new').isDisabled(), playing);
     assert.equal(await page.locator('#start').isDisabled(), startDisabled);
     if (showStart) {
-      assert.equal(await page.locator('#start').textContent(), `${kind === 'recorded' ? 'Continue' : 'Start'}\u00a0recording`);
+      assert.equal(await page.locator('#start').textContent(), kind === 'recorded' ? 'Continue' : 'Start\u00a0recording');
       assert.equal(await page.locator('#start').getAttribute('class'), kind === 'recorded' ? 'button' : 'button primary');
       assert.equal(await page.locator('#start').getAttribute('title'), kind === 'recorded' ? 'Record more in this meeting' : 'Record in this meeting');
     }
@@ -166,7 +166,7 @@ try {
       { compact, narrow, tiny, expectMore });
       await recordingButtons(kind);
       if (kind !== 'none' && !(kind === 'recorded' && tiny)) {
-        assert.equal((await page.locator('#start').innerText()).replace(/\s+/g, ' ').trim(), compact ? kind === 'recorded' ? 'Continue' : 'Start' : `${kind === 'recorded' ? 'Continue' : 'Start'} recording`);
+        assert.equal((await page.locator('#start').innerText()).replace(/\s+/g, ' ').trim(), kind === 'recorded' ? 'Continue' : compact ? 'Start' : 'Start recording');
       }
       if (kind !== 'empty') {
         assert.equal((await page.locator('#start-new').innerText()).replace(/\s+/g, ' ').trim(), compact ? 'New' : 'New recording');
@@ -175,14 +175,16 @@ try {
       assert.equal(height, compact ? 44 : 40);
       assert.equal(await page.locator('#meeting-button').evaluate(n => n.getBoundingClientRect().height), height, `${width}: meeting control height`);
       assert.equal(Math.round(await page.locator('.topbar').evaluate(n => n.getBoundingClientRect().height)), 61, `${width}: fixed 61 px top bar`);
-      const firstRightSelector = kind === 'recorded' ? (tiny ? '#topbar-more' : '#start') : kind === 'empty' ? '#start' : '#start-new';
+      const firstRightSelector = kind === 'empty' ? '#start' : '#start-new'; // New recording comes first
       const meetingBox = (await page.locator('#meeting-button').boundingBox())!, firstRightBox = (await page.locator(firstRightSelector).boundingBox())!;
       assert.ok(meetingBox.x + meetingBox.width < firstRightBox.x, `${width}: meeting button and right-hand controls do not overlap`);
       if (kind === 'recorded') {
-        const leftControl = firstRightBox, fresh = (await page.locator('#start-new').boundingBox())!, settings = (await page.locator('#open-system').boundingBox())!;
-        assert.equal(Math.round(fresh.x - leftControl.x - leftControl.width), compact ? 8 : 10);
-        assert.equal(Math.round(settings.x - fresh.x - fresh.width), compact ? 8 : 10);
-        if (tiny) assert.equal(Math.round(leftControl.height), 44, `${width}: #topbar-more is 44 px tall`);
+        // New recording, then Continue (in ⋯ below 480 px), then Settings as the gear alone.
+        const fresh = firstRightBox, second = (await page.locator(tiny ? '#topbar-more' : '#start').boundingBox())!, settings = (await page.locator('#open-system').boundingBox())!;
+        assert.equal(Math.round(second.x - fresh.x - fresh.width), compact ? 8 : 10);
+        assert.equal(Math.round(settings.x - second.x - second.width), compact ? 8 : 10);
+        assert.equal(Math.round(settings.width), compact ? 44 : 40, `${width}: Settings is the gear alone, a square`);
+        if (tiny) assert.equal(Math.round(second.height), 44, `${width}: #topbar-more is 44 px tall`);
       }
       if (compact) {
         // One row: the meeting at the left, fixed-slot actions and Settings at the right (Tab order),

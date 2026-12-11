@@ -19,7 +19,7 @@ test('recording controls distinguish recorded, empty, absent and replay meetings
     assert.equal($('start-new').hidden, kind === 'empty', kind);
     assert.equal($('start-new').disabled, unavailable, 'another page recording adds no lock, as for Start');
     assert.equal($('start').disabled, unavailable || kind === 'none');
-    assert.equal($('start').innerHTML, `${kind === 'recorded' ? 'Continue' : 'Start'}<span class="wide-only">&nbsp;recording</span>`);
+    assert.equal($('start').innerHTML, kind === 'recorded' ? 'Continue' : 'Start<span class="wide-only">&nbsp;recording</span>');
     assert.equal($('start').className, kind === 'recorded' ? 'button' : 'button primary');
     for (const lock of ['busy', 'requestingMic', 'quitting', 'replay']) {
       const locked = { ...context, busy: lock === 'busy', requestingMic: lock === 'requestingMic', quitView: { seen: lock === 'quitting' }, lastSnapshot: { meetingId: meeting?.id, replay: lock === 'replay' ? { positionMs: 0, durationMs: 1000 } : null } };
@@ -113,4 +113,25 @@ test('a replay meeting is created with its default name marked as the app\'s, so
   runInNewContext(handler, context);
   await nodes.replay.onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(posts[0])), ['/api/meetings', { title: 'lantern-club.m4a (replay)', autoTitle: true, projectId: 'project-1' }]);
+});
+
+test('an empty transcript says what is happening and what to do next, never "no"', () => {
+  const fn = code.slice(code.indexOf('function emptyTranscriptText()'), code.indexOf('function focusRecordingButton()'));
+  const say = (over: Record<string, unknown>) => {
+    const meeting = { id: 'm', recorded: true, replay: null, ...(over.meeting as object) };
+    const context = { meetingId: 'm', capture: null, requestingMic: false, status: { recordingAnywhere: false, meetings: [meeting] },
+      detail: { meeting: { id: 'm' }, chunks: [{ status: 'completed' }, { status: 'completed' }] }, ...over };
+    return runInNewContext(`${fn}\nemptyTranscriptText();`, context) as string;
+  };
+  const waiting = 'Waiting for transcribed speech…', silent = 'This recording was silent. Press Continue to record more.';
+  assert.equal(say({}), silent);
+  assert.equal(say({ meeting: { recorded: false } }), 'Ready to record. Press Start recording to begin.');
+  assert.equal(say({ meetingId: null }), 'Start a new recording, or replay a recording from the meeting menu (top left).');
+  assert.equal(say({ capture: {} }), waiting, 'recording here');
+  assert.equal(say({ requestingMic: true }), waiting);
+  assert.equal(say({ status: { recordingAnywhere: true, meetings: [{ id: 'm', recorded: true }] } }), waiting, 'recording elsewhere');
+  assert.equal(say({ meeting: { replay: 'file.wav' } }), waiting);
+  for (const pending of ['queued', 'running', 'failed']) assert.equal(say({ detail: { meeting: { id: 'm' }, chunks: [{ status: 'completed' }, { status: pending }] } }), waiting, pending);
+  assert.equal(say({ detail: { meeting: { id: 'other' }, chunks: [{ status: 'completed' }] } }), waiting, "another meeting's detail");
+  assert.equal(say({ detail: undefined }), waiting, 'detail not loaded yet');
 });

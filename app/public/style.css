@@ -5,8 +5,8 @@
   --topbar-pad-x: 20px;
   --topbar-controls-gap: 10px;
   --topbar-button-height: 40px;
-  --slot1-w: 148px;
-  --slot2-w: 122px;
+  --slot1-w: 122px;
+  --slot2-w: 122px; /* Continue ↔ Add online call (103 px): the same width as New recording */
   --meeting-button-pad-x: 10px;
   --meeting-button-border: 1px;
   --ground: #F4F6F9;
@@ -44,8 +44,8 @@ a { color: var(--accent); } a:hover { color: var(--accent-ink); }
 .topbar-left { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .topbar-right { display: flex; flex: 0 0 auto; flex-wrap: nowrap; align-items: center; gap: var(--topbar-controls-gap); }
 .topbar .button { padding: 0 10px; white-space: nowrap; }
-#start:not(.primary), #add-tab { width: var(--slot1-w); flex: none; }
-#start.primary, #start-new, #stop { width: var(--slot2-w); flex: none; }
+#start.primary, #start-new, #stop { width: var(--slot1-w); flex: none; }
+#start:not(.primary), #add-tab { width: var(--slot2-w); flex: none; }
 .more-button { flex: none; min-width: 44px; width: 44px; min-height: 44px; padding: 0; }
 #topbar-more-menu { left: auto; right: 0; width: 220px; }
 #connection:empty { display: none; }
@@ -109,10 +109,10 @@ body.layout-compact .divider { display: none; }
 body.layout-compact .wide-only, body.layout-compact #connection { display: none; }
 body.layout-compact .compact-only { display: inline; }
 /* The top bar's edges follow the tabs row below it: 8 px in, or the centred 720 px column on a wider window. */
-body.layout-compact { --topbar-pad-y: 8px; --topbar-pad-x: max(8px, calc((100% - 720px) / 2 + 8px)); --topbar-controls-gap: 8px; --topbar-button-height: 44px; --slot1-w: 104px; --slot2-w: 76px; }
+body.layout-compact { --topbar-pad-y: 8px; --topbar-pad-x: max(8px, calc((100% - 720px) / 2 + 8px)); --topbar-controls-gap: 8px; --topbar-button-height: 44px; --slot1-w: 76px; --slot2-w: 88px; }
 /*
  * Compact window: one fixed 61 px row (option B fixed slots), aligned to the tabs' left and right edges.
- * Slot 1 (#start Continue ↔ #add-tab Add call) and slot 2 (#start-new New / #start Start ↔ #stop Stop) keep fixed widths.
+ * Slot 1 (#start-new New / #start Start ↔ #stop Stop) and slot 2 (#start Continue ↔ #add-tab Add call) keep fixed widths.
  * Materials moves into the meeting menu; below 620 px Mini view moves into ⋯; below 480 px slot 1 also moves into ⋯.
  */
 body.layout-compact .topbar { gap: 8px; }
@@ -510,8 +510,9 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .status-dot.local { background: #6B7586; }
 .status-dot.warn { background: #C98A00; }
 .status-dot.error { background: var(--rec); }
-.system-button { gap: 6px; padding: 0 12px; }
+.system-button { justify-content: center; gap: 6px; min-width: var(--topbar-button-height); padding: 0 11px; }
 .status-word { font-size: 13px; }
+.status-word:empty { display: none; } /* the gear alone stays centred */
 .layout { position: relative; }
 body.layout-compact .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .panel-head h2 { margin: 0; font-size: 17px; font-weight: 600; outline: none; }
