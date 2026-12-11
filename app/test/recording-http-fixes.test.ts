@@ -57,6 +57,24 @@ test('browser PCM uploads accept Unicode microphone labels and save the applied 
   } finally { await f.close(); }
 });
 
+test('capture settings are bounded on the wire (1,024 bytes) and as an object (600 characters)', async () => {
+  const f = await fixture();
+  try {
+    let sequence = 0;
+    const source = `mic:${randomUUID()}`;
+    const upload = (declared: string) => f.request(`/api/meetings/${f.meeting.id}/pcm`, { method: 'POST', body: Buffer.alloc(64000), headers: {
+      'X-Audio-Source': source, 'X-Sequence': String(sequence), 'X-Sample-Rate': '16000', 'X-Start-Ms': String(sequence * 1000), 'X-Capture-Settings': declared } });
+    // {"device":"…"} is 13 characters around the label; each A escape is 6 on the wire and 1 once parsed.
+    const escaped = (escapes: number, plain: number) => `{"device":"${'\\u0041'.repeat(escapes)}${'B'.repeat(plain)}"}`;
+    for (const [declared, accepted, what] of [[escaped(168, 3), true, 'a 1,024-byte header'], [escaped(168, 4), false, 'a 1,025-byte header'],
+      [escaped(0, 587), true, 'a 600-character object'], [escaped(0, 588), false, 'a 601-character object']] as const) {
+      const reply = await upload(declared);
+      assert.equal(reply.status, accepted ? 201 : 400, what);
+      if (accepted) sequence++;
+    }
+  } finally { await f.close(); }
+});
+
 test('a recording cookie survives restart through real HTTP checks, without another navigation', async () => {
   const f = await fixture();
   try {

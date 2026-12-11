@@ -96,6 +96,20 @@ test('listen WAV endpoint with fictional multi-source audio', async t => {
       assert.equal(remaining.readInt16LE(44 + 16000), 0, 'removed recording is silent');
       assert.ok(Math.abs(remaining.readInt16LE(44 + 32000 + 16000) - wav.readInt16LE(44 + 16000)) <= 1);
     });
+    await t.test('a restored meeting without its recording folder still plays its imports', async () => {
+      const restored = app.store.createMeeting('Restored without recordings');
+      const prefix = await app.store.addPcm(restored.id, 'mic:prefix', 0, 0, 16000, pcm(1, .5));
+      const path = join(directory, 'restored-import.wav'); await writeFile(path, wav);
+      app.store.addMedia(restored.id, path, 7);
+      for (const c of app.store.chunks(restored.id)) app.store.completeChunk(c.id, recognition);
+      await rm(app.store.resolvePath(app.store.chunk(prefix.id)!.path)); // the folder was not restored
+      await app.audioRetention.run(); assert.equal(app.store.meeting(restored.id).audioEmpty, 1);
+      assert.notEqual(app.store.chunk(prefix.id)!.path, '', 'the stale recorded path is still listed');
+      const response = await fetch(`${app.url}/api/meetings/${restored.id}/audio`, { headers });
+      assert.equal(response.status, 200); const audio = Buffer.from(await response.arrayBuffer());
+      assert.equal(audio.readInt16LE(44 + 16000), 0, 'the missing recording is silent');
+      assert.ok(Math.abs(audio.readInt16LE(44 + 32000 + 16000) - wav.readInt16LE(44 + 16000)) <= 1);
+    });
     await t.test('deleted setting survives in 410', async () => {
       app.store.db.prepare('UPDATE meetings SET audioRemovedAt=1, audioRemovedAfter=? WHERE id=?').run('1 week', m.id);
       const r = await get(); assert.equal(r.status, 410); assert.deepEqual(await r.json(), { code: 'audio_gone', after: '1 week' });
