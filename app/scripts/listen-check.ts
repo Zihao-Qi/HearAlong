@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startServer } from '../src/server.ts';
+import { runBinary } from '../src/audio.ts';
+import { AUDIO_RETENTION } from '../src/audio-retention.ts';
 import { dashboardSetup } from '../test/helpers/dashboard-setup.ts';
 import { checkDelayedPlaybackScroll } from './listen-scroll-page-cases.ts';
 
@@ -42,6 +44,13 @@ try {
   }
   app.store.db.prepare('UPDATE meetings SET audioRemovedAt=1, audioRemovedAfter=? WHERE id=?').run('1 month', gone.id);
   app.store.db.prepare('UPDATE meetings SET audioEmpty=1 WHERE id=?').run(empty.id);
+  const mixed = app.store.createMeeting('Fictional mixed media');
+  const raw = await app.store.addPcm(mixed.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000 * 4));
+  app.store.completeChunk(raw.id, result('Fictional recorded line.'));
+  const media = join(directory, 'fictional-import.wav');
+  await writeFile(media, await runBinary('ffmpeg', ['-v', 'error', '-f', 'f32le', '-ar', '16000', '-ac', '1', '-i', 'pipe:0', '-f', 'wav', 'pipe:1'], { input: Buffer.alloc(64000 * 12) }));
+  app.store.addMedia(mixed.id, media, 12);
+  for (const c of app.store.chunks(mixed.id).filter(c => c.id !== raw.id)) app.store.completeChunk(c.id, result('Fictional imported line.'));
   browser = await chromium.launch({ args: ['--mute-audio'] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' });
   await context.addInitScript(id => localStorage.setItem('meeting-id', id), kept.id);
@@ -188,6 +197,22 @@ try {
     app.store.db.prepare('UPDATE meetings SET audioRemovedAt=1, audioRemovedAfter=? WHERE id=?').run('1 week', kept.id);
     await page.locator('audio').evaluate(a => a.dispatchEvent(new Event('error')));
     await page.getByText('This meeting’s audio was deleted 1 week after the meeting. To keep it longer: Settings › Keep audio for.', { exact: true }).waitFor(); await shot(page, 'removed-open');
+  });
+  await check('mixed retention invalidates the old player but retained imports survive detail and status polling', async () => {
+    await switchTo(mixed.title); await times.last().click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    app.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, mixed.id);
+    await app.audioRetention.run();
+    await page.getByText('Recorded audio was removed. Select a timestamp to listen to the remaining imported audio.', { exact: true }).waitFor();
+    assert.equal(await page.locator('audio').count(), 0);
+    await times.last().click(); await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const detail = `${app.url}/api/meetings/${mixed.id}`;
+    // Observe two actual detail polls and an intervening status poll, rather than sleeping for their intervals.
+    for (let i = 0; i < 2; i++) await page.waitForResponse(r => r.url() === detail);
+    assert.equal(await page.locator('audio').count(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Play', exact: true }).count(), 1);
   });
   await check('online hover pill never intersects its speaker label', async () => {
     await page.setViewportSize({ width: 1280, height: 860 }); await switchTo(online.title);

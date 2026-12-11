@@ -116,7 +116,7 @@ A browser recording can continue across a server restart while the page is still
 
 ### Audio retention
 
-[`AudioRetention`](../app/src/audio-retention.ts) deletes raw audio a set time after a meeting is fully transcribed: one day by default, or a week, a month, or never. The removal is first committed in the database (the meeting is marked and its file paths are cleared), then the files are deleted. Only `.f32` files of that recording inside `data/audio/<meeting id>` are removed, checked with `realpath`; database paths are never followed, so imported files elsewhere are never touched. Transcripts and notes are kept.
+[`AudioRetention`](../app/src/audio-retention.ts) deletes raw audio a set time after a meeting is fully transcribed: one day by default, or a week, a month, or never. The removal is first committed in the database (the meeting is marked and its recording paths are cleared, while import paths stay available for playback and last-owner deletion), then the files are deleted. Only `.f32` files of that recording inside `data/audio/<meeting id>` are removed, checked with `realpath`; database paths are never followed, so imported files elsewhere are never touched. Transcripts and notes are kept.
 
 ### The guarantee, precisely
 

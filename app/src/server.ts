@@ -1293,9 +1293,11 @@ export async function startServer(options: {
           await serveMeetingAudio(req, res, appStore, meetingId, url.searchParams.get('metadata') === '1', recordingAnywhere()); return;
         }
         if (req.method === 'GET' && !action) {
-          const chunks = appStore.chunks(meetingId).map(({ path: _path, hash: _hash, ...chunk }) => chunk);
+          const saved = appStore.chunks(meetingId);
+          const retainedImport = saved.some(c => c.sampleRate === null && c.path);
+          const chunks = saved.map(({ path: _path, hash: _hash, ...chunk }) => chunk);
           const projectId = projects.projectOf(meetingId);
-          send(res, 200, { meeting: appStore.meeting(meetingId), chunks, audioEndMs: appStore.audioEndMs(meetingId), sourceSettings: appStore.sourceSettings(meetingId),
+          send(res, 200, { meeting: appStore.meeting(meetingId), chunks, retainedImport, audioEndMs: appStore.audioEndMs(meetingId), sourceSettings: appStore.sourceSettings(meetingId),
             project: projectId ? projects.get(projectId) : null, materials: rootsFor(meetingId),
             // Changes whenever the project's memory or what waits for an OK does, so the badge and pills update without the tab open.
             // Plans published and notes saved anywhere count too: Project's "plan ›" links may point elsewhere now.
@@ -1580,8 +1582,10 @@ export async function startServer(options: {
           const declared = String(req.headers['x-capture-settings'] ?? '');
           if (declared) {
             let parsed: unknown;
+            // A 120-code-unit device label can occupy 720 ASCII bytes as JSON Unicode escapes.
+            if (declared.length > 1024) throw new HttpError(400, 'Capture settings must be a small object.');
             try { parsed = JSON.parse(declared); } catch { throw new HttpError(400, 'Capture settings must be JSON.'); }
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || declared.length > 600) throw new HttpError(400, 'Capture settings must be a small object.');
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || JSON.stringify(parsed).length > 600) throw new HttpError(400, 'Capture settings must be a small object.');
             const clean = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter(([k, v]) => /^[a-zA-Z]{1,40}$/.test(k) && ['string', 'number', 'boolean'].includes(typeof v)).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 120) : v]));
             try { appStore.setSourceSettings(meetingId, source, clean); }
             catch (error) { throw new HttpError(503, (error as Error).message); }

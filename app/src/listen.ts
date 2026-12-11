@@ -100,15 +100,15 @@ export async function serveMeetingAudio(req: IncomingMessage, res: ServerRespons
     check();
     const meeting = store.meeting(id);
     if (recording) { reply(409, { code: 'audio_recording' }); return; }
-    if (meeting.audioRemovedAt !== null) { gone(); return; }
     const windows: Window[] = [...store.chunks(id), ...store.heldFrames(id).map(f => ({ ...f, seconds: f.samples / RATE, sampleRate: RATE, decodeStart: 0 }))]
-      .filter(w => Boolean(w.path)).flatMap(w => {
+      .filter(w => Boolean(w.path) && (meeting.audioRemovedAt === null || w.sampleRate === null)).flatMap(w => {
         // Imports are normally 20 s; split any longer legacy window to the same memory bound.
         if (w.sampleRate || w.seconds <= CHUNK_SECONDS) return [w];
         return Array.from({ length: Math.ceil(w.seconds / CHUNK_SECONDS) }, (_, i) => ({ ...w,
           startMs: w.startMs + i * CHUNK_SECONDS * 1000, decodeStart: w.decodeStart + i * CHUNK_SECONDS, seconds: Math.min(CHUNK_SECONDS, w.seconds - i * CHUNK_SECONDS) }));
       }).sort((a, b) => a.source.localeCompare(b.source) || a.startMs - b.startMs || a.id.localeCompare(b.id));
-    if (meeting.audioEmpty || !windows.length) { reply(404, { code: 'audio_empty' }); return; }
+    // Retention's audioEmpty only describes the owned recording folder; imports live elsewhere.
+    if (!windows.length) { if (meeting.audioRemovedAt !== null) gone(); else reply(404, { code: 'audio_empty' }); return; }
     const samples = Math.ceil(store.audioEndMs(id) * RATE / 1000), length = HEADER + samples * 2;
     const range = rangeOf(req.headers.range, length);
     if (!range) { res.writeHead(416, { 'Content-Range': `bytes */${length}`, 'Cache-Control': 'no-store' }); res.end(); return; }
@@ -116,7 +116,7 @@ export async function serveMeetingAudio(req: IncomingMessage, res: ServerRespons
     // Only touch requested windows; metadata probes establish availability before assigning audio.src.
     relevant = metadata ? windows : windows.filter(w => HEADER + (w.startMs / 1000 + w.seconds) * RATE * 2 > from && HEADER + w.startMs * RATE / 1000 * 2 <= to);
     try { await preflight(); } catch { check(); gone(); return; }
-    if (metadata) { reply(200, { seconds: samples / RATE }); return; }
+    if (metadata) { reply(200, { seconds: samples / RATE, ...(meeting.audioRemovedAt !== null ? { recordingRemovedAt: meeting.audioRemovedAt } : {}) }); return; }
     // Decode the first block before sending headers, so a deletion race can still return 410.
     check();
     const first = Math.floor(Math.max(0, from - HEADER) / 2 / BLOCK) * BLOCK;
@@ -135,7 +135,7 @@ export async function serveMeetingAudio(req: IncomingMessage, res: ServerRespons
   } catch {
     if (res.headersSent) res.destroy();
     else if (!abort.signal.aborted && !res.destroyed && !res.closed) {
-      let removed = store.meeting(id).audioRemovedAt !== null;
+      let removed = false;
       try { await preflight(); } catch { removed = true; }
       if (!abort.signal.aborted && !res.destroyed && !res.closed) {
         if (removed) gone(); else reply(422, { code: 'audio_unreadable' });

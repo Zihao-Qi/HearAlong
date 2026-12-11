@@ -176,7 +176,8 @@ export class AudioRetention {
       try {
         this.store.db.prepare('INSERT OR IGNORE INTO audio_removals(meetingId,generation) VALUES (?,?)').run(m.id, m.audioGeneration);
         this.store.db.prepare('UPDATE meetings SET audioRemovedAt=?, audioRemovedAfter=? WHERE id=?').run(this.now(), audioRetentionLabel(this.options.setting()), m.id);
-        this.store.db.prepare("UPDATE chunks SET path='' WHERE meetingId=?").run(m.id);
+        // Imported media (NULL sampleRate) is not erased; its path also identifies its owners at meeting deletion.
+        this.store.db.prepare("UPDATE chunks SET path='' WHERE meetingId=? AND sampleRate IS NOT NULL").run(m.id);
         this.store.db.prepare("UPDATE frames SET path='' WHERE meetingId=?").run(m.id);
         this.store.db.prepare("UPDATE chunk_originals SET path='' WHERE meetingId=?").run(m.id);
         this.store.db.exec('COMMIT');

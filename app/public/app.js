@@ -407,7 +407,6 @@ async function refreshStatus() {
     renderAudioRemoved(fresh.meetings.find(m => m.id === meetingId));
     listen.recording(fresh.recordingAnywhere || capture || requestingMic);
     renderChecklist(); // a recording started or ended
-    listen.meeting(fresh.meetings.find(m => m.id === meetingId));
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
     // Only a snapshot requested after the current selection may say that meeting no longer exists.
@@ -437,7 +436,7 @@ async function refreshDetail() {
     if (requested !== meetingId) return;
     detail = data;
     renderAudioRemoved(data.meeting);
-    listen.meeting(data.meeting);
+    listen.meeting(data.meeting, data.retainedImport);
     $('retry').hidden = Boolean(data.meeting.audioRemovedAt != null) || !data.chunks.some(c => c.status === 'failed');
     setProject(data.project);
     // Memory changed (a run finished, something waits for an OK): reload it, so the badge and the pills are right without the tab open.
@@ -2141,7 +2140,7 @@ function renderOlderAudio(notice) {
 }
 function renderAudioRemoved(meeting) {
   $('audio-removed').hidden = meeting?.audioRemovedAt == null;
-  $('audio-removed').textContent = meeting?.audioRemovedAt != null ? `Audio removed after ${meeting.audioRemovedAfter}` : '';
+  $('audio-removed').textContent = meeting?.audioRemovedAt != null ? `Recorded audio removed after ${meeting.audioRemovedAfter}` : '';
 }
 for (const answer of ['remove', 'keep']) $(answer === 'remove' ? 'remove-older-audio' : 'keep-older-audio').onclick = guarded(async () => {
   await post('/api/audio-retention', { answer });
@@ -2506,6 +2505,10 @@ function captureSettings(kind, stream, online = false) {
   return kind === 'tab' ? { kind } : { kind, device: (track?.label || 'default').slice(0, 120), roomMode: micSettings.room && !online,
     echoCancellation: track?.hearAlongEcho ?? applied.echoCancellation ?? false, noiseSuppression: Boolean(applied.noiseSuppression), autoGainControl: Boolean(applied.autoGainControl) };
 }
+// Fetch headers accept bytes, not arbitrary device names. JSON escapes round-trip even surrogate pairs.
+function captureSettingsHeader(kind, stream, online) {
+  return JSON.stringify(captureSettings(kind, stream, online)).replace(/[^\x20-\x7e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
 async function listMicrophones() {
   try {
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default');
@@ -2701,7 +2704,7 @@ async function addSource(session, kind, stream) {
     const upload = timeout => apiWithin(timeout, `${session.path}/pcm`, { method: 'POST', body: buffer, headers: {
       'Content-Type': 'application/octet-stream', 'X-Audio-Source': source.sourceId, 'X-Sequence': String(sequence),
       'X-Sample-Rate': String(rate), 'X-Start-Ms': String(startMs), 'X-Pending': String(source.pending), 'X-Clock-Start': String(session.startedAt - session.offsetMs), 'X-Recording': session.recordingId,
-      'X-Capture-Settings': JSON.stringify(captureSettings(kind, stream, session.online || session.sources.has('tab') || session.sources.has('app'))),
+      'X-Capture-Settings': captureSettingsHeader(kind, stream, session.online || session.sources.has('tab') || session.sources.has('app')),
       ...(Number.isFinite(captureWallMs) ? { 'X-Capture-Wall-Ms': String(captureWallMs) } : {}),
       ...(discontinuities?.length ? { 'X-Capture-Discontinuities': JSON.stringify(discontinuities) } : {}),
       ...(suspension ? { 'X-Suspension-From': String(suspension.fromWallMs), 'X-Suspension-To': String(suspension.toWallMs) } : {}),

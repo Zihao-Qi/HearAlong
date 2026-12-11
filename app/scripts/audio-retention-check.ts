@@ -70,7 +70,7 @@ try {
   await page.goto(app.url);
   await page.locator('#remove-older-audio').click();
   await page.locator('#older-audio').waitFor({ state: 'hidden' });
-  await page.locator('#audio-removed').getByText('Audio removed after 1 day', { exact: true }).waitFor();
+  await page.locator('#audio-removed').getByText('Recorded audio removed after 1 day', { exact: true }).waitFor();
   await page.locator('#open-system').click();
   await page.locator('#settings button[data-section="speech"]').click();
   assert.equal(await page.locator('#retry').isVisible(), false);

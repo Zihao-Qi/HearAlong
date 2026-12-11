@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MeetingStore } from '../src/store.ts';
@@ -118,6 +119,32 @@ test('imported legacy replay caches no owned audio and imports never enter delet
     assert.equal(restarted.count(), 1);
     assert.deepEqual(await readFile(path), importedBytes);
   } finally { retention?.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('mixed meeting expiry retains import ownership through restart and deletion of the last owner', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-mixed-'));
+  let store = new MeetingStore(directory);
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false });
+  try {
+    const first = store.createMeeting(), last = store.createMeeting();
+    await mkdir(join(directory, 'imports'));
+    const shared = join(directory, 'imports', `${randomUUID()}.media`), sole = join(directory, 'imports', `${randomUUID()}.media`);
+    for (const path of [shared, sole]) await writeFile(path, 'fictional media');
+    for (const m of [first, last]) {
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      store.addMedia(m.id, shared, 1);
+      if (m === first) store.addMedia(m.id, sole, 1);
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    await retention.run(); retention.close(); store.close(); store = new MeetingStore(directory);
+    for (const m of [first, last]) assert.ok(store.meeting(m.id).audioRemovedAt);
+    store.deleteMeeting(first.id);
+    assert.equal(existsSync(sole), false, 'sole owner deleted');
+    assert.ok(existsSync(shared), 'surviving owner still references the import');
+    store.deleteMeeting(last.id);
+    assert.equal(existsSync(shared), false, 'last owner deleted');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('verified owned-audio absence covers every generation even when transcript timestamps exist', async () => {

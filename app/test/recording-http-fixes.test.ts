@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
+import { runInNewContext } from 'node:vm';
 import { startServer } from '../src/server.ts';
 import { dashboardSetup } from './helpers/dashboard-setup.ts';
 import { uploadWithRetry } from '../public/upload-retry.js';
@@ -29,6 +30,32 @@ async function fixture() {
     async restart() { await app.close(); app = await startServer(options); },
     async close() { await app.close(); await rm(directory, { recursive: true, force: true }); } };
 }
+
+test('browser PCM uploads accept Unicode microphone labels and save the applied settings', async () => {
+  const f = await fixture();
+  try {
+    const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+    const settings = app.slice(app.indexOf('function captureSettings('), app.indexOf('async function listMicrophones'));
+    const wire = app.slice(app.indexOf('async function addSource('), app.indexOf('/** Asks Chrome for a tab'));
+    const addSource = runInNewContext(`${settings}\n${wire}\naddSource`, {
+      crypto, micSettings: { room: true }, watchLevel() {}, AudioWorkletNode: class { port = {}; connect() {} },
+      uploadWithRetry: ({ attempt }: { attempt: () => unknown }) => attempt(),
+      apiWithin: async (_timeout: number, path: string, init: RequestInit) => {
+        const reply = await f.request(path, init); assert.equal(reply.status, 201); return reply.json();
+      }, log() {}, endSource() {}, SOURCE_NAMES: { mic: 'Microphone' },
+    });
+    for (const label of ['Sam’s AirPods 🎙', '内'.repeat(120)]) {
+      const track = { label, readyState: 'live', addEventListener() {} };
+      const session = { path: `/api/meetings/${f.meeting.id}`, sources: new Map(), offsetMs: 0, startedAt: Date.now(),
+        context: { createMediaStreamSource: () => ({ connect() {} }) }, suspension: { tick() {} } };
+      const source = await addSource(session, 'mic', { getAudioTracks: () => [track] });
+      source.node.port.onmessage({ data: { kind: 'pcm', frame: 0, sampleRate: 16000, buffer: new ArrayBuffer(64000) } });
+      await source.uploads;
+      assert.equal(f.app.store.lastFrameSequence(f.meeting.id, source.sourceId), 0);
+      assert.equal(f.app.store.sourceSettings(f.meeting.id)[source.sourceId].device, label);
+    }
+  } finally { await f.close(); }
+});
 
 test('a recording cookie survives restart through real HTTP checks, without another navigation', async () => {
   const f = await fixture();
