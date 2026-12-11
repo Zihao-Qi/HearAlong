@@ -157,7 +157,7 @@ try {
           edges: at(x, r.top + r.height / 2)?.closest('.item-tag') === tag && at(x, r.bottom - 1)?.closest('.item-tag') === tag, overWords: words.length, wordsWin };
       });
       const fine = (list: ReturnType<typeof measure>) => list.length === 2 && list.every(x => x.w >= 43.5 && x.h >= 43.5 && x.inside && x.edges && x.wordsWin)
-        && list[0].overWords > 0;
+        && list.some(x => x.tag === 'Q-1' && x.overWords > 0); // Q-1's bullet wraps at both sizes, so its target reaches over words
       const settled = await page.waitForFunction(`(${fine.toString()})((${measure.toString()})())`, undefined, { timeout: 3000 }).then(() => true, () => false);
       check(`${t}: Notes tags are 44 px targets inside their own bullets`, settled, JSON.stringify(await page.evaluate(measure)));
       await page.screenshot({ path: join(out, `notes-${size.name}.png`) });
