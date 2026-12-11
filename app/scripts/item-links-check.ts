@@ -29,6 +29,7 @@ const LINES = [
   'We agreed to water the seedlings only in the morning from now on.',
   'Somebody should order two spare sensors before the end of the month.',
   'Priya will order the spare sensors this week.',
+  'And who checks bench two?',
 ];
 const recognition = (text: string): Recognition => ({ text, words: [], backend: 't', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, timestampKind: 'none', retries: 0 });
 const directory = await mkdtemp(join(tmpdir(), 'item-links-'));
@@ -68,7 +69,8 @@ const notes = async (call: { inputPath: string }) => {
     summary: [{ text: 'Two greenhouse sensors stopped reporting.', cites: ['S1'], quote: LINES[0].split(' ').slice(0, 10).join(' ') }],
     decisions: [item('Water the seedlings only in the morning.', 4, 9)],
     actions: [item('Order two spare sensors before the end of the month.', 5, 10)],
-    openQuestions: [item('Is the bench four humidity sensor miscalibrated?', 3, 10, ['C1'])],
+    // Two adjacent short bullets, each with a tag: their 44 px targets must not overlap.
+    openQuestions: [item('Is the bench four humidity sensor miscalibrated?', 3, 10, ['C1']), item('Who checks bench two?', 7, 5)],
     otherMatters: [], otherTalk: [],
   }) };
 };
@@ -97,6 +99,8 @@ try {
   const memory = new Memory(app.store);
   const [question, action] = ['openQuestions', 'actions'].map(section => sourcesFromNotes(record!).find(s => s.section === section)!);
   memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: question.text, confirmed: true, source: question.source }] });
+  const second = sourcesFromNotes(record).filter(s => s.section === 'openQuestions')[1];
+  memory.apply(project.id, { requestId: randomUUID(), actor: 'user', changes: [{ op: 'create', type: 'question', text: second.text, confirmed: true, source: second.source }] });
   new Proposals(app.store, memory, { clock: Date.now } as never).propose(project.id, 'item-links', [{ key: action.key, source: action.source, sourceText: action.text, section: 'actions',
     kind: 'new', lane: 'ok', flags: [], alternatives: [], reason: '', targets: {}, summary: `New to-do: ${action.text}`,
     changes: [{ op: 'create', type: 'todo', text: action.text, source: action.source }] }] as never, {});
@@ -139,6 +143,18 @@ try {
       await tab('notes').click();
       const noteTag = page.locator('#notes-body .note-tags .item-tag', { hasText: 'Q-1' });
       await noteTag.waitFor({ timeout: 10_000 });
+      await page.locator('#notes-body .note-tags .item-tag', { hasText: 'Q-2' }).waitFor({ timeout: 10_000 });
+      // Each tag's 44 px target stays inside its own bullet, so a click near its edge never opens the next bullet's item.
+      // (Waits up to 3 s for the tab to settle; an overlap stays, so a real one still fails.)
+      const measure = () => [...document.querySelectorAll('#notes-body .note-tags .item-tag')].map(tag => {
+        const r = tag.getBoundingClientRect(), li = tag.closest('li')!.getBoundingClientRect(), x = r.left + r.width / 2;
+        const hit = (y: number) => document.elementFromPoint(x, y)?.closest('.item-tag') === tag;
+        return { tag: tag.textContent, w: r.width, h: r.height, inside: r.top >= li.top - 0.5 && r.bottom <= li.bottom + 0.5, edges: hit(r.top + 1) && hit(r.bottom - 1) };
+      });
+      const fine = (list: ReturnType<typeof measure>) => list.length === 2 && list.every(x => x.w >= 43.5 && x.h >= 43.5 && x.inside && x.edges);
+      const settled = await page.waitForFunction(`(${fine.toString()})((${measure.toString()})())`, undefined, { timeout: 3000 }).then(() => true, () => false);
+      check(`${t}: Notes tags are 44 px targets inside their own bullets`, settled, JSON.stringify(await page.evaluate(measure)));
+      await page.screenshot({ path: join(out, `notes-${size.name}.png`) });
       await noteTag.click();
       await opened(page, t, 'notes tag');
       // Project: the waiting suggestion names its Board card; that time opens the Board at the card.
