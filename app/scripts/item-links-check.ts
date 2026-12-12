@@ -33,13 +33,15 @@ const LINES = [
 ];
 const recognition = (text: string): Recognition => ({ text, words: [], backend: 't', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, timestampKind: 'none', retries: 0 });
 const directory = await mkdtemp(join(tmpdir(), 'item-links-'));
-let meetingId = '', silentId = '';
+let meetingId = '', silentId = '', laterId = '';
 {
   const store = new MeetingStore(directory);
   // A recording whose speech came out empty (silence): audio, no transcript.
   const silent = store.createMeeting('Silent recording');
   silentId = silent.id;
   for (let i = 0; i < 3; i++) store.completeChunk((await store.addPcm(silent.id, 'mic:t', i, i * 30_000, 16000, Buffer.alloc(16000 * 4))).id, recognition(''));
+  // A later meeting of the same project, where the first meeting's plan answer is listed with the other suggestions.
+  laterId = store.createMeeting('Bench follow-up').id;
   const meeting = store.createMeeting('Greenhouse check-in');
   meetingId = meeting.id;
   for (const [i, line] of LINES.entries()) {
@@ -88,6 +90,7 @@ try {
     return data;
   };
   const project = await call('/api/projects', 'POST', { name: 'Greenhouse', repoPath: null, fromMeetingId: meetingId });
+  await call(`/api/meetings/${laterId}/project`, 'POST', { projectId: project.id });
   await call(`/api/meetings/${meetingId}/notes`, 'POST', {});
   let record: NotesRecord | null = null;
   for (let i = 0; i < 100 && !record; i++) { record = (await call(`/api/meetings/${meetingId}/notes`)).notes; if (!record) await new Promise(r => setTimeout(r, 100)); }
@@ -260,6 +263,61 @@ try {
       check('silent recording: ran to the end', false, (error as Error).message.split('\n')[0]);
     } finally { await context.close(); }
   }
+  // The checklist keeps the focus when the window crosses 900 px (it moves between the Board pane's head and the Board tab).
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); localStorage.setItem('compact-tab', 'board'); }, meetingId);
+    const page = await context.newPage();
+    try {
+      await page.goto(app.url);
+      const button = page.locator('#after-meeting [data-step="project"] .button');
+      await button.waitFor({ timeout: 10_000 });
+      await button.focus();
+      const focused = () => page.evaluate(() => document.activeElement?.closest('#after-meeting [data-step="project"]') !== null && document.activeElement?.classList.contains('button') === true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(() => document.getElementById('after-meeting')?.parentElement?.id === 'board-panel');
+      const narrow = await focused();
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.waitForFunction(() => document.getElementById('after-meeting')?.parentElement?.id === 'board-pane');
+      check('resize across 900 px: the checklist button keeps the focus both ways', narrow && await focused(), JSON.stringify([narrow, await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))]));
+    } catch (error) {
+      check('resize across 900 px: ran to the end', false, (error as Error).message.split('\n')[0]);
+    } finally { await context.close(); }
+  }
+  // A plan answer from an earlier meeting of the project: "sources ›" opens that meeting on its Plans tab.
+  for (const size of [{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }]) {
+    const t = `earlier meeting @${size.name}`, compact = size.width < 900;
+    const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'project'); localStorage.setItem('compact-tab', 'project'); }, laterId);
+    seedAnswer(`later-${size.name}`);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    try {
+      await page.goto(app.url);
+      await page.locator(compact ? '#ctab-project' : '#tab-project').click();
+      await page.locator('#sugg-toggle').waitFor({ timeout: 10_000 });
+      if (!(await page.locator('#ok-rows').isVisible())) await page.locator('#sugg-toggle').click();
+      const answerRow = page.locator('#ok-rows [data-row^="proposal:"]', { hasText: 'Mark Q-1 answered?' });
+      await answerRow.waitFor({ timeout: 10_000 });
+      const text = (await answerRow.innerText()).replace(/\s+/g, ' ');
+      check(`${t}: the answer names its meeting, with sources ›`, /from the plans of Greenhouse check-in · sources ›/.test(text), text);
+      const sources = answerRow.locator('button.plan-sources');
+      await sources.waitFor({ state: 'visible' });
+      await sized(page, `${t}: sources ›`, sources);
+      await sources.click();
+      const switched = await page.locator('#meeting-title', { hasText: 'Greenhouse check-in' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      check(`${t}: sources › opens that meeting on its Plans tab`, switched
+        && await page.locator(compact ? '#ctab-plans[aria-selected="true"]' : '#tab-plans[aria-selected="true"]').waitFor({ timeout: 5000 }).then(() => true, () => false));
+      check(`${t}: no console errors`, errors.length === 0, errors.join(' | '));
+    } catch (error) {
+      check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
+      await page.screenshot({ path: join(out, `error-earlier-${size.name}.png`) }).catch(() => {});
+    } finally { await context.close(); }
+  }
+  // The seeded answer goes again (as a sync with no plan would take it): the next steps answer every suggestion left.
+  new Proposals(app.store, memory, { clock: Date.now } as never).syncPlanAnswers(project.id, meetingId, []);
   // All done while you watch: the list stays open (nothing moves under the pointer) with its Fold link; Fold folds it.
   {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });

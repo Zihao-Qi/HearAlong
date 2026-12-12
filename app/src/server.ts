@@ -436,7 +436,7 @@ export async function startServer(options: {
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
       // Notes saved anywhere change which plan "plan ›" finds (plan tags read the notes): part of the memory stamp.
-      planJobs.publications++;
+      planJobs.countPublication(id);
       // "Plan after the notes" (M7b), when the project has it on; the run waits for the memory update, which goes first.
       void planJobs.notesSaved(id).catch(error => console.warn(`Plan after the notes: ${(error as Error).message}`));
       if (!proposals.enabled || !projects.projectOf(id) || stillComing(id)) return;
@@ -575,10 +575,10 @@ export async function startServer(options: {
       for (let tries = 0; ; tries++) {
         if (tries >= 20) throw new HttpError(409, 'Plans are being published; try again in a moment.');
         if (projects.projectOf(meetingId) !== projectId) throw new HttpError(409, 'This meeting moved to another project, so its plan answers are no longer suggested here.');
-        if (planJobs.publishing) { await new Promise(r => setTimeout(r, 100)); continue; }
-        const published = planJobs.publications;
+        if (planJobs.publishingFor(meetingId)) { await new Promise(r => setTimeout(r, 100)); continue; }
+        const published = planJobs.publicationsFor(meetingId);
         const wanted = await planJobs.answerPlans(projectId, meetingId);
-        if (planJobs.publishing || planJobs.publications !== published || projects.projectOf(meetingId) !== projectId) continue;
+        if (planJobs.publishingFor(meetingId) || planJobs.publicationsFor(meetingId) !== published || projects.projectOf(meetingId) !== projectId) continue;
         proposals.syncPlanAnswers(projectId, meetingId, wanted);
         break;
       }

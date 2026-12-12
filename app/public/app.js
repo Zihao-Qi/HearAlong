@@ -583,6 +583,8 @@ function replayPlaying() {
   const replay = lastSnapshot?.replay;
   return Boolean(replay && replay.positionMs < replay.durationMs);
 }
+/** Switching meetings waits for a recording (or a start, or the mic prompt) to finish. */
+function switchLocked() { return Boolean(capture) || busy || requestingMic; }
 function controls() {
   const activeBefore = document.activeElement;
   const recording = Boolean(capture);
@@ -607,11 +609,12 @@ function controls() {
   const snapshotReady = lastSnapshot?.meetingId === meetingId;
   $('start').disabled = !ready || !snapshotReady || Boolean(lastSnapshot?.replay);
   // Switching and new meetings wait for the recording to stop; renaming is fine during one.
-  const locked = recording || busy || requestingMic;
+  const locked = switchLocked();
   $('new-meeting').disabled = locked;
   $('open-replay').disabled = locked;
   $('rename-meeting').disabled = busy || !meetingId;
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
+  for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
 }
@@ -708,6 +711,7 @@ function applyLayout() {
   const activeBefore = document.activeElement;
   const wrap = $('notes-options-wrap');
   const notesHadFocus = Boolean(wrap && activeBefore && wrap.contains?.(activeBefore));
+  const checklistHadFocus = Boolean(activeBefore && $('after-meeting').contains(activeBefore));
   const narrow = window.innerWidth < COMPACT_BELOW;
   const compact = narrow; // the width decides (the mini view covers a small window during a call)
   const changed = compact !== layoutView.compact;
@@ -738,6 +742,13 @@ function applyLayout() {
       ? $('notes-options')
       : (compact ? $(`ctab-${layoutView.tab}`) : $(`tab-${notesView.tab}`));
     target?.focus?.();
+  }
+  // The checklist moves between the Board pane's head and the Board tab: moving it drops the focus. It comes back where it was
+  // when the list is on screen, else to the selected tab (the list now sits under the Board tab).
+  const lost = !document.activeElement || document.activeElement === document.body;
+  if (changed && checklistHadFocus && lost) {
+    if (activeBefore.isConnected && activeBefore.offsetParent !== null) activeBefore.focus({ preventScroll: true });
+    else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
   }
   if (changed) restoreScroll();
   fitStartMenu();
@@ -3802,7 +3813,27 @@ function sourceLine(p) {
         if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
       });
       wrap.append(open);
-    } else wrap.append(el('span', `from the plans of ${status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'a meeting'}`, 'muted'));
+    } else {
+      const other = status?.meetings.find(m => m.id === s.meetingId);
+      wrap.append(el('span', `from the plans of ${other?.title ?? 'a meeting'}`, 'muted'));
+      // That meeting opens with its Plans tab and the plan outlined; switching waits for a recording to stop, as in the meeting menu.
+      if (other && plansView) {
+        wrap.append(el('span', ' · ', 'muted'));
+        const open = focusKey(el('button', 'sources ›', 'link-button plan-sources'), `plan-sources:${p.id}`);
+        open.dataset.meeting = other.id;
+        open.setAttribute('aria-label', `Open ${other.title} and show the plan and its sources in Plans`);
+        open.disabled = switchLocked();
+        open.onclick = guarded(async () => {
+          if (switchLocked() || !status?.meetings.some(m => m.id === other.id)) return;
+          selectMeeting(other.id);
+          void refreshStatus();
+          if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+          if (meetingId !== other.id) return;
+          if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
+        });
+        wrap.append(open);
+      }
+    }
     return wrap;
   }
   if (s.kind === 'agent') return el('span', `Note from an agent · ${wallClock(p.createdAt)}`, 'muted small');

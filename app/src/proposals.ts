@@ -293,7 +293,8 @@ export class Proposals {
       const inputPath = join(cwd, `input-${id}.md`);
       let again = false;
       try {
-        const keys = new Set(sourcesFromNotes(notes).map(s => s.key));
+        const current = new Map(sourcesFromNotes(notes).map(s => [s.key, s.source]));
+        const keys = new Set(current.keys());
         let result = { plans: [] as Plan[], dropped: [] as string[], unhandled: 0 };
         if (sources.length) {
           const context = candidates(this.memory.items(project), sources);
@@ -306,7 +307,7 @@ export class Proposals {
           // Notes rewritten while the model read the old ones: nothing from the old notes is recorded; a new run reads the new ones.
           if ((await this.options.notesFor(meetingId))?.version !== notes.version) { again = true; throw new Error('The notes changed during the update; updating again from the new notes.'); }
         }
-        const outcome = this.publish(project, meetingId, id, result.plans, keys);
+        const outcome = this.publish(project, meetingId, id, result.plans, keys, current);
         if (outcome.replan) again = true; // notes whose legacy item was just taken back are read again
         let brief: string | undefined;
         // The brief follows memory: rewritten after a run when anything changed since it was written (Accepts and the user's own changes).
@@ -347,7 +348,7 @@ export class Proposals {
    * When a note is gone from the notes (they were regenerated or rewritten), what came from it alone is taken back: its
    * pending suggestions are withdrawn, and what earlier versions recorded automatically from it is undone while unconfirmed.
    */
-  publish(project: string, meetingId: string, run: string, plans: Plan[], currentKeys: Set<string>) {
+  publish(project: string, meetingId: string, run: string, plans: Plan[], currentKeys: Set<string>, currentSources?: Map<string, Source>) {
     const now = this.options.clock();
     let ok = 0, skipped = 0, retracted = 0, replan = 0;
     transaction(this.store.db, () => {
@@ -356,6 +357,15 @@ export class Proposals {
         if (!currentKeys.has(row.sourceKey)) {
           this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, row.id);
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
+          continue;
+        }
+        // The same note in rewritten notes: its source follows them (the Board cards it is matched with, its place and version),
+        // so the row shows what the current notes say. Its text and cited lines are part of the key, so they are unchanged.
+        const fresh = currentSources?.get(row.sourceKey);
+        if (fresh) {
+          const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(row.id) as { payload: string }).payload)) as Plan;
+          if (JSON.stringify(payload.source) !== JSON.stringify(fresh))
+            this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, source: fresh }), row.id);
         }
       }
       // Every automatic effect (recorded by earlier versions) of a note that is gone.

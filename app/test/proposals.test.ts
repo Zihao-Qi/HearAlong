@@ -228,6 +228,34 @@ test('a run records nothing by itself: every change waits as a suggestion, and r
   } finally { await f.close(); }
 });
 
+test('rewritten notes: a waiting suggestion of the same note shows the Board cards the current notes match it with', async () => {
+  const f = await fixture();
+  try {
+    const withCards = (version: number, cards: Record<string, number>) => {
+      const record = notes('m1', version, [{ ...note('actions', 'Label the drawers.', 'a'), ...(Object.keys(cards).length ? { cards: Object.keys(cards) } : {}) }]);
+      record.cards = Object.fromEntries(Object.entries(cards).map(([id, startMs]) => [id, { type: 'action' as const, text: 'Label the drawers', startMs }]));
+      return record;
+    };
+    f.notesBy.set('m1', withCards(1, { C1: 2000 }));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
+    assert.equal((await f.run('m1')).state, 'done');
+    const [first] = f.proposals.list(P);
+    assert.deepEqual((first.source as any).cards, [{ id: 'C1', startMs: 2000 }]);
+    // Rewritten: the same bullet, now matched with another card. No model call; the row follows the new notes.
+    f.notesBy.set('m1', withCards(2, { C2: 5000 }));
+    const calls = f.calls.length;
+    assert.equal((await f.run('m1')).state, 'done');
+    assert.equal(f.calls.length, calls, 'the note was handled before');
+    const [second] = f.proposals.list(P);
+    assert.equal(second.id, first.id, 'the same suggestion still waits');
+    assert.deepEqual([(second.source as any).cards, (second.source as any).notesVersion], [[{ id: 'C2', startMs: 5000 }], 2]);
+    // Rewritten again without a card match: no card is shown.
+    f.notesBy.set('m1', withCards(3, {}));
+    await f.run('m1');
+    assert.equal((f.proposals.list(P)[0].source as any).cards, undefined);
+  } finally { await f.close(); }
+});
+
 test('accepting checks the versions the proposal saw; Change match applies the user\'s choice; Undo of a rejection', async () => {
   const f = await fixture();
   try {
