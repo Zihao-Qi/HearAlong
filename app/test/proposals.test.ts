@@ -281,7 +281,34 @@ test('rewritten notes: a waiting suggestion of the same note shows the Board car
     await f.run('m1');
     const kept = f.proposals.list(P)[0];
     assert.deepEqual([kept.id, (kept.source as any).cards], [first.id, undefined]);
+    // A page from before the check sends no cards: a refreshed row asks for a reload instead of being added unseen.
+    assert.throws(() => f.proposals.accept(P, first.id, { requestId: randomUUID() }), /Reload the page/);
     f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: [] });
+  } finally { await f.close(); }
+});
+
+test('rewritten notes: cards follow only when every cited line is the same, past the first eight', async () => {
+  const f = await fixture();
+  try {
+    const cites = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+    const record = (version: number, last: string, card: string | null) => {
+      const r = notes('m1', version, [{ ...note('actions', 'Label the drawers.', 'a'), cites: [...cites.slice(0, 8), last], ...(card ? { cards: [card] } : {}) }]);
+      r.sources[last] = { ...r.sources.i ?? r.sources[last], text: 'line i' };
+      r.cards = card ? { [card]: { type: 'action', text: 'Label the drawers', startMs: 4000 } } : {};
+      return r;
+    };
+    f.notesBy.set('m1', record(1, 'i', null));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
+    await f.run('m1');
+    // The ninth citation is now another line with the same words; the new card matched only that line.
+    f.notesBy.set('m1', record(2, 'j', 'C1'));
+    await f.run('m1');
+    const [row] = f.proposals.list(P);
+    assert.equal((row.source as any).cards, undefined, 'another line: not this row\'s card');
+    // The same nine lines with a card: it follows.
+    f.notesBy.set('m1', record(3, 'i', 'C1'));
+    await f.run('m1');
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C1', startMs: 4000 }]);
   } finally { await f.close(); }
 });
 

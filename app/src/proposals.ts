@@ -61,7 +61,7 @@ export function sourcesFromNotes(record: NotesRecord): SourceNote[] {
     const cards = (note.cards ?? []).flatMap(id => record.cards?.[id] ? [{ id, startMs: record.cards[id].startMs }] : []);
     const source: Source = { kind: 'meeting', meetingId: record.meetingId, notesVersion: record.version, inputHash: record.input.inputHash, section, index,
       note: note.text, quote: note.quote, lines: note.cites.slice(0, 8).filter(id => record.sources[id]).map(id => ({ id, ...record.sources[id] })),
-      ...(cards.length ? { cards } : {}) };
+      cited: note.cites.filter(id => record.sources[id]), ...(cards.length ? { cards } : {}) };
     return { key, section, text: note.text, owner: note.owner ?? null, lines: lines.map(l => `[${clock(l.startMs)}] ${l.text}`), source };
   }));
 }
@@ -375,11 +375,13 @@ export class Proposals {
         if (!fresh || fresh.kind !== 'meeting') continue;
         const payload = JSON.parse(row.payload) as Plan;
         if (payload.source.kind !== 'meeting' || JSON.stringify(payload.source.cards ?? null) === JSON.stringify(fresh.cards ?? null)) continue;
-        // The same words cited at another moment are another bullet: its cards are not this one's.
-        const cited = (s: Source) => JSON.stringify(s.kind === 'meeting' && Array.isArray(s.lines) ? s.lines.map(l => (l as { id?: unknown })?.id) : null);
-        if (cited(payload.source) !== cited(fresh)) continue;
+        // The same words cited at other moments are another bullet: its cards are not this one's. Every cited line counts (a
+        // source made before `cited` was kept has its first eight lines, which are all of them when there are fewer).
+        const cited = (s: Source) => s.kind !== 'meeting' ? null : Array.isArray(s.cited) ? JSON.stringify(s.cited)
+          : Array.isArray(s.lines) && s.lines.length < 8 ? JSON.stringify(s.lines.map(l => (l as { id?: unknown })?.id)) : null;
+        if (cited(payload.source) === null || cited(payload.source) !== cited(fresh)) continue;
         const { cards: _old, ...rest } = payload.source;
-        this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, source: { ...rest, ...(fresh.cards ? { cards: fresh.cards } : {}) } }), row.id);
+        this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, cardsRefreshed: true, source: { ...rest, ...(fresh.cards ? { cards: fresh.cards } : {}) } }), row.id);
         this.revision++;
       }
       // Every automatic effect (recorded by earlier versions) of a note that is gone.
@@ -682,6 +684,8 @@ export class Proposals {
       if (p.status !== 'pending') throw fail(409, `This proposal was already ${p.status}.`);
       // `cards`: the Board cards the row showed. Rewritten notes may have matched others since: the Yes covers only what was seen.
       if (options.cards && !sameCards(p.source, options.cards)) throw fail(409, 'This suggestion now names other Board cards. Check it and answer again.');
+      // A page from before this check sends no cards: one whose cards were refreshed since may show others, so it reloads first.
+      if (!options.cards && p.source.kind === 'meeting' && this.cardsRefreshed(id)) throw fail(409, 'This suggestion now names other Board cards. Reload the page to see it as it is.');
       // The user keeps the guessed commit as the source, with the original beside it (the agent's note, the file edit), or the original alone.
       // The guessed commit, or one the user picked, with the original (the note, the file edit) beside it; or the original alone.
       const picked = typeof options.source === 'object' ? options.source : options.source === 'suggested' && p.suggested?.kind === 'commit' ? p.suggested : null;
@@ -739,6 +743,10 @@ export class Proposals {
       this.store.db.prepare("UPDATE memory_proposals SET status='rejected', resolvedAt=? WHERE id=?").run(now, id);
       this.setEffect(project, id, 'rejected');
     });
+  }
+  private cardsRefreshed(id: string) {
+    const row = this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(id) as { payload: string } | undefined;
+    return Boolean(row && (JSON.parse(row.payload) as { cardsRefreshed?: boolean }).cardsRefreshed);
   }
   /** Undo of a rejection within the 15 s window: the proposal is pending again. */
   reopen(project: string, id: string) {
