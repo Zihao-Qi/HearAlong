@@ -417,7 +417,7 @@ export async function startServer(options: {
       return [value('SELECT count(*), max(at) FROM memory_batches WHERE project=?'),
         value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END), sum(CASE WHEN status='pending' THEN length(payload) END) FROM memory_proposals WHERE project=?"),
         value('SELECT max(version) FROM memory_brief WHERE project=?'), value("SELECT count(*), max(at) FROM memory_captures WHERE project=?"),
-        value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state].join(':');
+        value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state, proposals.revision].join(':');
     };
     /** After any change to a project's memory: edits read back can resolve, and the files are regenerated. */
     // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).

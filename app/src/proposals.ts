@@ -213,6 +213,8 @@ function alreadyDone(c: Change, items: Map<string, Item>): boolean {
 }
 
 export class Proposals {
+  /** Payload refreshes since start (a row's Board cards after a rewrite): part of the project stamp, as the payload length may not change. */
+  revision = 0;
   private store: MeetingStore;
   private memory: Memory;
   private options: { runner: NotesRunner | null; briefRunner?: NotesRunner | null; directory: string; clock: () => number;
@@ -357,16 +359,19 @@ export class Proposals {
         if (!currentKeys.has(row.sourceKey)) {
           this.store.db.prepare("UPDATE memory_proposals SET status='withdrawn', resolvedAt=? WHERE id=?").run(now, row.id);
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
-          continue;
         }
-        // The same note in rewritten notes: its source follows them (the Board cards it is matched with, its place and version),
-        // so the row shows what the current notes say. Its text and cited lines are part of the key, so they are unchanged.
+      }
+      // The same note in rewritten notes: its Board cards follow them, so the row (waiting, or skipped and brought back by Undo)
+      // shows the cards the current notes match it with. Only the cards: the notes version and place stay, as a plan's "For" tag
+      // finds the bullet by them; text and cited lines are part of the key, so they are unchanged.
+      for (const row of this.store.db.prepare("SELECT id, sourceKey, payload FROM memory_proposals WHERE project=? AND meetingId=? AND status IN ('pending','rejected') AND sourceKey NOT LIKE 'planAnswer:%'").all(project, meetingId) as { id: string; sourceKey: string; payload: string }[]) {
         const fresh = currentSources?.get(row.sourceKey);
-        if (fresh) {
-          const payload = JSON.parse(String((this.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(row.id) as { payload: string }).payload)) as Plan;
-          if (JSON.stringify(payload.source) !== JSON.stringify(fresh))
-            this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, source: fresh }), row.id);
-        }
+        if (!fresh || fresh.kind !== 'meeting') continue;
+        const payload = JSON.parse(row.payload) as Plan;
+        if (payload.source.kind !== 'meeting' || JSON.stringify(payload.source.cards ?? null) === JSON.stringify(fresh.cards ?? null)) continue;
+        const { cards: _old, ...rest } = payload.source;
+        this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, source: { ...rest, ...(fresh.cards ? { cards: fresh.cards } : {}) } }), row.id);
+        this.revision++;
       }
       // Every automatic effect (recorded by earlier versions) of a note that is gone.
       const undoneIds = () => new Set(this.memory.items(project).filter(i => i.fields.reason === 'undone').map(i => i.id));

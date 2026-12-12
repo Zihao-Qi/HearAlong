@@ -743,14 +743,16 @@ function applyLayout() {
       : (compact ? $(`ctab-${layoutView.tab}`) : $(`tab-${notesView.tab}`));
     target?.focus?.();
   }
+  if (changed) restoreScroll();
   // The checklist moves between the Board pane's head and the Board tab: moving it drops the focus. It comes back where it was
-  // when the list is on screen, else to the selected tab (the list now sits under the Board tab).
+  // when the list is on screen, brought into view once the restored scroll has applied (a frame later), else to the selected tab.
   const lost = !document.activeElement || document.activeElement === document.body;
   if (changed && checklistHadFocus && lost) {
-    if (activeBefore.isConnected && activeBefore.offsetParent !== null) activeBefore.focus({ preventScroll: true });
-    else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
+    if (activeBefore.isConnected && activeBefore.offsetParent !== null) {
+      activeBefore.focus({ preventScroll: true });
+      requestAnimationFrame(() => { if (document.activeElement === activeBefore) activeBefore.scrollIntoView({ block: 'nearest' }); });
+    } else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
   }
-  if (changed) restoreScroll();
   fitStartMenu();
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
   updateBoardBadge();
@@ -3829,6 +3831,8 @@ function sourceLine(p) {
           void refreshStatus();
           if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
           if (meetingId !== other.id) return;
+          // The button went with the switch: the focus waits on the Plans tab until the outline puts it on the plan.
+          if (!document.activeElement || document.activeElement === document.body) $(layoutView.compact ? 'ctab-plans' : 'tab-plans')?.focus();
           if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
         });
         wrap.append(open);

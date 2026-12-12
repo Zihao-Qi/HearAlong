@@ -248,9 +248,17 @@ test('rewritten notes: a waiting suggestion of the same note shows the Board car
     assert.equal(f.calls.length, calls, 'the note was handled before');
     const [second] = f.proposals.list(P);
     assert.equal(second.id, first.id, 'the same suggestion still waits');
-    assert.deepEqual([(second.source as any).cards, (second.source as any).notesVersion], [[{ id: 'C2', startMs: 5000 }], 2]);
+    // Only the cards follow: the notes version and place stay, as a plan's "For" tag finds the bullet by them.
+    assert.deepEqual([(second.source as any).cards, (second.source as any).notesVersion, (second.source as any).index], [[{ id: 'C2', startMs: 5000 }], 1, 0]);
+    assert.ok(f.proposals.revision > 0, 'the refresh changes the project stamp');
+    // Skipped, then the notes are rewritten: Undo brings the row back with the current cards.
+    f.proposals.reject(P, first.id);
+    f.notesBy.set('m1', withCards(3, { C3: 7000 }));
+    await f.run('m1');
+    f.proposals.reopen(P, first.id);
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C3', startMs: 7000 }]);
     // Rewritten again without a card match: no card is shown.
-    f.notesBy.set('m1', withCards(3, {}));
+    f.notesBy.set('m1', withCards(4, {}));
     await f.run('m1');
     assert.equal((f.proposals.list(P)[0].source as any).cards, undefined);
   } finally { await f.close(); }

@@ -310,6 +310,9 @@ try {
       const switched = await page.locator('#meeting-title', { hasText: 'Greenhouse check-in' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
       check(`${t}: sources › opens that meeting on its Plans tab`, switched
         && await page.locator(compact ? '#ctab-plans[aria-selected="true"]' : '#tab-plans[aria-selected="true"]').waitFor({ timeout: 5000 }).then(() => true, () => false));
+      // This answer's plan is not in that meeting's plans (seeded): the focus stays on the Plans tab, not lost with the button.
+      check(`${t}: the focus is on the Plans tab`, await page.waitForFunction(id => document.activeElement?.id === id, compact ? 'ctab-plans' : 'tab-plans', { timeout: 5000 }).then(() => true, () => false),
+        String(await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))));
       check(`${t}: no console errors`, errors.length === 0, errors.join(' | '));
     } catch (error) {
       check(`${t}: ran to the end`, false, (error as Error).message.split('\n')[0]);
