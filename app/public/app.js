@@ -90,6 +90,9 @@ const guarded = fn => async (...args) => {
 };
 /** One error line inside the closest row, form or section of a control; cleared by its next success. */
 function inlineError(control, message) {
+  // A row redrawn while the action ran (a refused Yes reloads the suggestions): the line goes into the row with the same key.
+  const key = control && !control.isConnected ? control.closest('[data-row]')?.dataset.row : undefined;
+  if (key) control = document.querySelector(`[data-row="${CSS.escape(key)}"] button`) ?? control;
   const place = control?.isConnected ? control.closest('.ok-row, .mem-edit, .mem-actions, .lists-bar, .brief-meta, .brief-edit, .tell-result, form, .board-card, .board-bar, .settings-section, dialog, section') : null;
   if (!place) return;
   place.querySelector(':scope > .inline-error')?.remove();

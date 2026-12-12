@@ -273,6 +273,14 @@ test('rewritten notes: a waiting suggestion of the same note shows the Board car
     f.notesBy.set('m1', withCards(5, {}));
     await f.run('m1');
     assert.equal((f.proposals.list(P)[0].source as any).cards, undefined);
+    // The same words cited at another moment (another line id): the same key, but that bullet's cards are not this row's.
+    const moved = withCards(6, { C9: 11000 });
+    moved.notes.actions[0] = { ...moved.notes.actions[0], cites: ['z'] };
+    moved.sources = { z: { ...moved.sources.a, startMs: 60_000, endMs: 60_900 } };
+    f.notesBy.set('m1', moved);
+    await f.run('m1');
+    const kept = f.proposals.list(P)[0];
+    assert.deepEqual([kept.id, (kept.source as any).cards], [first.id, undefined]);
     f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: [] });
   } finally { await f.close(); }
 });

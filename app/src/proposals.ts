@@ -375,6 +375,9 @@ export class Proposals {
         if (!fresh || fresh.kind !== 'meeting') continue;
         const payload = JSON.parse(row.payload) as Plan;
         if (payload.source.kind !== 'meeting' || JSON.stringify(payload.source.cards ?? null) === JSON.stringify(fresh.cards ?? null)) continue;
+        // The same words cited at another moment are another bullet: its cards are not this one's.
+        const cited = (s: Source) => JSON.stringify(s.kind === 'meeting' && Array.isArray(s.lines) ? s.lines.map(l => (l as { id?: unknown })?.id) : null);
+        if (cited(payload.source) !== cited(fresh)) continue;
         const { cards: _old, ...rest } = payload.source;
         this.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify({ ...payload, source: { ...rest, ...(fresh.cards ? { cards: fresh.cards } : {}) } }), row.id);
         this.revision++;

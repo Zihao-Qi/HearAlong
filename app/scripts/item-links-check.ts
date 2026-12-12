@@ -319,6 +319,36 @@ try {
       await page.screenshot({ path: join(out, `error-earlier-${size.name}.png`) }).catch(() => {});
     } finally { await context.close(); }
   }
+  // Rewritten notes match the waiting suggestion with another card after its row was drawn: Add is refused, and the row
+  // (redrawn with the current card) says why.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'project'); }, meetingId);
+    const page = await context.newPage();
+    const setCard = (id: string, card: { id: string; startMs: number }) => {
+      const row = app.store.db.prepare('SELECT payload FROM memory_proposals WHERE id=?').get(id) as { payload: string };
+      const payload = JSON.parse(row.payload);
+      payload.source.cards = [card];
+      app.store.db.prepare('UPDATE memory_proposals SET payload=? WHERE id=?').run(JSON.stringify(payload), id);
+    };
+    try {
+      const waiting = (await call(`/api/projects/${project.id}/proposals`)).proposals.find((p: any) => p.source.kind === 'meeting' && p.source.cards?.length);
+      const original = waiting.source.cards[0];
+      setCard(waiting.id, { id: 'card-question', startMs: original.startMs - 60_000 });
+      await page.goto(app.url);
+      await page.locator('#sugg-toggle').waitFor({ timeout: 10_000 });
+      if (!(await page.locator('#ok-rows').isVisible())) await page.locator('#sugg-toggle').click();
+      const row = page.locator(`#ok-rows [data-row="proposal:${waiting.id}"]`);
+      await row.locator('.ok-evidence', { hasText: 'also the Board card 01:00' }).waitFor({ timeout: 10_000 });
+      setCard(waiting.id, original);
+      await row.locator('[data-focus^="accept:"]').click();
+      const said = await row.locator('.inline-error', { hasText: 'now names other Board cards' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      check('changed cards: Add is refused and the row says why, showing the current card', said
+        && /also the Board card 02:00/.test(await row.locator('.ok-evidence').innerText()), await row.innerText().catch(() => ''));
+    } catch (error) {
+      check('changed cards: ran to the end', false, (error as Error).message.split('\n')[0]);
+    } finally { await context.close(); }
+  }
   // The seeded answer goes again (as a sync with no plan would take it): the next steps answer every suggestion left.
   new Proposals(app.store, memory, { clock: Date.now } as never).syncPlanAnswers(project.id, meetingId, []);
   // All done while you watch: the list stays open (nothing moves under the pointer) with its Fold link; Fold folds it.
