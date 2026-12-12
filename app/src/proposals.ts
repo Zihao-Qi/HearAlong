@@ -212,6 +212,12 @@ function alreadyDone(c: Change, items: Map<string, Item>): boolean {
   return false;
 }
 
+/** Whether a suggestion's source names exactly these Board cards (in any order). */
+function sameCards(source: Source, ids: string[]) {
+  const have = source.kind === 'meeting' && Array.isArray(source.cards) ? source.cards.filter(c => typeof c?.startMs === 'number').map(c => c.id) : [];
+  return have.length === ids.length && [...have].sort().join('\n') === [...ids].sort().join('\n');
+}
+
 export class Proposals {
   /** Payload refreshes since start (a row's Board cards after a rewrite): part of the project stamp, as the payload length may not change. */
   revision = 0;
@@ -361,10 +367,10 @@ export class Proposals {
           this.store.db.prepare('DELETE FROM memory_effects WHERE project=? AND ref=?').run(project, row.id);
         }
       }
-      // The same note in rewritten notes: its Board cards follow them, so the row (waiting, or skipped and brought back by Undo)
-      // shows the cards the current notes match it with. Only the cards: the notes version and place stay, as a plan's "For" tag
-      // finds the bullet by them; text and cited lines are part of the key, so they are unchanged.
-      for (const row of this.store.db.prepare("SELECT id, sourceKey, payload FROM memory_proposals WHERE project=? AND meetingId=? AND status IN ('pending','rejected') AND sourceKey NOT LIKE 'planAnswer:%'").all(project, meetingId) as { id: string; sourceKey: string; payload: string }[]) {
+      // The same note in rewritten notes: its Board cards follow them, so the row (waiting, or answered and brought back by
+      // Undo; memory keeps what an Add recorded) shows the cards the current notes match it with. Only the cards: the notes
+      // version and place stay, as a plan's "For" tag finds the bullet by them; text and cited lines are part of the key.
+      for (const row of this.store.db.prepare("SELECT id, sourceKey, payload FROM memory_proposals WHERE project=? AND meetingId=? AND status IN ('pending','rejected','accepted') AND sourceKey NOT LIKE 'planAnswer:%'").all(project, meetingId) as { id: string; sourceKey: string; payload: string }[]) {
         const fresh = currentSources?.get(row.sourceKey);
         if (!fresh || fresh.kind !== 'meeting') continue;
         const payload = JSON.parse(row.payload) as Plan;
@@ -667,10 +673,12 @@ export class Proposals {
    * Accepts a proposal, optionally as changed by the user ("Change match", Edit). `expect` is what the user saw; by default
    * the targets' versions when the proposal was made, so a target changed since is refused (409) and shown again.
    */
-  accept(project: string, id: string, options: { requestId: string; changes?: Change[]; expect?: Record<string, number>; source?: AcceptSource }) {
+  accept(project: string, id: string, options: { requestId: string; changes?: Change[]; expect?: Record<string, number>; source?: AcceptSource; cards?: string[] }) {
     return transaction(this.store.db, () => {
       const p = this.get(project, id);
       if (p.status !== 'pending') throw fail(409, `This proposal was already ${p.status}.`);
+      // `cards`: the Board cards the row showed. Rewritten notes may have matched others since: the Yes covers only what was seen.
+      if (options.cards && !sameCards(p.source, options.cards)) throw fail(409, 'This suggestion now names other Board cards. Check it and answer again.');
       // The user keeps the guessed commit as the source, with the original beside it (the agent's note, the file edit), or the original alone.
       // The guessed commit, or one the user picked, with the original (the note, the file edit) beside it; or the original alone.
       const picked = typeof options.source === 'object' ? options.source : options.source === 'suggested' && p.suggested?.kind === 'commit' ? p.suggested : null;
@@ -691,7 +699,7 @@ export class Proposals {
    * "Add all new" (right-pane redesign §6.2): each new item of a meeting accepted on its own. One already handled, changed
    * meanwhile or not a new item is skipped instead of failing the rest. Matches and status changes always need their own Yes.
    */
-  acceptEach(project: string, ids: string[], requestId: string) {
+  acceptEach(project: string, ids: string[], requestId: string, cards: Record<string, string[]> = {}) {
     if (!requestId) throw fail(400, 'A change needs a request id.');
     const batches: Record<string, string> = {};
     const created: Record<string, string> = {}; // the new item's id, for the row's "Added T-5 · Undo"
@@ -703,7 +711,7 @@ export class Proposals {
         this.flagDuplicates(project, id);
         const p = this.get(project, id);
         if (p.kind !== 'new' || p.flags.length) { skipped.push(id); continue; }
-        const result = this.accept(project, id, { requestId: `${requestId}:${id}` });
+        const result = this.accept(project, id, { requestId: `${requestId}:${id}`, ...(cards[id] ? { cards: cards[id] } : {}) });
         batches[id] = result.batch;
         const item = Object.values(result.created)[0];
         if (item) created[id] = item;

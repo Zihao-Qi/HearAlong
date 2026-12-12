@@ -1224,7 +1224,9 @@ export async function startServer(options: {
             const value = await json(req);
             if (!Array.isArray(value.ids) || !value.ids.length) throw new HttpError(400, 'Give the suggestions to add.');
             const ids = value.ids.map(String);
-            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''));
+            const cards = value.cards && typeof value.cards === 'object' ? Object.fromEntries(Object.entries(value.cards as Record<string, unknown>)
+              .filter(([, list]) => Array.isArray(list)).map(([id, list]) => [id, (list as unknown[]).map(String)])) : {};
+            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''), cards);
             changed(projectId);
             const first = Object.keys(result.batches)[0];
             if (first) proposals.briefSoon(projectId, meetingOfProposal(projectId, first));
@@ -1242,7 +1244,8 @@ export async function startServer(options: {
             if (verb === 'accept') {
               const source = await acceptSource(projectId, value.source);
               await settleAnswer(projectId, proposalId);
-              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source });
+              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source,
+                ...(Array.isArray(value.cards) ? { cards: value.cards.map(String) } : {}) });
               changed(projectId);
               proposals.briefSoon(projectId, meetingOfProposal(projectId, proposalId));
               send(res, 200, result); return;

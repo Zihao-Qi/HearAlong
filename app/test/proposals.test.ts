@@ -257,10 +257,23 @@ test('rewritten notes: a waiting suggestion of the same note shows the Board car
     await f.run('m1');
     f.proposals.reopen(P, first.id);
     assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C3', startMs: 7000 }]);
-    // Rewritten again without a card match: no card is shown.
-    f.notesBy.set('m1', withCards(4, {}));
+    // A Yes covers the cards the row showed: one drawn before the refresh (C2) is refused, "Add all new" leaves it waiting.
+    assert.throws(() => f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: ['C2'] }), /now names other Board cards/);
+    assert.deepEqual(f.proposals.acceptEach(P, [first.id], randomUUID(), { [first.id]: ['C2'] }).skipped, [first.id]);
+    const added = f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: ['C3'] });
+    const item = Object.values(added.created)[0] as string;
+    assert.deepEqual((f.memory.timeline(P, item).at(-1)?.source as any)?.cards, [{ id: 'C3', startMs: 7000 }], 'the Add records the cards it saw');
+    // Added, then the notes are rewritten: Undo of the Add brings the row back with the current cards.
+    f.notesBy.set('m1', withCards(4, { C4: 9000 }));
+    await f.run('m1');
+    f.memory.undo(P, added.batch, randomUUID());
+    f.proposals.undone(P, added.batch);
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C4', startMs: 9000 }]);
+    // Rewritten again without a card match: no card is shown, and a Yes that saw none goes through.
+    f.notesBy.set('m1', withCards(5, {}));
     await f.run('m1');
     assert.equal((f.proposals.list(P)[0].source as any).cards, undefined);
+    f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: [] });
   } finally { await f.close(); }
 });
 

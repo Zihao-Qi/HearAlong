@@ -3695,7 +3695,8 @@ function renderNeedsOk() {
 }
 async function addAllNew(list) {
   const { projectBase, post } = projectAccess(list[0]);
-  const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id) });
+  const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id),
+    cards: Object.fromEntries(list.flatMap(p => { const shown = shownCards(p).cards; return shown ? [[p.id, shown]] : []; })) });
   for (const p of list) if (result.batches[p.id]) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], item: result.created[p.id], at: Date.now() });
   await refreshProject();
   // The button is gone: focus moves to the first row still waiting, else to the suggestions line.
@@ -3908,7 +3909,11 @@ function acceptBody(p) {
   const choice = projectView.menu?.choices?.get(p.id);
   const expect = choice ? (choice === 'new' ? {} : { [choice]: projectView.data.items.find(i => i.id === choice)?.version })
     : projectView.menu?.reviewed?.has(p.id) ? currentVersions(p) : undefined;
-  return { ...(changes ? { changes } : {}), ...(expect ? { expect } : {}) };
+  return { ...(changes ? { changes } : {}), ...(expect ? { expect } : {}), ...shownCards(p) };
+}
+/** The Board cards a meeting suggestion's row showed: its Yes covers those only (the server refuses it if they changed since). */
+function shownCards(p) {
+  return p.source?.kind === 'meeting' ? { cards: (Array.isArray(p.source.cards) ? p.source.cards : []).filter(c => typeof c?.startMs === 'number').map(c => c.id) } : {};
 }
 function proposedText(p) {
   const choice = chosenTarget(p);
