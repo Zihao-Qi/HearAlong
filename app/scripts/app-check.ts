@@ -30,8 +30,10 @@ try {
   const page = await context.newPage();
   /**
    * Asks once for a service worker update and waits for it to settle (each read cut off after 5 s: a stuck page call cannot
-   * hold the wait). Not settled in 20 s: says what the browser had as a WARN line and asks once more, as an open tab would at
-   * its next navigation; still not settled: fails with what the browser had.
+   * hold the wait). Not settled in 20 s: says what the browser had as a WARN line, then leaves the page and comes back, as a
+   * closed and reopened tab would. A new worker that called skipWaiting can still sit in "waiting" while Chrome lets the old
+   * one finish work in progress (seen on busy CI runners, issue #95); with no page left on the old worker it activates.
+   * Still not settled: fails with what the browser had.
    */
   const updateUntil = async (name: string, settled: () => Promise<boolean>) => {
     const within = <T>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<never>((_, no) => setTimeout(() => no(new Error('timed out')), ms).unref())]);
@@ -51,7 +53,10 @@ try {
     };
     await ask();
     if (await wait(20_000)) return;
-    warnings.push(`WARN ${name}: not settled 20 s after the update was asked for; the browser had ${await had()}. Asked once more.`);
+    warnings.push(`WARN ${name}: not settled 20 s after the update was asked for; the browser had ${await had()}. Left the page and came back.`);
+    const at = page.url();
+    await page.goto('about:blank');
+    await page.goto(at).catch(() => {}); // the packaged server's offline page answers too
     await ask();
     if (await wait(20_000)) return;
     throw new Error(`${name}: not settled after a second update; the browser had ${await had()}`);
