@@ -508,6 +508,25 @@ for (const boundary of ['queue', 'directory read', 'after commit'] as const) tes
   } finally { held.release(); await s.close(); }
 });
 
+test('a publication in progress counts for its own meeting only (a Yes on another meeting\'s plan answer does not wait for it)', async () => {
+  const s = await setup(2);
+  const held = gate(), reached = gate();
+  try {
+    const [id, other] = s.ids;
+    await s.intoProject(id); await s.writeNotes(id);
+    const versions = (s.app.plans as any).options.versions as PlanVersions;
+    const publish = versions.publish.bind(versions);
+    versions.publish = async (...args) => { const result = await publish(...args); reached.release(); await held.promise; return result; };
+    const before = [s.app.plans.publicationsFor(id), s.app.plans.publicationsFor(other)];
+    const started = await s.call(`/api/meetings/${id}/plans/runs`, 'POST', { opId: op() });
+    await reached.promise;
+    assert.deepEqual([s.app.plans.publishingFor(id), s.app.plans.publishingFor(other)], [1, 0], 'only the publishing meeting is busy');
+    held.release();
+    await s.until(() => s.app.explorations.get(started.body.run.id)?.state === 'done', 'the publication to finish');
+    assert.deepEqual([s.app.plans.publishingFor(id), s.app.plans.publicationsFor(id) - before[0], s.app.plans.publicationsFor(other) - before[1]], [0, 1, 0]);
+  } finally { held.release(); await s.close(); }
+});
+
 test('automatic replacement rechecks setting after cancellation persistence', async () => {
   const s = await setup(2);
   const held = gate(), reached = gate(), block = gate();

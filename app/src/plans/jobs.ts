@@ -78,8 +78,16 @@ export class PlanJobs {
    * Project reads its "plan ›" links again.
    */
   publications = 0;
-  /** Publications in progress: a new version can be readable before its publish call ends (plan answers read again meanwhile). */
-  publishing = 0;
+  /**
+   * Per meeting: publications in progress (a new version can be readable before its publish call ends) and done (versions and
+   * saved notes). A plan answer reads only its own meeting's plans and notes, so another meeting publishing never holds up its Yes.
+   */
+  private publishingIn = new Map<string, number>();
+  private publishedIn = new Map<string, number>();
+  publishingFor(meetingId: string) { return this.publishingIn.get(meetingId) ?? 0; }
+  publicationsFor(meetingId: string) { return this.publishedIn.get(meetingId) ?? 0; }
+  /** A version published or notes saved in this meeting. */
+  countPublication(meetingId: string) { this.publications++; this.publishedIn.set(meetingId, this.publicationsFor(meetingId) + 1); }
   private manifests = new Map<string, { at: number; key: string; digest: Promise<string> }>();
   private progress = new Map<string, PlanProgress>();
   private submitting = new Map<string, Promise<unknown>>();
@@ -458,10 +466,14 @@ export class PlanJobs {
         ctx.signal.throwIfAborted();
         await saveRunPlans(ctx.folder, doc);
         ctx.signal.throwIfAborted();
-        this.publishing++;
+        this.publishingIn.set(meetingId, this.publishingFor(meetingId) + 1);
         let published: Awaited<ReturnType<typeof o.versions.publish>> | undefined;
         // Counted as published in the same step as it stops being in progress: a reader never sees neither.
-        try { published = await o.versions.publish(meetingId, doc, ctx.commit); } finally { this.publishing--; if (published && 'published' in published) this.publications++; }
+        try { published = await o.versions.publish(meetingId, doc, ctx.commit); } finally {
+          const left = this.publishingFor(meetingId) - 1;
+          if (left > 0) this.publishingIn.set(meetingId, left); else this.publishingIn.delete(meetingId);
+          if (published && 'published' in published) this.countPublication(meetingId);
+        }
         if (kind === 'plan' && ('published' in published || 'conflict' in published)) await history.record('plans', o.clock() - progress.startedAt).catch(error => console.warn('Plans duration:', error));
         if ('published' in published) {
           try { o.published?.(meetingId); } catch (error) { console.warn(`After plans: ${(error as Error).message}`); }

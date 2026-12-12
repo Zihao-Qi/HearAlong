@@ -228,6 +228,90 @@ test('a run records nothing by itself: every change waits as a suggestion, and r
   } finally { await f.close(); }
 });
 
+test('rewritten notes: a waiting suggestion of the same note shows the Board cards the current notes match it with', async () => {
+  const f = await fixture();
+  try {
+    const withCards = (version: number, cards: Record<string, number>) => {
+      const record = notes('m1', version, [{ ...note('actions', 'Label the drawers.', 'a'), ...(Object.keys(cards).length ? { cards: Object.keys(cards) } : {}) }]);
+      record.cards = Object.fromEntries(Object.entries(cards).map(([id, startMs]) => [id, { type: 'action' as const, text: 'Label the drawers', startMs }]));
+      return record;
+    };
+    f.notesBy.set('m1', withCards(1, { C1: 2000 }));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
+    assert.equal((await f.run('m1')).state, 'done');
+    const [first] = f.proposals.list(P);
+    assert.deepEqual((first.source as any).cards, [{ id: 'C1', startMs: 2000 }]);
+    // Rewritten: the same bullet, now matched with another card. No model call; the row follows the new notes.
+    f.notesBy.set('m1', withCards(2, { C2: 5000 }));
+    const calls = f.calls.length;
+    assert.equal((await f.run('m1')).state, 'done');
+    assert.equal(f.calls.length, calls, 'the note was handled before');
+    const [second] = f.proposals.list(P);
+    assert.equal(second.id, first.id, 'the same suggestion still waits');
+    // Only the cards follow: the notes version and place stay, as a plan's "For" tag finds the bullet by them.
+    assert.deepEqual([(second.source as any).cards, (second.source as any).notesVersion, (second.source as any).index], [[{ id: 'C2', startMs: 5000 }], 1, 0]);
+    assert.ok(f.proposals.revision > 0, 'the refresh changes the project stamp');
+    // Skipped, then the notes are rewritten: Undo brings the row back with the current cards.
+    f.proposals.reject(P, first.id);
+    f.notesBy.set('m1', withCards(3, { C3: 7000 }));
+    await f.run('m1');
+    f.proposals.reopen(P, first.id);
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C3', startMs: 7000 }]);
+    // A Yes covers the cards the row showed: one drawn before the refresh (C2) is refused, "Add all new" leaves it waiting.
+    assert.throws(() => f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: ['C2'] }), /now names other Board cards/);
+    assert.deepEqual(f.proposals.acceptEach(P, [first.id], randomUUID(), { [first.id]: ['C2'] }).skipped, [first.id]);
+    const added = f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: ['C3'] });
+    const item = Object.values(added.created)[0] as string;
+    assert.deepEqual((f.memory.timeline(P, item).at(-1)?.source as any)?.cards, [{ id: 'C3', startMs: 7000 }], 'the Add records the cards it saw');
+    // Added, then the notes are rewritten: Undo of the Add brings the row back with the current cards.
+    f.notesBy.set('m1', withCards(4, { C4: 9000 }));
+    await f.run('m1');
+    f.memory.undo(P, added.batch, randomUUID());
+    f.proposals.undone(P, added.batch);
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C4', startMs: 9000 }]);
+    // Rewritten again without a card match: no card is shown, and a Yes that saw none goes through.
+    f.notesBy.set('m1', withCards(5, {}));
+    await f.run('m1');
+    assert.equal((f.proposals.list(P)[0].source as any).cards, undefined);
+    // The same words cited at another moment (another line id): the same key, but that bullet's cards are not this row's.
+    const moved = withCards(6, { C9: 11000 });
+    moved.notes.actions[0] = { ...moved.notes.actions[0], cites: ['z'] };
+    moved.sources = { z: { ...moved.sources.a, startMs: 60_000, endMs: 60_900 } };
+    f.notesBy.set('m1', moved);
+    await f.run('m1');
+    const kept = f.proposals.list(P)[0];
+    assert.deepEqual([kept.id, (kept.source as any).cards], [first.id, undefined]);
+    // A page from before the check sends no cards: a refreshed row asks for a reload instead of being added unseen.
+    assert.throws(() => f.proposals.accept(P, first.id, { requestId: randomUUID() }), /Reload the page/);
+    f.proposals.accept(P, first.id, { requestId: randomUUID(), cards: [] });
+  } finally { await f.close(); }
+});
+
+test('rewritten notes: cards follow only when every cited line is the same, past the first eight', async () => {
+  const f = await fixture();
+  try {
+    const cites = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+    const record = (version: number, last: string, card: string | null) => {
+      const r = notes('m1', version, [{ ...note('actions', 'Label the drawers.', 'a'), cites: [...cites.slice(0, 8), last], ...(card ? { cards: [card] } : {}) }]);
+      r.sources[last] = { ...r.sources.i ?? r.sources[last], text: 'line i' };
+      r.cards = card ? { [card]: { type: 'action', text: 'Label the drawers', startMs: 4000 } } : {};
+      return r;
+    };
+    f.notesBy.set('m1', record(1, 'i', null));
+    f.answers.push({ results: [{ source: 'S1', changes: [{ kind: 'new' }] }] });
+    await f.run('m1');
+    // The ninth citation is now another line with the same words; the new card matched only that line.
+    f.notesBy.set('m1', record(2, 'j', 'C1'));
+    await f.run('m1');
+    const [row] = f.proposals.list(P);
+    assert.equal((row.source as any).cards, undefined, 'another line: not this row\'s card');
+    // The same nine lines with a card: it follows.
+    f.notesBy.set('m1', record(3, 'i', 'C1'));
+    await f.run('m1');
+    assert.deepEqual((f.proposals.list(P)[0].source as any).cards, [{ id: 'C1', startMs: 4000 }]);
+  } finally { await f.close(); }
+});
+
 test('accepting checks the versions the proposal saw; Change match applies the user\'s choice; Undo of a rejection', async () => {
   const f = await fixture();
   try {

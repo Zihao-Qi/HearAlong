@@ -90,7 +90,10 @@ const guarded = fn => async (...args) => {
 };
 /** One error line inside the closest row, form or section of a control; cleared by its next success. */
 function inlineError(control, message) {
-  const place = control?.isConnected ? control.closest('.ok-row, .mem-edit, .mem-actions, .lists-bar, .brief-meta, .brief-edit, .tell-result, form, .board-card, .board-bar, .settings-section, dialog, section') : null;
+  // A row redrawn while the action ran (a refused Yes reloads the suggestions): the line goes into the row with the same key.
+  const key = control && !control.isConnected ? control.closest('[data-row]')?.dataset.row : undefined;
+  const row = key ? document.querySelector(`[data-row="${CSS.escape(key)}"]`) : null;
+  const place = row ?? (control?.isConnected ? control.closest('.ok-row, .mem-edit, .mem-actions, .lists-bar, .brief-meta, .brief-edit, .tell-result, form, .board-card, .board-bar, .settings-section, dialog, section') : null);
   if (!place) return;
   place.querySelector(':scope > .inline-error')?.remove();
   if (!message) return;
@@ -583,6 +586,8 @@ function replayPlaying() {
   const replay = lastSnapshot?.replay;
   return Boolean(replay && replay.positionMs < replay.durationMs);
 }
+/** Switching meetings waits for a recording (or a start, or the mic prompt) to finish. */
+function switchLocked() { return Boolean(capture) || busy || requestingMic; }
 function controls() {
   const activeBefore = document.activeElement;
   const recording = Boolean(capture);
@@ -607,11 +612,12 @@ function controls() {
   const snapshotReady = lastSnapshot?.meetingId === meetingId;
   $('start').disabled = !ready || !snapshotReady || Boolean(lastSnapshot?.replay);
   // Switching and new meetings wait for the recording to stop; renaming is fine during one.
-  const locked = recording || busy || requestingMic;
+  const locked = switchLocked();
   $('new-meeting').disabled = locked;
   $('open-replay').disabled = locked;
   $('rename-meeting').disabled = busy || !meetingId;
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
+  for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
 }
@@ -708,6 +714,7 @@ function applyLayout() {
   const activeBefore = document.activeElement;
   const wrap = $('notes-options-wrap');
   const notesHadFocus = Boolean(wrap && activeBefore && wrap.contains?.(activeBefore));
+  const checklistHadFocus = Boolean(activeBefore && $('after-meeting').contains(activeBefore));
   const narrow = window.innerWidth < COMPACT_BELOW;
   const compact = narrow; // the width decides (the mini view covers a small window during a call)
   const changed = compact !== layoutView.compact;
@@ -740,6 +747,15 @@ function applyLayout() {
     target?.focus?.();
   }
   if (changed) restoreScroll();
+  // The checklist moves between the Board pane's head and the Board tab: moving it drops the focus. It comes back where it was
+  // when the list is on screen, brought into view once the restored scroll has applied (a frame later), else to the selected tab.
+  const lost = !document.activeElement || document.activeElement === document.body;
+  if (changed && checklistHadFocus && lost) {
+    if (activeBefore.isConnected && activeBefore.offsetParent !== null) {
+      activeBefore.focus({ preventScroll: true });
+      requestAnimationFrame(() => { if (document.activeElement === activeBefore) activeBefore.scrollIntoView({ block: 'nearest' }); });
+    } else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
+  }
   fitStartMenu();
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
   updateBoardBadge();
@@ -3682,7 +3698,8 @@ function renderNeedsOk() {
 }
 async function addAllNew(list) {
   const { projectBase, post } = projectAccess(list[0]);
-  const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id) });
+  const result = await post(`${projectBase()}/proposals/accept-each`, { requestId: requestId(), ids: list.map(p => p.id),
+    cards: Object.fromEntries(list.flatMap(p => { const shown = shownCards(p).cards; return shown ? [[p.id, shown]] : []; })) });
   for (const p of list) if (result.batches[p.id]) projectView.resolved.set(p.id, { proposal: p, state: 'accepted', batch: result.batches[p.id], item: result.created[p.id], at: Date.now() });
   await refreshProject();
   // The button is gone: focus moves to the first row still waiting, else to the suggestions line.
@@ -3802,7 +3819,29 @@ function sourceLine(p) {
         if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
       });
       wrap.append(open);
-    } else wrap.append(el('span', `from the plans of ${status?.meetings.find(m => m.id === s.meetingId)?.title ?? 'a meeting'}`, 'muted'));
+    } else {
+      const other = status?.meetings.find(m => m.id === s.meetingId);
+      wrap.append(el('span', `from the plans of ${other?.title ?? 'a meeting'}`, 'muted'));
+      // That meeting opens with its Plans tab and the plan outlined; switching waits for a recording to stop, as in the meeting menu.
+      if (other && plansView) {
+        wrap.append(el('span', ' · ', 'muted'));
+        const open = focusKey(el('button', 'sources ›', 'link-button plan-sources'), `plan-sources:${p.id}`);
+        open.dataset.meeting = other.id;
+        open.setAttribute('aria-label', `Open ${other.title} and show the plan and its sources in Plans`);
+        open.disabled = switchLocked();
+        open.onclick = guarded(async () => {
+          if (switchLocked() || !status?.meetings.some(m => m.id === other.id)) return;
+          selectMeeting(other.id);
+          void refreshStatus();
+          if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+          if (meetingId !== other.id) return;
+          // The button went with the switch: the focus waits on the Plans tab until the outline puts it on the plan.
+          if (!document.activeElement || document.activeElement === document.body) $(layoutView.compact ? 'ctab-plans' : 'tab-plans')?.focus();
+          if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
+        });
+        wrap.append(open);
+      }
+    }
     return wrap;
   }
   if (s.kind === 'agent') return el('span', `Note from an agent · ${wallClock(p.createdAt)}`, 'muted small');
@@ -3873,7 +3912,11 @@ function acceptBody(p) {
   const choice = projectView.menu?.choices?.get(p.id);
   const expect = choice ? (choice === 'new' ? {} : { [choice]: projectView.data.items.find(i => i.id === choice)?.version })
     : projectView.menu?.reviewed?.has(p.id) ? currentVersions(p) : undefined;
-  return { ...(changes ? { changes } : {}), ...(expect ? { expect } : {}) };
+  return { ...(changes ? { changes } : {}), ...(expect ? { expect } : {}), ...shownCards(p) };
+}
+/** The Board cards a meeting suggestion's row showed: its Yes covers those only (the server refuses it if they changed since). */
+function shownCards(p) {
+  return p.source?.kind === 'meeting' ? { cards: (Array.isArray(p.source.cards) ? p.source.cards : []).filter(c => typeof c?.startMs === 'number').map(c => c.id) } : {};
 }
 function proposedText(p) {
   const choice = chosenTarget(p);

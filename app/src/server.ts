@@ -417,7 +417,7 @@ export async function startServer(options: {
       return [value('SELECT count(*), max(at) FROM memory_batches WHERE project=?'),
         value("SELECT count(*), sum(status='pending'), max(createdAt), max(resolvedAt), group_concat(CASE WHEN status='pending' THEN id END), sum(CASE WHEN status='pending' THEN length(payload) END) FROM memory_proposals WHERE project=?"),
         value('SELECT max(version) FROM memory_brief WHERE project=?'), value("SELECT count(*), max(at) FROM memory_captures WHERE project=?"),
-        value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state].join(':');
+        value('SELECT count(*), max(at) FROM memory_inbox WHERE project=?'), files.state(projectId).state, proposals.revision].join(':');
     };
     /** After any change to a project's memory: edits read back can resolve, and the files are regenerated. */
     // After every committed change: suggestions it made impossible or already true are withdrawn (right-pane redesign §6.3).
@@ -436,7 +436,7 @@ export async function startServer(options: {
     // replayed or transcribed wait for "Update memory from these notes" (or the next notes after Stop).
     afterNotes = id => {
       // Notes saved anywhere change which plan "plan ›" finds (plan tags read the notes): part of the memory stamp.
-      planJobs.publications++;
+      planJobs.countPublication(id);
       // "Plan after the notes" (M7b), when the project has it on; the run waits for the memory update, which goes first.
       void planJobs.notesSaved(id).catch(error => console.warn(`Plan after the notes: ${(error as Error).message}`));
       if (!proposals.enabled || !projects.projectOf(id) || stillComing(id)) return;
@@ -575,10 +575,10 @@ export async function startServer(options: {
       for (let tries = 0; ; tries++) {
         if (tries >= 20) throw new HttpError(409, 'Plans are being published; try again in a moment.');
         if (projects.projectOf(meetingId) !== projectId) throw new HttpError(409, 'This meeting moved to another project, so its plan answers are no longer suggested here.');
-        if (planJobs.publishing) { await new Promise(r => setTimeout(r, 100)); continue; }
-        const published = planJobs.publications;
+        if (planJobs.publishingFor(meetingId)) { await new Promise(r => setTimeout(r, 100)); continue; }
+        const published = planJobs.publicationsFor(meetingId);
         const wanted = await planJobs.answerPlans(projectId, meetingId);
-        if (planJobs.publishing || planJobs.publications !== published || projects.projectOf(meetingId) !== projectId) continue;
+        if (planJobs.publishingFor(meetingId) || planJobs.publicationsFor(meetingId) !== published || projects.projectOf(meetingId) !== projectId) continue;
         proposals.syncPlanAnswers(projectId, meetingId, wanted);
         break;
       }
@@ -1224,7 +1224,9 @@ export async function startServer(options: {
             const value = await json(req);
             if (!Array.isArray(value.ids) || !value.ids.length) throw new HttpError(400, 'Give the suggestions to add.');
             const ids = value.ids.map(String);
-            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''));
+            const cards = value.cards && typeof value.cards === 'object' ? Object.fromEntries(Object.entries(value.cards as Record<string, unknown>)
+              .filter(([, list]) => Array.isArray(list)).map(([id, list]) => [id, (list as unknown[]).map(String)])) : {};
+            const result = proposals.acceptEach(projectId, ids, String(value.requestId ?? ''), cards);
             changed(projectId);
             const first = Object.keys(result.batches)[0];
             if (first) proposals.briefSoon(projectId, meetingOfProposal(projectId, first));
@@ -1242,7 +1244,8 @@ export async function startServer(options: {
             if (verb === 'accept') {
               const source = await acceptSource(projectId, value.source);
               await settleAnswer(projectId, proposalId);
-              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source });
+              const result = proposals.accept(projectId, proposalId, { requestId: String(value.requestId ?? ''), changes: value.changes, expect: value.expect, source,
+                ...(Array.isArray(value.cards) ? { cards: value.cards.map(String) } : {}) });
               changed(projectId);
               proposals.briefSoon(projectId, meetingOfProposal(projectId, proposalId));
               send(res, 200, result); return;
