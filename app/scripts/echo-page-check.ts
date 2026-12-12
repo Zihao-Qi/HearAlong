@@ -163,6 +163,8 @@ try {
   await page.unroute('**/segment-location?*');
   results.push('a newer citation click and a meeting switch away/back both invalidate older in-flight lookups');
 
+  // Switching away and back reloads the transcript: a citation clicked before its line is back cannot find it (CI, #114/#116).
+  await page.locator(`#transcript span[data-id="${remoteIds[0]}"]`).waitFor({ state: 'attached' });
   await page.setViewportSize({ width: 390, height: 844 }); await page.locator('#ctab-notes').click();
   await page.route('**/segment-location?*', route => route.fulfill({ status: 404, json: { error: 'Line not found.' } }));
   const beforeScroll = await page.locator('#notes-panel').evaluate(n => n.scrollTop);
@@ -172,7 +174,8 @@ try {
   assert.equal(await page.locator('#notes-panel').evaluate(n => n.scrollTop), beforeScroll);
   await page.screenshot({ path: join(out, 'compact-failed-citation.png') });
   await page.unroute('**/segment-location?*'); await note(0).click();
-  await page.locator(`#transcript span[data-id="${remoteIds[0]}"].flash.cited`).waitFor();
+  // The lasting mark: new speech redrawing the paragraph keeps .cited but does not replay the one-time flash.
+  await page.locator(`#transcript span[data-id="${remoteIds[0]}"].cited`).waitFor();
   assert.equal(await page.locator('#ctab-live').getAttribute('aria-selected'), 'true');
   await page.screenshot({ path: join(out, 'compact-citation.png') });
   results.push('compact citation changes pane only on success; lookup failure preserves pane and scroll');

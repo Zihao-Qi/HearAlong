@@ -101,10 +101,13 @@ function inlineError(control, message) {
 
 // ---------- Transcript: keyed paragraphs, never re-rendered under the user's selection ----------
 
+// The last citation's lines stay marked when new speech redraws their paragraph (the one-time flash is not replayed).
+let citedLines = new Set();
 function segmentNode(segment) {
   const span = el('span');
   span.dataset.id = segment.id;
   span.id = `transcript-${segment.id}`;
+  if (citedLines.has(segment.id)) span.classList.add('cited');
   let at = 0;
   for (const edit of [...segment.edits].sort((a, b) => a.start - b.start)) {
     if (edit.start < at || edit.end > segment.text.length) continue;
@@ -504,6 +507,7 @@ function selectMeeting(id) {
   $('search-results').replaceChildren();
   store.set('meeting-id', id ?? '');
   view.reset();
+  citedLines = new Set();
   lastSnapshot = undefined;
   segmentsPoll.reset();
   updateTranscriptDownloads(id);
@@ -861,6 +865,7 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId]) {
   node.scrollIntoView({ block: 'center', behavior: switched ? 'auto' : 'smooth' });
   view.jumped();
   $('transcript').querySelectorAll('.cited').forEach(old => old.classList.remove('cited'));
+  citedLines = new Set([node.dataset.id, ...citedIds]);
   node.classList.remove('flash');
   void node.offsetWidth;
   node.classList.add('flash');
