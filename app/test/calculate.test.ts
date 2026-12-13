@@ -633,13 +633,20 @@ test('the footprint reader reads what top reads, and the guard uses it instead o
   assert.equal(await exit(1), 1);
   // A process that has ended but is not yet collected (a zombie) reads as footprint 0: the reader says it is gone, with no
   // reading. Before, it printed "0", which the guard takes for a bad line and hands over to top (#122, CI: "no top run").
-  const zombieParent = spawn('/bin/sh', ['-c', '/bin/sleep 0.05 & echo $!; exec /bin/sleep 5'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // The shell becomes a sleep that never collects its ended child; the child outlives the exec, so it is not collected early.
+  const zombieParent = spawn('/bin/sh', ['-c', '/bin/sleep 0.3 & echo $!; exec /bin/sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
   t.after(() => zombieParent.kill('SIGKILL'));
   const zombie = Number(await new Promise<string>(resolve => zombieParent.stdout!.once('data', part => resolve(String(part).trim()))));
-  for (let i = 0; i < 100 && !/Z/.test(await read('/bin/ps', ['-o', 'stat=', '-p', String(zombie)]).catch(() => '')); i++) await new Promise(resolve => setTimeout(resolve, 20));
+  let zombieState = '';
+  for (let i = 0; i < 250 && !/Z/.test(zombieState); i++) {
+    zombieState = await read('/bin/ps', ['-o', 'stat=', '-p', String(zombie)]).catch(() => '');
+    if (!/Z/.test(zombieState)) await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.match(zombieState, /Z/, 'the test process became a zombie'); // not already collected, which reads as gone anyway
   const zombieRead = spawn(bin, [String(zombie), '50'], { stdio: ['ignore', 'pipe', 'ignore'] });
   let zombieOutput = ''; zombieRead.stdout!.on('data', part => { zombieOutput += part; });
-  const zombieExit = await Promise.race([new Promise<number | null>(resolve => zombieRead.once('exit', resolve)), new Promise<string>(resolve => setTimeout(() => resolve('still reading'), 2000))]);
+  // 'close' comes after all of its output has been read.
+  const zombieExit = await Promise.race([new Promise<number | null>(resolve => zombieRead.once('close', resolve)), new Promise<string>(resolve => setTimeout(() => resolve('still reading'), 2000))]);
   zombieRead.kill('SIGKILL'); zombieParent.kill('SIGKILL');
   assert.deepEqual({ exit: zombieExit, output: zombieOutput }, { exit: 0, output: '' }, 'a zombie is gone, not a reading');
 
@@ -698,7 +705,7 @@ test('a reader that goes silent leaves the calculation paused, never unchecked',
   const lagMs = Math.max(0, ...gaps.map(gap => Math.min(gap.to, steps[2]!.at) - Math.max(gap.from, steps[1]!.at) - 20));
   assert.ok(ranMs <= 250 + lagMs + 100, `run window ${Math.round(ranMs)} ms with timers ${Math.round(lagMs)} ms late`);
   const printed = result.details.stdout.trim().split('\n').filter(Boolean).length;
-  const wall = (at: number) => Math.round(performance.timeOrigin + at);
+  const offset = Date.now() - performance.now(), wall = (at: number) => Math.round(offset + at); // the child's ticks use Date.now()
   assert.ok(printed <= Math.floor(ranMs / 50) + 1, `ticked only while let run (${Math.round(ranMs)} ms): ${printed} ticks; `
     + `resumed at ${wall(steps[1]!.at)}, paused at ${wall(steps[2]!.at)}, first pause at ${wall(steps[0]!.at)}; ticks (n, time): ${result.details.stdout.trim().split('\n').join(' | ')}`);
   assert.deepEqual(await readdir(join(f.root, 'processes')), [], JSON.stringify(result));

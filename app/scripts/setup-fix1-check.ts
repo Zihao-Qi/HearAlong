@@ -122,7 +122,7 @@ export async function runSetupFix1Checks(check: Check) {
       page.evaluate(() => {
         window.dispatchEvent(new PageTransitionEvent('pagehide'));
         const send = window.fetch.bind(window);
-        window.fetch = (input, init) => init?.keepalive ? send(input, init) : new Promise<Response>(() => {});
+        window.fetch = (input, init) => (init?.keepalive ?? (input instanceof Request && input.keepalive)) ? send(input, init) : new Promise<Response>(() => {});
       }),
     ]);
     await page.close();

@@ -2,7 +2,8 @@
 // compressed pages) every <interval> milliseconds, one line each, for the calculation memory guard
 // (pi-extensions/calculate.ts). It only reads that process's usage. It exits 0 once the process is gone or its output
 // closes (the guard stopped listening), and 1 when the usage cannot be read. A process that has ended but is not yet
-// collected by its parent (a zombie) still answers, with a footprint of 0: that is gone too, not a reading.
+// collected by its parent (a zombie) still answers, with its exit time set and a footprint of 0: that is gone too, not a
+// reading.
 // Usage: footprint <pid> <interval ms>
 import Darwin
 
@@ -18,7 +19,7 @@ while true {
     $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
   }
   if status != 0 { exit(errno == ESRCH ? 0 : 1) }
-  if info.ri_phys_footprint == 0 { exit(0) } // ended, not yet collected: no live process has an empty footprint
+  if info.ri_proc_exit_abstime != 0 { exit(0) } // ended, not yet collected
   if fputs("\(info.ri_phys_footprint)\n", stdout) < 0 || fflush(stdout) != 0 { exit(0) }
   if getppid() != parent { exit(0) } // the guard is gone
   usleep(ms * 1000)
