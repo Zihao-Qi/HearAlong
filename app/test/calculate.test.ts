@@ -705,7 +705,8 @@ test('a reader that goes silent leaves the calculation paused, never unchecked',
   // The window is 250 ms, late only by the measured timer delay; ticks count against the time it actually lasted.
   const ranMs = steps[2]!.at - steps[1]!.at;
   const lagMs = Math.max(0, ...gaps.map(gap => Math.min(gap.to, steps[2]!.at) - Math.max(gap.from, steps[1]!.at) - 20));
-  assert.ok(ranMs <= 250 + lagMs + 100, `run window ${Math.round(ranMs)} ms with timers ${Math.round(lagMs)} ms late`);
+  // Not shorter either: a repeat left running past the resume would stop it at once.
+  assert.ok(ranMs >= 200 && ranMs <= 250 + lagMs + 100, `run window ${Math.round(ranMs)} ms with timers ${Math.round(lagMs)} ms late`);
   const printed = result.details.stdout.trim().split('\n').filter(Boolean).length;
   const offset = Date.now() - performance.now(), wall = (at: number) => Math.round(offset + at); // the child's ticks use Date.now()
   assert.ok(printed <= Math.floor(ranMs / 50) + 1, `ticked only while let run (${Math.round(ranMs)} ms): ${printed} ticks; `
@@ -733,12 +734,15 @@ test('a pause the system drops is repeated, so the calculation stops anyway (#12
   const result = await f.run('let n = 0; setInterval(() => console.log(++n, Date.now()), 50)');
   assert.equal(result.details.timedOut, true, JSON.stringify(result));
   assert.equal(dropped, true, JSON.stringify(sent));
-  const resumedAt = sent.find(entry => entry.signal === 'SIGCONT')!.at;
-  const held = sent.find(entry => entry.signal === 'SIGSTOP' && entry.at > resumedAt && !entry.dropped);
+  const resumedAt = sent.find(entry => entry.signal === 'SIGCONT')!.at, droppedIndex = sent.findIndex(entry => entry.dropped);
+  // The dropped stop is the one ending the 250 ms window, not a repeat left running past the resume.
+  const droppedAt = sent[droppedIndex]!.at;
+  assert.ok(droppedAt - resumedAt >= 200, `dropped stop came ${Math.round(droppedAt - resumedAt)} ms after the resume: ${JSON.stringify(sent)}`);
+  const held = sent.slice(droppedIndex + 1).find(entry => entry.signal === 'SIGSTOP');
   assert.ok(held, `no stop reached the calculation after the dropped one: ${JSON.stringify(sent)}`);
   // It ran from the resume until the repeated stop, not on to the time limit.
   const ranMs = held.at - resumedAt, printed = result.details.stdout.trim().split('\n').filter(Boolean).length;
-  assert.ok(ranMs < 250 + 500, `repeated stop came ${Math.round(ranMs)} ms after the resume`);
+  assert.ok(held.at - droppedAt < 500, `repeated stop came ${Math.round(held.at - droppedAt)} ms after the dropped one`);
   assert.ok(printed <= Math.floor(ranMs / 50) + 1, `ticked only until the repeated stop (${Math.round(ranMs)} ms): ${printed} ticks`);
   assert.deepEqual(await readdir(join(f.root, 'processes')), [], JSON.stringify(result));
 });
