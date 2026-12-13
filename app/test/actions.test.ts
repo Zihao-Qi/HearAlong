@@ -39,7 +39,7 @@ async function fixture() {
   return { directory, store, meeting, roots, materials, outside, segments, async close() { store.close(); await rm(folder, { recursive: true, force: true }); } };
 }
 const result = (text: string, extra: Partial<PiTaskResult> = {}): PiTaskResult => ({
-  text, ms: 1, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [], provider: 'openai-codex', model: 'gpt-6.1-sol', ...extra,
+  text, ms: 1, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [], provider: 'openai', model: 'gpt-6.1-sol', ...extra,
 });
 const META = (sources: unknown[]) => `\n<<<META\n${JSON.stringify({ sources, assumptions: ['all packets are unopened'], openPoints: [] })}\nMETA>>>`;
 

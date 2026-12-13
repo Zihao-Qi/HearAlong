@@ -212,7 +212,7 @@ test('notes jobs: one at a time, success-only publication, staleness, interrupte
   try {
     const replies: (() => Promise<string>)[] = [];
     const calls: Parameters<NotesRunner>[0][] = [];
-    const runner: NotesRunner = async input => { calls.push(input); return { text: await replies.shift()!(), provider: 'openai-codex', model: 'gpt-6.1-sol' }; };
+    const runner: NotesRunner = async input => { calls.push(input); return { text: await replies.shift()!(), provider: 'openai', model: 'gpt-6.1-sol' }; };
     const jobs = new NotesJobs({ store: f.store, directory: f.directory, runner, clock: Date.now, glossaryFor: async () => null });
     let release!: () => void;
     replies.push(() => new Promise(resolve => { release = () => resolve(JSON.stringify({ summary: [{ text: 'Rail B holds the matinee waistcoats.', cites: ['S1'], quote: 'Keep the striped waistcoats on rail B' }] })); }));
@@ -225,7 +225,7 @@ test('notes jobs: one at a time, success-only publication, staleness, interrupte
     while ((await jobs.status(f.meeting.id)).job) await new Promise(r => setTimeout(r, 5));
     const first = await jobs.status(f.meeting.id);
     assert.equal(first.notes?.version, 1);
-    assert.equal(first.notes?.model, 'openai-codex/gpt-6.1-sol');
+    assert.equal(first.notes?.model, 'openai/gpt-6.1-sol');
     assert.equal(first.stale, false);
     assert.match(calls[0].inputPath, /input-[\w-]+\.md$/);
 

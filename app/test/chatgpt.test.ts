@@ -6,7 +6,6 @@ import lockfile from 'proper-lockfile';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatGptSignIn, type ChatGptOptions } from '../src/setup/chatgpt.ts';
-import { moveToChatGpt } from '../src/setup/ai-settings.ts';
 import { piKeysVersion, piLaunch, setPiAgentDir } from '../src/pi-command.ts';
 import { AiSetup, modelChoices, type AiSettings } from '../src/setup/ai.ts';
 import { fakePi, until } from './helpers/setup-pi.ts';
@@ -54,7 +53,7 @@ test('sign-in registers HearAlong with PKCE on a loopback callback, then stores 
   assert.equal(p.get('resource'), 'https://api.openai.com/v1');
   assert.ok(p.get('scope')?.split(' ').includes('chatgpt.tokens.use.direct'));
   assert.equal(f.chatgpt.status().state, 'waiting');
-  assert.equal(f.chatgpt.switched(), false, 'nothing switches before the sign-in finishes');
+  assert.equal(f.chatgpt.signedIn(), false, 'nothing is signed in before the sign-in finishes');
 
   const page = await f.browser({ code: 'fictional-code', state: p.get('state')!, client_id: 'oaiapp_fictional' });
   assert.equal(page.status, 200);
@@ -75,7 +74,7 @@ test('sign-in registers HearAlong with PKCE on a loopback callback, then stores 
   assert.ok(auth.openai.expires > Date.now() + 50 * 60_000 && auth.openai.expires < Date.now() + 3600_000, 'expiry with a margin');
   assert.equal((await stat(f.chatgpt.authPath)).mode & 0o777, 0o600);
   assert.equal(f.chatgpt.agentDir, join(f.directory, 'pi-agent'));
-  assert.ok(f.chatgpt.switched() && f.chatgpt.signedIn());
+  assert.ok(f.chatgpt.signedIn());
 });
 
 test('an out-of-date state is answered but the sign-in keeps waiting; a refusal ends it with a short reason', async t => {
@@ -104,12 +103,11 @@ test('a grant without plan sharing, or an unexpected answer, signs nobody in', a
   assert.equal(noClient.calls.length, 0);
 });
 
-test('sign-out removes the credential at once, keeps HearAlong on its own folder and revokes the refresh token', async t => {
+test('sign-out removes the credential at once and revokes the refresh token', async t => {
   const f = await signIn(t);
   await f.browser({ code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_fictional' });
   await f.chatgpt.signOut();
   assert.equal(f.chatgpt.signedIn(), false);
-  assert.ok(f.chatgpt.switched(), 'signed out stays on HearAlong’s own folder: the old route does not come back');
   assert.deepEqual(JSON.parse(await readFile(f.chatgpt.authPath, 'utf8')), {});
   assert.deepEqual(f.chatgpt.status(), { state: 'out' });
   for (let i = 0; i < 50 && f.calls.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
@@ -166,12 +164,12 @@ test('Cancel while the credential is saved (Pi holds the lock) does not undo it;
   assert.deepEqual(Object.keys(auth).sort(), ['anthropic', 'openai']);
 });
 
-test('a failed first write switches nothing', async t => {
+test('a failed first write signs nothing in', async t => {
   const f = await signIn(t);
   await mkdir(f.chatgpt.authPath, { recursive: true }); // auth.json cannot be written
   const page = await f.browser({ code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_x' });
   assert.equal(page.status, 400);
-  assert.equal(f.chatgpt.switched(), false, 'the old route stays');
+  assert.equal(f.chatgpt.signedIn(), false);
   assert.equal(f.chatgpt.status().state, 'out');
 });
 
@@ -184,16 +182,6 @@ test('a busy callback port falls back to another loopback port', async t => {
   assert.notEqual(new URL(f.url.searchParams.get('redirect_uri')!).port, String(port));
 });
 
-test('the first sign-in moves the old route’s models and consent to the new provider; nothing else changes', () => {
-  assert.deepEqual(moveToChatGpt({ mainModel: 'openai-codex/gpt-6.1-sol', quickModel: 'openai-codex/gpt-6-luna', cloudMainModel: 'openai-codex/gpt-6.1-sol',
-    cloudQuickModel: 'google/gemini-x', cloudConsent: { providers: ['google', 'openai-codex'], time: 1 } }, 'openai'), {
-    mainModel: 'openai/gpt-6.1-sol', quickModel: 'openai/gpt-6-luna', cloudMainModel: 'openai/gpt-6.1-sol', cloudConsent: { providers: ['google', 'openai'], time: 1 },
-  });
-  assert.deepEqual(moveToChatGpt({ cloudMainModel: 'anthropic/x', cloudConsent: { providers: ['anthropic'], time: 1 } }, 'openai'), {});
-  assert.deepEqual(moveToChatGpt({ cloudConsent: { providers: ['openai', 'openai-codex'], time: 1, legacy: true } }, 'openai'),
-    { cloudConsent: { providers: ['openai'], time: 1, legacy: true } });
-});
-
 test('cloud Pi runs from HearAlong’s own folder once set; local runs keep their own', () => {
   setPiAgentDir('/fictional/data/pi-agent');
   try {
@@ -203,49 +191,46 @@ test('cloud Pi runs from HearAlong’s own folder once set; local runs keep thei
   assert.equal(piLaunch([], { mode: 'cloud', env: { PI_CODING_AGENT_DIR: '/fictional/user-pi' } }).env.PI_CODING_AGENT_DIR, '/fictional/user-pi');
 });
 
-test('defaults come from Sign in with ChatGPT’s provider once preferred, from the old route otherwise', () => {
-  const list: ModelList = { state: 'ok', count: 4, providers: ['openai', 'openai-codex'], models: ['openai-codex/gpt-6.1-sol', 'openai-codex/gpt-6-luna', 'openai/gpt-6.1-sol', 'openai/gpt-6-luna']
+test('defaults come from Sign in with ChatGPT’s provider, else from any provider listing the same models', () => {
+  const list: ModelList = { state: 'ok', count: 4, providers: ['example', 'openai'], models: ['example/gpt-6.1-sol', 'example/gpt-6-luna', 'openai/gpt-6.1-sol', 'openai/gpt-6-luna']
     .map(id => ({ id, provider: id.split('/')[0], model: id.split('/')[1], context: '272K', maxOut: '128K', thinking: true, images: true })) };
   const none = { mainModel: null, quickModel: null };
-  assert.equal(modelChoices(none, list, {}).main.choice?.id, 'openai-codex/gpt-6.1-sol');
-  assert.equal(modelChoices(none, list, {}, 'openai').quick.choice?.id, 'openai/gpt-6-luna');
-  const onlyNew = { ...list, models: list.models.filter(m => m.provider === 'openai') };
-  assert.equal(modelChoices(none, onlyNew, {}).main.choice?.id, 'openai/gpt-6.1-sol', 'either provider beats an unrelated one');
+  assert.equal(modelChoices(none, list, {}).main.choice?.id, 'openai/gpt-6.1-sol');
+  assert.equal(modelChoices(none, list, {}).quick.choice?.id, 'openai/gpt-6-luna');
+  const other = { ...list, models: list.models.filter(m => m.provider === 'example') };
+  assert.equal(modelChoices(none, other, {}).main.choice?.id, 'example/gpt-6.1-sol');
 });
 
-test('the AI row tells the page when to show the one-time switch notice and the usage-limit notice', async t => {
+test('cloud Pi runs from HearAlong’s own folder, signed in or not; the AI row tells the page when to show the usage-limit notice', async t => {
   const pi = await fakePi(t);
-  let settings: AiSettings = { mainModel: 'openai-codex/gpt-6.1-sol', quickModel: 'openai-codex/gpt-6-luna', aiMode: 'cloud', setupSeen: true,
-    cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna', cloudConsent: { providers: ['openai-codex'], time: 1 } };
-  let switched = false, signedIn = false;
-  const chatgpt = { agentDir: '/fictional/data/pi-agent', switched: () => switched, signedIn: () => signedIn, close() {}, async signOut() {},
+  let settings: AiSettings = { mainModel: 'openai/gpt-6.1-sol', quickModel: 'openai/gpt-6-luna', aiMode: 'cloud', setupSeen: true,
+    cloudMainModel: 'openai/gpt-6.1-sol', cloudQuickModel: 'openai/gpt-6-luna', cloudConsent: { providers: ['openai'], time: 1 } };
+  let signedIn = false;
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', signedIn: () => signedIn, close() {}, async signOut() {},
     status: () => ({ state: signedIn ? 'in' : 'out' }) } as unknown as ChatGptSignIn;
-  const folderAtSave: (string | undefined)[] = [];
-  const ai = new AiSetup(() => settings, async change => { folderAtSave.push(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR); settings = change; },
-    { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
+  const ai = new AiSetup(() => settings, async change => { settings = change; }, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
   t.after(() => ai.close());
-  let status = ai.status();
-  assert.equal(status.chatgptNotice, true, 'AI runs through Pi’s own ChatGPT sign-in and HearAlong has none yet');
-  assert.equal(status.usageLimit, false);
-  settings = { ...settings, chatgptNotice: false };
-  assert.equal(ai.status().chatgptNotice, false, 'Later hides it for good');
-
-  // The first sign-in here: Pi moves to HearAlong's folder, and the old route's models and consent move to the new provider.
-  switched = signedIn = true;
-  ai.chatgptChanged();
-  await until(() => settings.cloudMainModel === 'openai/gpt-6.1-sol', 10_000, 'the move to the new provider');
-  assert.equal(settings.cloudQuickModel, 'openai/gpt-6-luna');
-  assert.deepEqual(settings.cloudConsent?.providers, ['openai']);
-  assert.deepEqual(folderAtSave, [pi.env.PI_CODING_AGENT_DIR], 'the models moved before Pi left the old folder');
+  ai.start();
+  // Before any sign-in, never the user's own Pi folder.
   assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent');
+  let status = ai.status();
+  assert.equal(status.usageLimit, false);
+  assert.equal('chatgptNotice' in status, false, 'no notice about another sign-in');
+
+  // Signing in: same folder, other credentials; cached model lists and warm Pi lanes are told. Saved models stay as they are.
+  let version = piKeysVersion();
+  signedIn = true;
+  ai.chatgptChanged();
+  await until(() => piKeysVersion() !== version, 10_000, 'the credentials change');
+  assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent');
+  assert.equal(settings.cloudMainModel, 'openai/gpt-6.1-sol');
   status = ai.status();
-  assert.equal(status.chatgptNotice, false);
   assert.equal(status.usageLimit, false);
   ai.quotaPaused = () => true;
   assert.equal(ai.status().usageLimit, true, 'paused after a limit while the plan runs the models');
 
-  // A sign-out keeps the folder; cached model lists and warm Pi lanes are told the credentials changed.
-  let version = piKeysVersion();
+  // A sign-out keeps the folder.
+  version = piKeysVersion();
   signedIn = false;
   ai.chatgptChanged();
   await until(() => piKeysVersion() !== version, 10_000, 'the credentials change');

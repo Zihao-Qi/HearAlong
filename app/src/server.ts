@@ -15,10 +15,9 @@ import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-lo
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
 import { SpeechSetup, type SetupOptions } from './setup/service.ts';
 import { AiSetup } from './setup/ai.ts';
-import { CHATGPT_PROVIDER, ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
-import { OLD_CHATGPT_PROVIDER } from './setup/ai-settings.ts';
+import { ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
 import type { ModeSettings } from './setup/ai-settings.ts';
-import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, piSignInCommand, setPiAdmission, stopPiRuns, type KeyProvider } from './pi-command.ts';
+import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, setPiAdmission, stopPiRuns, type KeyProvider } from './pi-command.ts';
 import { ApiKeys, Keychain } from './setup/api-keys.ts';
 import { probeDuration, CHUNK_SECONDS } from './audio.ts';
 import { serveMeetingAudio } from './listen.ts';
@@ -260,7 +259,6 @@ export async function startServer(options: {
       for (const key of ['localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel'] as const) if (typeof saved[key] === 'string') settings[key] = saved[key];
       if (Array.isArray(saved.cloudConsent?.providers) && saved.cloudConsent.providers.every((p: unknown) => typeof p === 'string') && Number.isFinite(saved.cloudConsent.time)) settings.cloudConsent = saved.cloudConsent;
       if (typeof saved.cloudNotice === 'boolean') settings.cloudNotice = saved.cloudNotice;
-      if (typeof saved.chatgptNotice === 'boolean') settings.chatgptNotice = saved.chatgptNotice;
       for (const key of ['apiKeys', 'apiKeysUnconfirmed'] as const) if (Array.isArray(saved[key])) settings[key] = [...new Set((saved[key] as unknown[]).filter(isKeyProvider))];
     } catch { /* defaults */ }
     let settingsWrite: Promise<unknown> = Promise.resolve();
@@ -347,13 +345,12 @@ export async function startServer(options: {
       // The sign-in page opens in the user's browser; the Setup row also links to it.
       openUrl: url => { if (process.platform === 'darwin') execFile('/usr/bin/open', [url], () => {}); },
       ...options.chatgpt, directory, onChange: () => chatgptChanged() }) : undefined;
-    // Consent moving from Pi's own ChatGPT sign-in to Sign in with ChatGPT is the same company: not a reason to stop running jobs.
-    const consented = () => JSON.stringify([...new Set((settings.cloudConsent?.providers ?? []).map(p => p === OLD_CHATGPT_PROVIDER ? CHATGPT_PROVIDER : p))].sort());
+    const consented = () => JSON.stringify([...new Set(settings.cloudConsent?.providers ?? [])].sort());
     const ai = new AiSetup(() => settings, async change => {
       const previous = settings.aiMode;
       const providers = consented();
       await saveSettings(Object.fromEntries(Object.entries(change).filter(([key]) =>
-        ['aiMode', 'mainModel', 'quickModel', 'localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel', 'cloudConsent', 'cloudNotice', 'chatgptNotice'].includes(key))));
+        ['aiMode', 'mainModel', 'quickModel', 'localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel', 'cloudConsent', 'cloudNotice'].includes(key))));
       if (previous && (previous !== settings.aiMode || (previous === 'cloud' && providers !== consented()))) stopPiRuns();
     }, { ...options.ai, cwd: scratchRoot, cloud, keysReady: () => keysLoaded, chatgpt });
     aiSetup = ai;
@@ -370,8 +367,7 @@ export async function startServer(options: {
       loadCloudKeys().catch(error => console.warn(`Could not load cloud keys: ${(error as Error).message}`));
     }
     ai.start(); // Discovery, package detection and auth must never delay startup.
-    const signInCommand = piSignInCommand(options.ai?.env ?? process.env);
-    const setupStatus = () => { const status = speechSetup.status(); return { ...status, rows: [...status.rows, { ...ai.status(), signInCommand }] }; };
+    const setupStatus = () => { const status = speechSetup.status(); return { ...status, rows: [...status.rows, ai.status()] }; };
     const quick: Quick | null = startup.quick = options.quick !== undefined ? options.quick
       : cloud ? new ModelRpc(() => ai.correction(), { cwd: scratchRoot, unavailable: () => localLiveUnavailable(), systemPrompt: CORRECTION_SYSTEM_PROMPT, log: message => console.log(`[pi correction] ${message}`) }) : null;
     const heavy: Heavy | null = options.heavy !== undefined ? options.heavy
@@ -946,7 +942,6 @@ export async function startServer(options: {
           send(res, 200, setupStatus()); return;
         }
         if (req.method === 'POST' && url.pathname === '/api/setup/ai/chatgpt/cancel') { ai.cancelSignIn(); send(res, 200, setupStatus()); return; }
-        if (req.method === 'POST' && url.pathname === '/api/setup/ai/chatgpt/notice') { await ai.dismissChatGptNotice(); send(res, 200, setupStatus()); return; }
         if (req.method === 'PUT' && url.pathname === '/api/setup/ai') { const value = await json(req); if (cloud && value?.mode === 'cloud') await loadCloudKeys(); await ai.use(value); send(res, 200, setupStatus()); return; }
         if (url.pathname === '/api/setup/ai/keys' || url.pathname.startsWith('/api/setup/ai/keys/')) {
           if (!cloud) throw new HttpError(409, 'AI is off for this start.');

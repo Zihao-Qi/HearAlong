@@ -2,15 +2,15 @@ import { checkCompleted, runPiTask, type PiTaskOptions, type PiTaskResult } from
 import { PiModels, oneLine, type ModelList, type PiModelsOptions } from './pi-models.ts';
 
 import { isLocalModel, piCredentialsChanged, releasePiAgentDir, setPiAgentDir, type AiMode } from '../pi-command.ts';
-import { consentCovers, migrateAi, moveToChatGpt, OLD_CHATGPT_PROVIDER, type ModeSettings } from './ai-settings.ts';
+import { consentCovers, migrateAi, type ModeSettings } from './ai-settings.ts';
 import { CHATGPT_PROVIDER, type ChatGptSignIn } from './chatgpt.ts';
 
 export type AiSettings = { mainModel: string | null; quickModel: string | null } & ModeSettings;
 export type ModelChoice = { id: string; source: 'env' | 'saved' | 'default' };
 export type AiRole = 'main' | 'quick';
 export const CHOOSE_AI = 'Choose AI models in setup.';
-/** `preferred`: the provider whose sol and luna are the defaults (Sign in with ChatGPT's once HearAlong has its own Pi folder). */
-export function modelChoices(settings: AiSettings, list: ModelList | null, env: NodeJS.ProcessEnv, preferred = OLD_CHATGPT_PROVIDER) {
+/** `preferred`: the provider whose sol and luna are the defaults (Sign in with ChatGPT's). */
+export function modelChoices(settings: AiSettings, list: ModelList | null, env: NodeJS.ProcessEnv, preferred = CHATGPT_PROVIDER) {
   const choose = (role: AiRole): { choice: ModelChoice | null; missing: boolean } => {
     const override = role === 'main' ? env.MEETING_HEAVY_MODEL : env.MEETING_QUICK_MODEL;
     if (override !== undefined) return { choice: { id: override, source: 'env' }, missing: false };
@@ -18,7 +18,7 @@ export function modelChoices(settings: AiSettings, list: ModelList | null, env: 
     if (saved !== null) return { choice: { id: saved, source: 'saved' }, missing: list?.state === 'ok' && !list.models.some(m => m.id === saved) };
     const name = role === 'main' ? 'gpt-6.1-sol' : 'gpt-6-luna';
     const matches = list?.state === 'ok' ? list.models.filter(m => m.model === name) : [];
-    const model = matches.find(m => m.provider === preferred) ?? matches.find(m => m.provider === OLD_CHATGPT_PROVIDER || m.provider === CHATGPT_PROVIDER) ?? matches[0];
+    const model = matches.find(m => m.provider === preferred) ?? matches[0];
     return { choice: model ? { id: model.id, source: 'default' } : null, missing: false };
   };
   return { main: choose('main'), quick: choose('quick') };
@@ -46,11 +46,10 @@ export class AiSetup {
   readonly options: PiModelsOptions & { cloud: boolean; tiny?: (prompt: string, options: PiTaskOptions) => Promise<PiTaskResult>;
     /** Saved API keys still being read from the Keychain: Pi's list waits for them, or it would lack their models. */
     keysReady?: () => Promise<void>;
-    /** Sign in with ChatGPT; without it Pi's own sign-in is the only one (tests, older setups). */
+    /** Sign in with ChatGPT: Pi runs from its folder. Without it (tests), Pi runs from the folder its environment names. */
     chatgpt?: ChatGptSignIn };
   /** Whether model jobs are paused after a rate or usage limit (the server's shared cooldown). */
   quotaPaused: () => boolean = () => false;
-  private switched = false;
   private signedIn = false;
   constructor(settings: () => AiSettings, save: (change: AiSettings) => Promise<void>, options: AiSetup['options']) {
     this.settings = settings; this.save = save; this.options = options; this.reader = new PiModels({ ...options, mode: 'cloud' }); this.localReader = new PiModels({ ...options, mode: 'local' });
@@ -64,7 +63,7 @@ export class AiSetup {
     const filtered = list && { ...list, models: list.models.filter(m => isLocalModel(m.id) === local) };
     const main = local ? settings.localMainModel : settings.cloudMainModel;
     const quick = local ? settings.localQuickModel : settings.cloudQuickModel;
-    const chosen = modelChoices({ mainModel: main ?? (local ? filtered?.models[0]?.id ?? null : settings.mainModel), quickModel: quick ?? (local ? filtered?.models[0]?.id ?? null : settings.quickModel) }, filtered, this.env, this.preferred());
+    const chosen = modelChoices({ mainModel: main ?? (local ? filtered?.models[0]?.id ?? null : settings.mainModel), quickModel: quick ?? (local ? filtered?.models[0]?.id ?? null : settings.quickModel) }, filtered, this.env);
     return chosen;
   }
   current(role: AiRole): string | null {
@@ -74,7 +73,7 @@ export class AiSetup {
   }
   private unavailable(role?: AiRole): string {
     const state = this.catalog.last?.state;
-    if (state === 'signed-out') return this.options.chatgpt ? 'Sign in with ChatGPT.' : "Pi isn't signed in. Run pi, then /login.";
+    if (state === 'signed-out') return this.options.chatgpt ? 'Sign in with ChatGPT.' : 'Add an API key in AI settings.';
     if (state === 'unreadable') return "Couldn't read Pi's models.";
     if (state === 'not-installed') return 'Pi is not installed. Run npm ci.';
     const choices = this.choices();
@@ -143,11 +142,9 @@ export class AiSetup {
     const chatgpt = this.options.chatgpt && this.options.cloud ? this.options.chatgpt.status() : undefined;
     const providers = [main?.id, quick?.id].map(id => id?.split('/')[0]);
     const cloud = this.mode() === 'cloud';
-    // The one-time notice: AI still runs through Pi's own ChatGPT sign-in (the old route), and HearAlong has none of its own yet.
-    const chatgptNotice = !!chatgpt && cloud && !this.switched && providers.includes(OLD_CHATGPT_PROVIDER) && this.settings().chatgptNotice !== false;
     const usageLimit = chatgpt?.state === 'in' && cloud && providers.includes(CHATGPT_PROVIDER) && this.quotaPaused();
     return { id: 'ai', needed: false, state, mode: this.mode(), forcedOff: !this.options.cloud || this.env.MEETING_CLOUD === '0', cloudConsent: this.settings().cloudConsent, cloudNotice: !!this.settings().cloudNotice, main, quick, count: list?.count ?? 0, providers: list?.providers ?? [], web: this.web, ...(detail ? { detail } : {}),
-      ...(chatgpt ? { chatgpt, chatgptNotice, usageLimit } : {}) };
+      ...(chatgpt ? { chatgpt, usageLimit } : {}) };
   }
   /** Whether cloud consent covers these models (a legacy consent covers its providers). The same test as every cloud run. */
   private consented(ids: string[]) {
@@ -158,14 +155,11 @@ export class AiSetup {
     this.tasks.add(task);
     void task.then(() => this.tasks.delete(task), () => this.tasks.delete(task));
   }
-  /** Defaults come from Sign in with ChatGPT's provider once HearAlong has its own Pi folder, from Pi's own sign-in before. */
-  private preferred() { return this.switched ? CHATGPT_PROVIDER : OLD_CHATGPT_PROVIDER; }
-  /** Every Pi runs from HearAlong's own folder once the user signed in here; before that, from the user's Pi folder as always. */
+  /** Every cloud Pi runs from HearAlong's own folder, signed in or not; never from the user's own Pi folder. */
   private applyAgentDir() {
-    const chatgpt = this.options.chatgpt;
-    this.switched = !!chatgpt && this.options.cloud && chatgpt.switched();
-    this.signedIn = this.switched && chatgpt!.signedIn();
-    setPiAgentDir(this.switched ? chatgpt!.agentDir : undefined);
+    const chatgpt = this.options.cloud ? this.options.chatgpt : undefined;
+    this.signedIn = !!chatgpt && chatgpt.signedIn();
+    setPiAgentDir(chatgpt?.agentDir);
   }
   start() {
     this.applyAgentDir();
@@ -208,7 +202,7 @@ export class AiSetup {
     const models = raw.models.filter(m => isLocalModel(m.id) === (mode === 'local'));
     const list = { ...raw, models, count: models.length, providers: [...new Set(models.map(m => m.provider))] };
     if (mode === this.mode() && !this.closed && !pendingSave && save === this.saveCheck && this.access?.key !== this.key()) this.background(this.check(false));
-    const defaults = modelChoices({ mainModel: null, quickModel: null }, list, this.env, this.preferred());
+    const defaults = modelChoices({ mainModel: null, quickModel: null }, list, this.env);
     return { ...list, defaults: { main: defaults.main.choice?.id ?? null, quick: defaults.quick.choice?.id ?? null } };
   }
   async recheck(migrate = true) {
@@ -311,32 +305,19 @@ export class AiSetup {
     await this.options.chatgpt.signOut(); // calls chatgptChanged
     await this.mutations.catch(() => {});
   }
-  async dismissChatGptNotice() {
-    const mutation = this.mutations.catch(() => {}).then(() => this.closed ? undefined : this.save({ ...this.settings(), chatgptNotice: false }));
-    this.mutations = mutation;
-    await mutation;
-  }
-  /**
-   * Sign in with ChatGPT changed (signed in, signed out, a wait ended). The first sign-in moves the old route's models and consent
-   * to the new provider and only then switches Pi to HearAlong's own folder, so no Pi ever runs from the new folder with the old
-   * route's models; then models and access are read again.
-   */
+  /** Sign in with ChatGPT changed (signed in, signed out, a wait ended): models and access are read again. */
   chatgptChanged() {
     const chatgpt = this.options.chatgpt;
     if (this.closed || !chatgpt || !this.options.cloud || chatgpt.status().state === 'waiting') return;
     // A wait that ended without a sign-in (cancelled, timed out, failed) changes nothing: no rereading.
-    if (chatgpt.switched() === this.switched && chatgpt.signedIn() === this.signedIn) return;
+    if (chatgpt.signedIn() === this.signedIn) return;
     const mutation = this.mutations.catch(() => {}).then(async () => {
-      await this.initializing; // a first start's model discovery and migration finish first
+      await this.initializing; // a first start's model discovery finishes first
       if (this.closed) return;
-      if (!this.switched && chatgpt.switched()) {
-        const change = moveToChatGpt(this.settings(), CHATGPT_PROVIDER);
-        if (Object.keys(change).length) await this.save({ ...this.settings(), ...change });
-      }
-      const wasSignedIn = this.signedIn, wasSwitched = this.switched;
+      const wasSignedIn = this.signedIn;
       this.applyAgentDir();
-      if (wasSwitched === this.switched && wasSignedIn === this.signedIn) return;
-      if (wasSwitched === this.switched) piCredentialsChanged(); // same folder, other credentials
+      if (wasSignedIn === this.signedIn) return;
+      piCredentialsChanged(); // same folder, other credentials
       ++this.generation;
       await this.recheck(false);
     });

@@ -8,7 +8,7 @@ import { ActionJobs, piActionRunner } from '../src/actions.ts';
 import { PdfText } from '../src/pdf-text.ts';
 import type { Material } from '../src/materials.ts';
 
-const [pdf, question, model = 'openai-codex/gpt-6-luna'] = process.argv.slice(2);
+const [pdf, question, model = 'openai/gpt-6-luna'] = process.argv.slice(2);
 if (!pdf || !question) throw new Error('Usage: pdf-answer-check.ts <file.pdf> "<question>" [model]');
 const directory = resolve('data', `pdf-answer-check-${Date.now()}`);
 await mkdir(directory, { recursive: true });

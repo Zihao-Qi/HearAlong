@@ -93,9 +93,9 @@ test('board: every item the scan checks counts once, as passed or its fixed reas
     });
     // Past six kept items, the rest of a scan is dropped before it is checked.
     assert.deepEqual(tally(boardOutcomes(validateItems({ items: Array(7).fill(ok) }, window, segs))), { over_limit: 1, passed: 6 });
-    await recordQuoteChecks(f.directory, 'board', 'openai-codex/gpt-6-luna', outcomes);
+    await recordQuoteChecks(f.directory, 'board', 'openai/gpt-6-luna', outcomes);
     const counts = await loadQuoteCounts(quoteMetricsPath(f.directory));
-    assert.deepEqual(counts.board?.['openai-codex/gpt-6-luna']?.[isoWeek(Date.now())], tally(outcomes));
+    assert.deepEqual(counts.board?.['openai/gpt-6-luna']?.[isoWeek(Date.now())], tally(outcomes));
   } finally { await f.close(); }
 });
 
@@ -156,9 +156,9 @@ test('notes: kept, Needs review and dropped items each count once; owner notes, 
       duplicate: 1, malformed: 1, no_citation: 1, no_quote: 1, no_text: 101, non_project: 1, over_limit: 1, passed: 10, quote_not_found: 1,
       quote_not_found_after_invalid_citation: 1, quote_too_long: 1, quote_too_short: 1, text_too_long: 1, too_many_citations: 1,
     });
-    await recordQuoteChecks(f.directory, 'notes', 'openai-codex/gpt-6.1-sol', outcomes);
+    await recordQuoteChecks(f.directory, 'notes', 'openai/gpt-6.1-sol', outcomes);
     assert.deepEqual(flat(await loadQuoteCounts(quoteMetricsPath(f.directory)), 'notes'), tally(outcomes));
-    await assertOnlyCounts(f.directory, ['openai-codex/gpt-6.1-sol'], ['zebracorn', 'waistcoats', f.meeting.id]);
+    await assertOnlyCounts(f.directory, ['openai/gpt-6.1-sol'], ['zebracorn', 'waistcoats', f.meeting.id]);
   } finally { await f.close(); }
 });
 
@@ -201,7 +201,7 @@ test('plans: every state item checked against a line, a file or a page counts on
     assert.deepEqual(tally(outcomes), {
       duplicate_id: 1, invalid_citation: 4, no_citation: 3, no_quote: 1, no_text: 1, passed: 3, quote_not_found: 3, quote_too_long: 1, quote_too_short: 1, source_not_read: 2,
     });
-    await recordQuoteChecks(f.folder, 'plans', 'openai-codex/gpt-6.1-sol', outcomes);
+    await recordQuoteChecks(f.folder, 'plans', 'openai/gpt-6.1-sol', outcomes);
     assert.deepEqual(flat(await loadQuoteCounts(quoteMetricsPath(f.folder)), 'plans'), tally(outcomes));
   } finally { await f.close(); }
 });
@@ -304,7 +304,7 @@ test('the board, notes and actions record after their checks, under the answerin
     const window = scanWindow(f.segments(), {})!;
     const item = { type: 'claim', text: 'Miniatures stay away from snacks.', cites: [window.lines[0].ref], quote: 'Must the club keep unpainted miniatures', confidence: 'medium', materials: false, nonProject: false };
     const replies: PiAnswer[] = [
-      { text: JSON.stringify({ items: [item, { ...item, text: 'Zebracorn tokens.', quote: 'Must the club keep zebracorn tokens' }] }), ms: 1, attempts: 1, stopReason: 'stop', aborted: false, usages: [], provider: 'openai-codex', model: 'gpt-6-luna' },
+      { text: JSON.stringify({ items: [item, { ...item, text: 'Zebracorn tokens.', quote: 'Must the club keep zebracorn tokens' }] }), ms: 1, attempts: 1, stopReason: 'stop', aborted: false, usages: [], provider: 'openai', model: 'gpt-6-luna' },
     ];
     const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: null, glossaryFor: async () => null, hasMaterials: () => false, ask: async () => replies.shift()! });
     await boards.requestScan(f.meeting.id);
@@ -315,7 +315,7 @@ test('the board, notes and actions record after their checks, under the answerin
     const notesAnswer = JSON.stringify({ title: 'Tidy-up', summary: [{ text: 'Snacks stay apart.', cites: ['S1'], quote: 'Must the club keep unpainted miniatures away' },
       { text: 'Zebracorn cabinet.', cites: ['S2'], quote: 'Put the zebracorn tokens in the red cabinet' }], openQuestions: [], decisions: [], actions: [], otherMatters: [], otherTalk: [] });
     const notes = new NotesJobs({ store: f.store, directory: f.directory, clock: Date.now, glossaryFor: async () => null,
-      runner: async () => ({ text: notesAnswer, provider: 'openai-codex', model: 'gpt-6.1-sol' }) });
+      runner: async () => ({ text: notesAnswer, provider: 'openai', model: 'gpt-6.1-sol' }) });
     await notes.start(f.meeting.id);
     await until(() => !notes.busy(f.meeting.id));
     assert.equal((await notes.status(f.meeting.id)).notes?.notes.needsReview.length, 1);
@@ -324,19 +324,19 @@ test('the board, notes and actions record after their checks, under the answerin
     const segs = f.store.segments(f.meeting.id);
     const actionText = `Keep them apart [1] [2].\n<<<META\n${JSON.stringify({ sources: [{ id: 1, type: 'transcript', time: '00:00', quote: 'Must the club keep unpainted miniatures' },
       { id: 2, type: 'web', url: 'https://example.org/zebracorn', quote: 'zebracorn tokens belong in the red cabinet' }] })}\nMETA>>>`;
-    const runner: ActionRunner = async () => ({ text: actionText, ms: 1, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [], provider: 'openai-codex', model: 'gpt-6.1-sol' });
+    const runner: ActionRunner = async () => ({ text: actionText, ms: 1, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 0, toolResults: [], provider: 'openai', model: 'gpt-6.1-sol' });
     const actions = new ActionJobs({ store: f.store, directory: f.directory, runner, clock: Date.now, glossaryFor: async () => null, rootsFor: () => [] });
     const { job } = await actions.submit(f.meeting.id, { action: 'explain', selection: { text: 'miniatures', segmentIds: [segs[0].id] } });
     await until(() => actions.get(job.id)!.state === 'done');
     await actions.close();
 
     const counts = await loadQuoteCounts(quoteMetricsPath(f.directory));
-    assert.deepEqual(Object.keys(counts.board ?? {}), ['openai-codex/gpt-6-luna']);
+    assert.deepEqual(Object.keys(counts.board ?? {}), ['openai/gpt-6-luna']);
     assert.deepEqual(flat(counts, 'board'), { passed: 1, quote_not_found: 1 });
-    assert.deepEqual(Object.keys(counts.notes ?? {}), ['openai-codex/gpt-6.1-sol']);
+    assert.deepEqual(Object.keys(counts.notes ?? {}), ['openai/gpt-6.1-sol']);
     assert.deepEqual(flat(counts, 'notes'), { passed: 1, quote_not_found: 1 });
     assert.deepEqual(flat(counts, 'actions'), { passed: 1, source_not_read: 1 });
-    await assertOnlyCounts(f.directory, ['openai-codex/gpt-6-luna', 'openai-codex/gpt-6.1-sol'], ['zebracorn', 'miniatures', 'cabinet', f.meeting.id, f.directory]);
+    await assertOnlyCounts(f.directory, ['openai/gpt-6-luna', 'openai/gpt-6.1-sol'], ['zebracorn', 'miniatures', 'cabinet', f.meeting.id, f.directory]);
   } finally { await f.close(); }
 });
 
@@ -453,20 +453,20 @@ test('the report script prints a table per feature and model, or JSON, and never
   const directory = await mkdtemp(join(tmpdir(), 'meeting-quote-metrics-script-'));
   try {
     const at = Date.UTC(2026, 9, 26);
-    await recordQuoteChecks(directory, 'board', 'openai-codex/gpt-6-luna', [...Array(6).fill('passed'), 'quote_not_found', 'quote_not_found', 'malformed', 'over_limit'], at);
-    await recordQuoteChecks(directory, 'notes', 'openai-codex/gpt-6.1-sol', [...Array(3).fill('passed'), 'quote_too_short'], at);
-    await recordQuoteChecks(directory, 'notes', 'openai-codex/gpt-6.1-sol', ['passed'], at - 7 * 86_400_000);
+    await recordQuoteChecks(directory, 'board', 'openai/gpt-6-luna', [...Array(6).fill('passed'), 'quote_not_found', 'quote_not_found', 'malformed', 'over_limit'], at);
+    await recordQuoteChecks(directory, 'notes', 'openai/gpt-6.1-sol', [...Array(3).fill('passed'), 'quote_too_short'], at);
+    await recordQuoteChecks(directory, 'notes', 'openai/gpt-6.1-sol', ['passed'], at - 7 * 86_400_000);
     const path = quoteMetricsPath(directory);
     const before = await readFile(path, 'utf8'), mtime = (await stat(path)).mtimeMs;
     const run = (...args: string[]) => execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/quote-metrics.ts', ...args], { encoding: 'utf8', env: { ...process.env, MEETING_DATA_DIR: directory } });
     const table = run();
-    assert.match(table, /^board\s+openai-codex\/gpt-6-luna\s+10\s+40\.0%\s+20\.0%\s+quote_not_found 2, malformed 1, over_limit 1$/m);
-    assert.match(table, /^notes\s+openai-codex\/gpt-6\.1-sol\s+5\s+20\.0%\s+20\.0%\s+quote_too_short 1$/m);
+    assert.match(table, /^board\s+openai\/gpt-6-luna\s+10\s+40\.0%\s+20\.0%\s+quote_not_found 2, malformed 1, over_limit 1$/m);
+    assert.match(table, /^notes\s+openai\/gpt-6\.1-sol\s+5\s+20\.0%\s+20\.0%\s+quote_too_short 1$/m);
     assert.match(table, /^all\s+all models\s+15\s+33\.3%\s+20\.0%/m);
     assert.equal(run(path), table, 'a file path argument');
     assert.equal(run(directory), table, 'a data folder argument');
     const json = JSON.parse(run('--json'));
-    assert.deepEqual(json.rows.map((r: any) => [r.feature, r.model, r.checked, r.passed, r.failed]), [['board', 'openai-codex/gpt-6-luna', 10, 6, 4], ['notes', 'openai-codex/gpt-6.1-sol', 5, 4, 1]]);
+    assert.deepEqual(json.rows.map((r: any) => [r.feature, r.model, r.checked, r.passed, r.failed]), [['board', 'openai/gpt-6-luna', 10, 6, 4], ['notes', 'openai/gpt-6.1-sol', 5, 4, 1]]);
     assert.deepEqual(json.rows[0].reasons, { malformed: 1, over_limit: 1, quote_not_found: 2 });
     assert.deepEqual(json.total, { feature: 'all', model: 'all models', checked: 15, passed: 10, failed: 5, quoteFailed: 3, reasons: { malformed: 1, over_limit: 1, quote_not_found: 2, quote_too_short: 1 } });
     assert.deepEqual(Object.keys(json.weeks), ['2026-W43', '2026-W44']);

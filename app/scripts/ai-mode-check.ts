@@ -92,24 +92,10 @@ try {
         await page.reload(); assert.equal(await page.locator('#ai-cloud-notice').isVisible(), false);
       } finally { await notice.close(); }
     }
-    // Sign in with ChatGPT: a one-time notice while AI still runs through Pi's own ChatGPT sign-in. Later hides it for good.
-    const gpt = await appFixture({ aiMode: 'cloud', cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna', cloudConsent: { providers: ['openai-codex'], time: 1 } });
-    try {
-      await page.goto(gpt.app.url); await page.locator('#chatgpt-notice').waitFor();
-      assert.equal(await page.locator('#chatgpt-notice span').textContent(), 'Sign in to ChatGPT in HearAlong.');
-      assert.deepEqual(await page.locator('#chatgpt-notice button').allTextContents(), ['Continue with ChatGPT', 'Later']);
-      assert.equal(await page.locator('#usage-notice').isVisible(), false);
-      await shot(page, `${width}-chatgpt-notice`);
-      await page.locator('#chatgpt-notice-later').click();
-      await until(async () => !await page.locator('#chatgpt-notice').isVisible());
-      assert.equal(JSON.parse(await readFile(join(gpt.directory, 'settings.json'), 'utf8')).chatgptNotice, false);
-      await page.reload(); await page.locator('#open-system').waitFor();
-      assert.equal(await page.locator('#chatgpt-notice').isVisible(), false);
-    } finally { await gpt.close(); }
     await context.close();
   }
   await checkFix2(browser, join(out, 'fix2'));
   assert.deepEqual(errors, []);
   await writeFile(join(out, 'report.json'), JSON.stringify({ screenshots, errors, fix2: 'fix2/report.json' }, null, 2));
-  console.log(`PASS AI modes, discovery retry, consent, notice, Settings and keyboard at both widths (${screenshots.length} screenshots)`);
+  console.log(`PASS AI modes, discovery retry, consent, Settings and keyboard at both widths (${screenshots.length} screenshots)`);
 } finally { await browser.close(); for (const cleanup of cleanups.reverse()) await cleanup(); }

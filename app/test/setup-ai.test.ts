@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, copyFile, chmod, writeFile, readFile, symlink } from 'node:fs/promises';
+import { mkdir, copyFile, chmod, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { LOCAL_MODELS_EXTENSION, resolvePi, piSignInCommand } from '../src/pi-command.ts';
+import { LOCAL_MODELS_EXTENSION, resolvePi } from '../src/pi-command.ts';
 import { PiModels, parseModels, hasWebPackage } from '../src/setup/pi-models.ts';
 import { AiSetup, modelChoices, CHOOSE_AI, type AiSettings } from '../src/setup/ai.ts';
 import { ModelRpc } from '../src/pi-rpc.ts';
@@ -82,27 +81,11 @@ test('executable resolution: explicit override > PATH > bundled > absent', async
   assert.equal(resolvePi({ root: f.directory, env: { PATH: '' } }), null);
 });
 
-test('packaged sign-in quotes bundled Node and the real Pi entry, without relying on Terminal PATH', async t => {
-  const f = await fakePi(t), root = join(f.directory, "HearAlong's App/Contents/Resources/server");
-  const bin = join(root, 'node_modules/.bin'), entry = join(root, 'node_modules/fictional package/cli.js');
-  const node = join(root, '../bin/node');
-  await mkdir(bin, { recursive: true }); await mkdir(join(root, 'node_modules/fictional package'));
-  await mkdir(join(root, '../bin'));
-  await writeFile(entry, 'console.log("fictional-login-entry");');
-  await symlink(entry, join(bin, 'pi')); await symlink(process.execPath, node);
-  const quote = (path: string) => `'${path.replace(/'/g, `'\\''`)}'`;
-  const command = piSignInCommand({ HEARALONG_PACKAGED: '1', MEETING_PI: '/ignored/pi', PATH: '' }, root, node);
-  assert.equal(command, `${quote(node)} ${quote(entry)}`);
-  assert.equal(execFileSync('/bin/sh', ['-c', command], { env: { ...process.env, PATH: '' }, encoding: 'utf8' }).trim(), 'fictional-login-entry');
-  assert.equal(piSignInCommand({ MEETING_PI: '/explicit/pi', PATH: '' }, root, node), 'pi');
-  assert.equal(piSignInCommand({ PATH: '' }, root, node), `cd ${quote(root)} && npx pi`);
-});
-
-test('default names prefer openai-codex, then the first other provider, never an unrelated model', async t => {
-  const f = await fixture(t, { table: table(['fictional gpt-6.1-sol 1M 8K yes yes', 'fictional gpt-6-luna 1M 8K yes yes', 'openai-codex gpt-6.1-sol 1M 8K yes yes', 'openai-codex gpt-6-luna 1M 8K yes yes']) });
+test('default names prefer openai, then the first other provider, never an unrelated model', async t => {
+  const f = await fixture(t, { table: table(['fictional gpt-6.1-sol 1M 8K yes yes', 'fictional gpt-6-luna 1M 8K yes yes', 'openai gpt-6.1-sol 1M 8K yes yes', 'openai gpt-6-luna 1M 8K yes yes']) });
   await f.ai.recheck();
-  assert.deepEqual(f.ai.status().main, { id: 'openai-codex/gpt-6.1-sol', source: 'default' });
-  assert.deepEqual(f.ai.status().quick, { id: 'openai-codex/gpt-6-luna', source: 'default' }); assert.equal(f.ai.status().state, 'ready'); assert.equal(f.saves(), 0);
+  assert.deepEqual(f.ai.status().main, { id: 'openai/gpt-6.1-sol', source: 'default' });
+  assert.deepEqual(f.ai.status().quick, { id: 'openai/gpt-6-luna', source: 'default' }); assert.equal(f.ai.status().state, 'ready'); assert.equal(f.saves(), 0);
   await f.configure({ table: table(['fictional gpt-6.1-sol 1M 8K yes yes', 'fictional gpt-6-luna 1M 8K yes yes']) }); await f.ai.recheck();
   assert.equal(f.ai.current('main'), 'fictional/gpt-6.1-sol'); assert.equal(f.ai.current('quick'), 'fictional/gpt-6-luna');
   await f.configure({}); await f.ai.recheck(); assert.equal(f.ai.status().state, 'choose'); assert.equal(f.ai.current('main'), null);
@@ -110,10 +93,10 @@ test('default names prefer openai-codex, then the first other provider, never an
 
 test('a runner refreshing expired defaults also starts readiness for the newly effective models', async t => {
   const defaults = (provider: string) => table([`${provider} gpt-6.1-sol 1M 8K yes yes`, `${provider} gpt-6-luna 1M 8K yes yes`]);
-  const f = await fixture(t, { table: defaults('openai-codex') }); let now = 0; f.ai.reader.options.clock = () => now;
+  const f = await fixture(t, { table: defaults('openai') }); let now = 0; f.ai.reader.options.clock = () => now;
   await f.ai.recheck(); assert.equal(f.ai.status().state, 'ready');
   await f.configure({ table: defaults('fictional') }); now = 300_000;
-  assert.equal(await f.ai.require('main'), 'openai-codex/gpt-6.1-sol', 'runner returns stale defaults without blocking');
+  assert.equal(await f.ai.require('main'), 'openai/gpt-6.1-sol', 'runner returns stale defaults without blocking');
   await until(() => f.ai.status().main?.id === 'fictional/gpt-6.1-sol' && f.ai.status().state === 'ready');
   assert.equal(await f.ai.require('main'), 'fictional/gpt-6.1-sol'); assert.equal(f.ai.status().quick?.id, 'fictional/gpt-6-luna');
 });
