@@ -438,7 +438,7 @@ function chatgptLine(gpt, d, reload, showError) {
   }
   return line;
 }
-async function cloudAiControls(ai, changed, { d, body, error, showError, reload }) {
+async function cloudAiControls(ai, changed, { d, body, error, showError, reload, carried, keep }) {
   body.classList.add('su-ai-body');
   body.append(node('span', 'Reading Pi’s models…', 'su-count'), error);
   try {
@@ -489,7 +489,8 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
       // The API makes an environment override authoritative for the pair, not just its individual input.
       save.disabled = !valid || !consent.checked || ['main', 'quick'].some(role => ai[role]?.source === 'env');
     };
-    consent.onchange = validate;
+    let consentTouched = false;
+    consent.onchange = () => { consentTouched = true; validate(); };
     const field = (role, title) => {
       const wrap = node('div', undefined, 'su-field'), label = node('label'); label.htmlFor = `su-ai-${role}`; label.id = `su-ai-${role}-label`;
       label.append(node('strong', title));
@@ -530,7 +531,21 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload 
     const keys = keyData ? keySection(d, keyData.keys, applied, { chatgpt: ai.chatgpt?.state === 'in' }) : node('div');
     const gpt = ai.chatgpt ? chatgptLine(ai.chatgpt, d, reload, showError) : null;
     body.replaceChildren(...(gpt ? [gpt] : []), keys, field('main', 'Main model'), field('quick', 'Quick model'), consentBox, error, footer);
+    const drawn = { main: fields.main.picker.value, quick: fields.quick.picker.value };
+    // A redraw (Continue with ChatGPT, a sign-in ending, Sign out) keeps the models and consent picked here but not saved, if
+    // still listed. The first sign-in moved Pi's own ChatGPT models to the new provider, so a pick moves with them.
+    if (carried) for (const role of ['main', 'quick']) {
+      const pick = carried[role];
+      if (!pick || fields[role].env) continue;
+      const moved = ai.chatgpt?.state === 'in' && pick.startsWith('openai-codex/') ? `openai/${pick.slice('openai-codex/'.length)}` : pick;
+      if (known.has(moved)) fields[role].picker.value = moved;
+    }
     validate();
+    if (carried?.consentKey !== undefined && carried.consentKey === consentKey) { consent.checked = carried.consent; consentTouched = true; validate(); }
+    keep?.(() => ({
+      ...Object.fromEntries(['main', 'quick'].filter(role => fields[role].picker.value !== drawn[role]).map(role => [role, fields[role].picker.value])),
+      ...(consentTouched ? { consent: consent.checked, consentKey } : {}),
+    }));
     const detail = ai.detail ?? (data.state === 'off' ? 'AI is off for this start.' : 'Couldn’t read Pi’s models.');
     // With Sign in with ChatGPT, its line above is the way in; no error is needed for a list that is only empty.
     if (!data.count && ['ok', 'signed-out'].includes(data.state)) { if (!ai.chatgpt) showError(new Error('Pi isn’t signed in. Run pi, then /login — or add a key above.')); }
@@ -545,7 +560,7 @@ export async function aiDialog(ai, changed) {
   const group = node('div', undefined, 'su-ai-modes'); group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Where AI runs');
   const blurb = node('p', undefined, 'su-muted');
   const modes = [['local', 'On this Mac'], ['cloud', 'Cloud'], ['off', 'Off']];
-  let content;
+  let content, unsaved = null, carried = null;
   const show = async (next, focus = false, retry = false) => {
     mode = next;
     for (const radio of group.children) { const selected = radio.dataset.mode === mode; radio.setAttribute('aria-checked', String(selected)); radio.tabIndex = selected ? 0 : -1; if (focus && selected) radio.focus(); }
@@ -554,8 +569,10 @@ export async function aiDialog(ai, changed) {
     const target = content;
     const error = node('p', undefined, 'su-error'); error.setAttribute('role', 'alert'); error.hidden = true;
     const showError = e => { error.hidden = false; error.textContent = prose(e.message); };
-    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError, reload: async focus => {
+    const keepNow = carried; carried = null; unsaved = null;
+    if (mode === 'cloud') { await cloudAiControls(ai, changed, { d, body: target, error, showError, carried: keepNow, keep: read => { unsaved = read; }, reload: async focus => {
       if (mode !== 'cloud' || !d.open) return;
+      carried = unsaved?.() ?? null;
       await show('cloud');
       if (focus) content.querySelector('.su-chatgpt button, .su-chatgpt a')?.focus();
     } }); return; }
