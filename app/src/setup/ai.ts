@@ -197,13 +197,14 @@ export class AiSetup {
     if (!allowed() || mode === 'off') return off();
     await this.options.keysReady?.();
     if (!allowed()) return off();
-    const save = this.saveCheck, pendingSave = save?.pending;
+    const save = this.saveCheck, pendingSave = save?.pending, generation = this.generation;
     const reader = mode === 'local' ? this.localReader : this.reader;
     const raw = await reader.read(refresh, allowed);
     if (!allowed()) return off();
     const models = raw.models.filter(m => isLocalModel(m.id) === (mode === 'local'));
     const list = { ...raw, models, count: models.length, providers: [...new Set(models.map(m => m.provider))] };
-    if (mode === this.mode() && !this.closed && !pendingSave && save === this.saveCheck && this.access?.key !== this.key()) this.background(this.check(false));
+    // A preview begun before a sign-in or Save listed the old models: the change's own recheck checks access, not this one.
+    if (mode === this.mode() && !this.closed && !pendingSave && save === this.saveCheck && generation === this.generation && this.access?.key !== this.key()) this.background(this.check(false));
     const defaults = modelChoices({ mainModel: null, quickModel: null }, list, this.env);
     return { ...list, defaults: { main: defaults.main.choice?.id ?? null, quick: defaults.quick.choice?.id ?? null } };
   }

@@ -305,3 +305,27 @@ test('after a sign-in the AI row reads the new model list instead of showing the
   assert.equal(ai.status().state, 'reading', 'the Setup row keeps polling while the new list is read');
   await until(() => ai.status().state === 'ready', 10_000, 'the row ready with the plan’s models');
 });
+
+test('a model preview begun before a sign-in does not keep the row checking after it', async t => {
+  const pi = await fakePi(t, { table: 'No models available. Use /login to log into a provider.' });
+  let settings: AiSettings = { mainModel: null, quickModel: null, aiMode: 'cloud', setupSeen: true, cloudConsent: { providers: ['openai'], time: 1 } };
+  let signedIn = false;
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', signedIn: () => signedIn, close() {}, async signOut() {},
+    status: () => ({ state: signedIn ? 'in' : 'out' }) } as unknown as ChatGptSignIn;
+  const ai = new AiSetup(() => settings, async change => { settings = change; }, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
+  t.after(() => ai.close());
+  ai.start();
+  await ai.recheck();
+  assert.equal(ai.status().state, 'signed-out');
+  // The dialog's preview lists the old (signed-out) models slowly; the sign-in's own list comes later still.
+  await pi.configure({ table: 'No models available. Use /login to log into a provider.', listDelay: 400 });
+  const listings = async () => (await pi.calls()).filter(call => call.args.includes('--list-models')).length;
+  const before = await listings();
+  const preview = ai.models(true, 'cloud');
+  await until(async () => await listings() > before, 10_000, 'the preview’s listing');
+  await pi.configure({ table: PLAN, listDelay: 1500 });
+  signedIn = true;
+  ai.chatgptChanged();
+  await preview;
+  await until(() => ai.status().state === 'ready', 10_000, 'the row ready with the plan’s models');
+});
