@@ -55,6 +55,8 @@ try {
       await line.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
       assert.equal(await modelValue(dialog, 'quick'), 'openai-codex/gpt-6-mini', 'Cancel dropped the Quick pick');
       assert.equal(await consent.isChecked(), false, 'Cancel dropped the consent change');
+      const savedQuick = async () => JSON.parse(await readFile(join(directory, 'settings.json'), 'utf8')).cloudQuickModel;
+      assert.equal(await savedQuick(), 'openai-codex/gpt-6-luna', 'the pick was saved, not carried');
       pass(`${width}: Continue with ChatGPT and Cancel keep the models and consent picked here`);
 
       // A finished sign-in moves Pi's own ChatGPT models to the new provider: the unsaved pick moves with them.
@@ -69,6 +71,7 @@ try {
       assert.equal(await modelValue(dialog, 'quick'), 'openai/gpt-6-mini', 'the sign-in dropped the Quick pick');
       // The provider changed, so the consent asked for is a new one: it follows what was saved (moved with the models).
       assert.equal(await consent.isChecked(), true);
+      assert.equal(await savedQuick(), 'openai/gpt-6-luna', 'the pick was saved before Save, not carried');
       await dialog.getByRole('button', { name: 'Save', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
       const saved = JSON.parse(await readFile(join(directory, 'settings.json'), 'utf8'));
       assert.equal(saved.cloudQuickModel, 'openai/gpt-6-mini'); assert.equal(saved.cloudMainModel, 'openai/gpt-6.1-sol');
