@@ -75,6 +75,7 @@ test('late startup failure leaves no lock, recognizer, Pi admission or repeating
     await assert.rejects(startServer(options), error => error === failure);
     await assert.rejects(stat(join(directory, 'server.lock')), { code: 'ENOENT' });
     assert.doesNotThrow(() => piLaunch([], { model: 'fictional/model', env: {} }), 'failed startup released process-global Pi admission');
+    assert.equal(piLaunch([], { mode: 'cloud', env: { PI_CODING_AGENT_DIR: '/fictional/user-pi' } }).env.PI_CODING_AGENT_DIR, '/fictional/user-pi', 'failed startup released HearAlong’s Pi folder');
     const failureEvents = [...events], survivingFailureLoops = [...live.values()];
     assert.deepEqual(created.sort((a, b) => a - b), [1000, 1000, 2000, 4000, 5000, 5000, 3600000], 'exercise all seven repeating handles, including correction and meeting names');
     listening.mock.restore();

@@ -109,7 +109,9 @@ export class PiModels {
     if (result.failed || !hasWebPackage(result.stdout)) return false;
     const env = this.options.env ?? process.env;
     try {
-      const settings = JSON.parse(await readFile(join(env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'settings.json'), 'utf8'));
+      // The folder `pi list` just ran from (HearAlong's own for cloud), not the one the environment names.
+      const folder = piLaunch(['list'], { env, mode: this.options.mode, cwd: this.options.cwd }).env.PI_CODING_AGENT_DIR;
+      const settings = JSON.parse(await readFile(join(folder ?? join(homedir(), '.pi', 'agent'), 'settings.json'), 'utf8'));
       const packages: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
       const declaration = packages.find((item: any) => /^npm:pi-web-access(?:@[^\s]+)?$/.test(typeof item === 'string' ? item : item?.source ?? '')) as { extensions?: unknown } | undefined;
       if (Array.isArray(declaration?.extensions) && declaration.extensions.length === 0) return false;

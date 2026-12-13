@@ -2,7 +2,7 @@
 // its own Pi folder, and Pi's `openai` provider uses them against api.openai.com and refreshes them under the same file lock.
 // https://developers.openai.com/siwc/token-sharing-open-source — PKCE, loopback callback on 127.0.0.1, no client secret.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -238,7 +238,8 @@ export class ChatGptSignIn {
     this.abandon();
     this.error = undefined;
     let removed: Record<string, unknown> | undefined;
-    if (existsSync(this.authPath)) await this.update(current => { const { [CHATGPT_PROVIDER]: credential, ...rest } = current; removed = isObject(credential) ? credential : undefined; return rest; });
+    // Always under the lock, also with no auth.json yet: a first sign-in may be writing its credential right now.
+    await this.update(current => { const { [CHATGPT_PROVIDER]: credential, ...rest } = current; removed = isObject(credential) ? credential : undefined; return rest; });
     await this.saveMeta({ email: undefined });
     this.options.onChange?.();
     const refresh = removed?.refresh, clientId = removed?.clientId;

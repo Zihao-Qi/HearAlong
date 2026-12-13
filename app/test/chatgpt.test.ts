@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { ChatGptSignIn, type ChatGptOptions } from '../src/setup/chatgpt.ts';
 import { piKeysVersion, piLaunch, setPiAgentDir } from '../src/pi-command.ts';
 import { AiSetup, modelChoices, type AiSettings } from '../src/setup/ai.ts';
-import { fakePi, until } from './helpers/setup-pi.ts';
+import { fakePi, table, until } from './helpers/setup-pi.ts';
 import type { ModelList } from '../src/setup/pi-models.ts';
 
 /** The sign-in's stage, read for real-event waits in tests only. */
@@ -201,8 +201,9 @@ test('defaults come from Sign in with ChatGPT’s provider, else from any provid
   assert.equal(modelChoices(none, other, {}).main.choice?.id, 'example/gpt-6.1-sol');
 });
 
+const PLAN = table(['openai gpt-6.1-sol 272K 128K yes yes', 'openai gpt-6-luna 272K 128K yes no']);
 test('cloud Pi runs from HearAlong’s own folder, signed in or not; the AI row tells the page when to show the usage-limit notice', async t => {
-  const pi = await fakePi(t);
+  const pi = await fakePi(t, { table: PLAN });
   let settings: AiSettings = { mainModel: 'openai/gpt-6.1-sol', quickModel: 'openai/gpt-6-luna', aiMode: 'cloud', setupSeen: true,
     cloudMainModel: 'openai/gpt-6.1-sol', cloudQuickModel: 'openai/gpt-6-luna', cloudConsent: { providers: ['openai'], time: 1 } };
   let signedIn = false;
@@ -242,11 +243,35 @@ test('cloud Pi runs from HearAlong’s own folder, signed in or not; the AI row 
   assert.equal(piKeysVersion(), version);
 
   // Consent for another provider does not cover the plan's models: the row says so instead of ready.
+  await ai.recheck(false);
+  await until(() => ai.status().state === 'ready', 10_000, 'the row ready with consent for the plan');
   settings = { ...settings, cloudConsent: { providers: ['anthropic'], time: 1 } };
   assert.notEqual(ai.status().state, 'ready');
+  assert.notEqual(ai.status().state, 'missing', 'the models are listed: only the consent is missing');
 
   await ai.close();
   assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, '/fictional/data/pi-agent', 'Pi runs still ending at shutdown keep the folder');
   ai.releaseAgentDir();
   assert.equal(piLaunch([], { mode: 'cloud', env: pi.env }).env.PI_CODING_AGENT_DIR, pi.env.PI_CODING_AGENT_DIR, 'the shutdown’s last step leaves no folder behind');
+});
+
+test('a sign-in ending while a Save is still checking access checks the new credentials instead of staying on checking', async t => {
+  const pi = await fakePi(t, { table: PLAN });
+  let settings: AiSettings = { mainModel: null, quickModel: null, aiMode: 'cloud', setupSeen: true };
+  let signedIn = false;
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', signedIn: () => signedIn, close() {}, async signOut() {},
+    status: () => ({ state: signedIn ? 'in' : 'out' }) } as unknown as ChatGptSignIn;
+  let tinyCalls = 0;
+  // The Save's tiny check never answers on its own: only its abort ends it.
+  const tiny = (_prompt: string, options: { signal?: AbortSignal }) => { tinyCalls++; return new Promise<never>((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('aborted')))); };
+  const ai = new AiSetup(() => settings, async change => { settings = change; }, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt, tiny: tiny as never });
+  t.after(() => ai.close());
+  ai.start();
+  await ai.recheck();
+  await ai.use({ mode: 'cloud', main: 'openai/gpt-6.1-sol', quick: 'openai/gpt-6-luna', consent: true });
+  await until(() => tinyCalls === 1, 10_000, 'the Save’s check');
+  assert.equal(ai.status().state, 'checking');
+  signedIn = true;
+  ai.chatgptChanged();
+  await until(() => ai.status().state === 'ready', 10_000, 'the row ready after the sign-in');
 });

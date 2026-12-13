@@ -318,6 +318,8 @@ export class AiSetup {
       this.applyAgentDir();
       if (wasSignedIn === this.signedIn) return;
       piCredentialsChanged(); // same folder, other credentials
+      // A Save's check still running used the old credentials: it ends, and the recheck below checks the new ones.
+      if (this.saveCheck?.pending) { this.saveCheck.controller.abort(); this.saveCheck = undefined; }
       ++this.generation;
       await this.recheck(false);
     });

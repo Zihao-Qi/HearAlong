@@ -90,8 +90,25 @@ try {
         assert.equal(JSON.parse(await readFile(join(notice.directory, 'settings.json'), 'utf8')).cloudNotice, false);
         if (change) { await page.locator('dialog.setup-ui').waitFor(); await page.keyboard.press('Escape'); }
         await page.reload(); assert.equal(await page.locator('#ai-cloud-notice').isVisible(), false);
+        assert.equal(await page.locator('#usage-notice').isVisible(), false, 'the usage-limit notice shows only at a limit');
       } finally { await notice.close(); }
     }
+    // Sign in with ChatGPT's plan at its usage limit: the notice says AI resumes by itself and links to the plan's usage page.
+    const limit = await appFixture({ aiMode: 'cloud', cloudConsent: { providers: ['example'], time: 1 } });
+    try {
+      await page.route('**/api/status', async route => {
+        const response = await route.fetch(); const status = await response.json();
+        if (status.ai) status.ai.usageLimit = true;
+        await route.fulfill({ response, json: status });
+      });
+      await page.goto(limit.app.url); await page.locator('#usage-notice').waitFor();
+      assert.equal(await page.locator('#usage-notice span').textContent(), 'ChatGPT usage limit reached. AI resumes by itself.');
+      assert.equal(await page.locator('#usage-notice-link').getAttribute('href'), 'https://chatgpt.com/settings/usage');
+      await shot(page, `${width}-usage-notice`);
+      await page.unroute('**/api/status');
+      await page.reload(); await page.locator('#open-system').waitFor();
+      assert.equal(await page.locator('#usage-notice').isVisible(), false);
+    } finally { await page.unroute('**/api/status').catch(() => {}); await limit.close(); }
     await context.close();
   }
   await checkFix2(browser, join(out, 'fix2'));

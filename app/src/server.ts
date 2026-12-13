@@ -1819,6 +1819,7 @@ export async function startServer(options: {
       () => startup.settings?.(),
       () => store?.close(),
       () => releasePiAdmission?.(),
+      () => aiSetup?.releaseAgentDir(), // last: Pi runs still ending kept HearAlong's folder, as in normal close
       release,
     ]) {
       try { await close(); }
