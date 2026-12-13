@@ -324,8 +324,13 @@ test('a model preview begun before a sign-in does not keep the row checking afte
   const preview = ai.models(true, 'cloud');
   await until(async () => await listings() > before, 10_000, 'the preview’s listing');
   await pi.configure({ table: PLAN, listDelay: 1500 });
+  const version = piKeysVersion();
   signedIn = true;
   ai.chatgptChanged();
+  // A plain (not refreshed) read after the sign-in took effect, while the preview's old listing still runs, waits for the new one.
+  await until(() => piKeysVersion() !== version, 10_000, 'the credentials change');
+  const plain = ai.models();
   await preview;
+  assert.equal((await plain).count, 2, 'the plain read lists the plan’s models, not the old listing');
   await until(() => ai.status().state === 'ready', 10_000, 'the row ready with the plan’s models');
 });

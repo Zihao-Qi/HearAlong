@@ -65,8 +65,8 @@ export class PiModels {
     if (!allowed()) return Promise.resolve(empty('unreadable'));
     const keys = piKeysVersion();
     if (this.pending) {
-      // A forced refresh after a key change waits for the older listing, then lists again with the current keys.
-      if ((refresh && this.pendingKeys !== keys) || !this.pendingAllowed()) return this.pending.catch(() => {}).then(() => this.read(true, allowed));
+      // After a key or sign-in change, any read waits for the older listing, then lists again with the current credentials.
+      if (this.pendingKeys !== keys || !this.pendingAllowed()) return this.pending.catch(() => {}).then(() => this.read(true, allowed));
       return this.pending;
     }
     if (this.closed) return Promise.resolve(this.last ?? empty('unreadable'));

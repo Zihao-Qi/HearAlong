@@ -74,6 +74,9 @@ export async function checkFix2(browser: Browser, out: string) {
       await open(page, app.url); await cloud(page);
       // No cloud models: Sign in with ChatGPT is the way in (it replaced the Terminal /login hint).
       await page.locator('dialog.setup-ui .su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
+      // Nothing to choose: no error under the pickers, and Save stays off.
+      assert.equal(await page.locator('dialog.setup-ui .su-error').filter({ visible: true, hasText: /\S/ }).count(), 0, 'no picker error with no cloud model listed');
+      assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isEnabled(), false);
     }, { table: table(rows.slice(0, 1)) });
     await run('3-dialog-close-promise', {}, async (page, _pi, app) => {
       await page.goto(app.url + '/setup');

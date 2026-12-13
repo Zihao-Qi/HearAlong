@@ -475,7 +475,8 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
     const validate = () => {
       let valid = true;
       for (const f of Object.values(fields)) {
-        const value = f.picker.value, bad = data.state === 'ok' && !known.has(value), trigger = f.picker.trigger;
+        // With no cloud model listed there is nothing to choose: no error under the pickers (Save stays off).
+        const value = f.picker.value, bad = data.state === 'ok' && known.size > 0 && !known.has(value), trigger = f.picker.trigger;
         f.hint.textContent = value ? 'Pi doesn’t list this model' : 'Choose a model.';
         trigger.classList.toggle('invalid', bad); f.hint.hidden = !bad;
         const descriptions = [bad ? f.hint.id : '', f.environment?.id].filter(Boolean);
