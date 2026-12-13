@@ -73,8 +73,14 @@ export class AiSetup {
     const selected = this.choices()[role];
     return selected.missing ? null : selected.choice?.id ?? null;
   }
+  /** Pi's list as the row sees it: in cloud mode a list of local models only means nothing is signed in for the cloud. */
+  private catalogState() {
+    const list = this.catalog.last;
+    if (list?.state === 'ok' && this.mode() === 'cloud' && !list.models.some(m => !isLocalModel(m.id))) return 'signed-out';
+    return list?.state;
+  }
   private unavailable(role?: AiRole): string {
-    const state = this.catalog.last?.state;
+    const state = this.catalogState();
     if (state === 'signed-out') return this.options.chatgpt ? 'Sign in with ChatGPT.' : 'Add an API key in AI settings.';
     if (state === 'unreadable') return "Couldn't read Pi's models.";
     if (state === 'not-installed') return 'Pi is not installed. Run npm ci.';
@@ -132,8 +138,8 @@ export class AiSetup {
     if (this.mode() === 'off') state = 'off';
     else if (this.saveCheck?.pending) state = 'checking';
     else if (!list || this.relisting) state = 'reading';
-    else if (list.state !== 'ok') {
-      state = list.state;
+    else if (this.catalogState() !== 'ok') {
+      state = this.catalogState()!;
       detail = this.unavailable();
     } else if (choices.main.missing || choices.quick.missing) { state = 'missing'; detail = this.unavailable(); }
     else if (!main || !quick) { state = 'choose'; detail = CHOOSE_AI; }
