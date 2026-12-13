@@ -42,8 +42,11 @@ function pruneModules(modules) {
   let files = 0, bytes = 0;
   for (const path of walk(modules)) {
     if (path.includes('/node_modules/@earendil-works/') || !lstatSync(path).isFile()) continue;
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    const docs = /\.(?:md|markdown)$/i.test(name) && !/^(?:licen[cs]e|notice|copying|authors|patents)/i.test(name);
+    const name = path.slice(path.lastIndexOf('/') + 1), folder = path.slice(0, path.lastIndexOf('/'));
+    const licenseFile = file => /^(?:licen[cs]e|notice|copying|authors|patents)/i.test(file);
+    // A package whose only license text is in its README (no license file beside it) keeps that README.
+    const docs = /\.(?:md|markdown)$/i.test(name) && !licenseFile(name)
+      && !(!readdirSync(folder).some(licenseFile) && /licen[cs]e|copyright/i.test(readFileSync(path, 'utf8')));
     if (!/\.(?:js|mjs|cjs|css)\.map$/.test(name) && !/\.d\.[cm]?ts$/.test(name) && !docs) continue;
     bytes += lstatSync(path).size; files++;
     rmSync(path);
