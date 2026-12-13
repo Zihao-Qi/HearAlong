@@ -11,7 +11,7 @@ import { spawnGated, type Gated } from './process-groups.ts';
 import { calculationEnv, sandboxed } from './tool-sandbox.ts';
 
 const MAX_BYTES = 20_000;
-const HEAP_MB = 256, FOOTPRINT_MB = 512, MEMORY_POLL_MS = 100, MEMORY_CHECK_MS = 250, MEMORY_PROBE_MS = 5000, READER_MS = 50;
+const HEAP_MB = 256, FOOTPRINT_MB = 512, MEMORY_POLL_MS = 100, MEMORY_CHECK_MS = 250, MEMORY_PROBE_MS = 5000, READER_MS = 50, PAUSE_REPEAT_MS = 20;
 
 /**
  * The app's footprint reader (native/footprint.swift; the desktop app sets HEARALONG_FOOTPRINT): the same number as top's
@@ -127,15 +127,19 @@ export default function calculate(pi: ExtensionAPI) {
         let timedOut = false, finished = false, memoryExceeded = false, stopping = false;
         let paused = false, codeSent = false, killedByGuard = false, lastMemorySample: number | undefined;
         let memoryError: string | undefined, memorySignalError: string | undefined;
-        let memoryTimer: NodeJS.Timeout | undefined, checkTimer: NodeJS.Timeout | undefined;
+        let memoryTimer: NodeJS.Timeout | undefined, checkTimer: NodeJS.Timeout | undefined, repeatTimer: NodeJS.Timeout | undefined;
         let memoryProbe: ReturnType<typeof execFile> | undefined, memoryReader: ReturnType<typeof spawn> | undefined;
         if (child.pid) groups.add(child.pid);
         // SIGKILL also ends stopped members, including the recording gate and its sentinel.
-        const stop = () => { if (stopping) return; stopping = true; if (child.pid) killedByGuard = killGroup(child.pid); };
+        const stop = () => { if (stopping) return; stopping = true; clearInterval(repeatTimer); if (child.pid) killedByGuard = killGroup(child.pid); };
         const pause = () => {
           if (stopping || !child.pid || paused) return;
           try { process.kill(-child.pid, 'SIGSTOP'); paused = true; }
-          catch { memorySignalError = 'could not pause calculation for memory check'; stop(); }
+          catch { memorySignalError = 'could not pause calculation for memory check'; stop(); return; }
+          // macOS can drop a stop that arrives while a member is switching programs (the gate's sh → sandbox-exec → node),
+          // and the member then runs on unchecked (#123). Repeat it while paused: a stopped member ignores the repeats.
+          const pid = child.pid;
+          repeatTimer = setInterval(() => { try { process.kill(-pid, 'SIGSTOP'); } catch { /* exit is handled by the child's events */ } }, PAUSE_REPEAT_MS);
         };
         // Buffer/ArrayBuffer storage is outside V8's heap. RSS misses compressed pages on macOS.
         // Stock macOS top's MEM is physical footprint, as in Activity Monitor. Sample from the trusted parent.
@@ -148,6 +152,7 @@ export default function calculate(pi: ExtensionAPI) {
           lastMemorySample = performance.now();
           clearTimeout(checkTimer);
           if (paused) {
+            clearInterval(repeatTimer);
             try { process.kill(-child.pid!, 'SIGCONT'); paused = false; }
             catch { memorySignalError = 'could not resume calculation after memory check'; stop(); return false; }
           }
