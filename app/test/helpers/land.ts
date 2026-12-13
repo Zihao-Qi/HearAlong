@@ -2,7 +2,7 @@ import { type TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
@@ -92,7 +92,8 @@ function fixture(t: TestContext, scripts: Scripts = {}) {
   const change = () => writeFileSync(join(worktree, 'feature.txt'), 'feature\n');
   const runWithEnv = (env: NodeJS.ProcessEnv, ...flags: string[]) => {
     const result = spawnSync(nice, ['-n', '19', process.execPath, `--title=${root}`, '--experimental-strip-types', script, 'topic', 'Add topic\n\nDetails', ...flags], {
-      cwd: join(main, 'app'), env: { ...gitEnv, ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('GIT_'))) }, encoding: 'utf8', timeout: 20_000,
+      // npm's own debug logs go to the fixture, not the shared ~/.npm/_logs, so a failure can show them (#81).
+      cwd: join(main, 'app'), env: { ...gitEnv, npm_config_logs_dir: join(root, 'npm-logs'), ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('GIT_'))) }, encoding: 'utf8', timeout: 20_000,
     });
     assert.ifError(result.error);
     let output = result.stdout + result.stderr;
@@ -112,7 +113,12 @@ function fixture(t: TestContext, scripts: Scripts = {}) {
     assert.ok(existsSync(worktree));
     assert.equal(git(main, 'rev-parse', 'topic'), head, 'refusal must not create a commit');
   };
-  return { root, main, worktree, git, head, change, run, runWithEnv, unchanged };
+  // npm's debug logs of this fixture's runs, for a failure message.
+  const npmLogs = () => {
+    try { return readdirSync(join(root, 'npm-logs')).map(name => `${name}:\n${readFileSync(join(root, 'npm-logs', name), 'utf8')}`).join('\n') || 'none'; }
+    catch (error) { return `unreadable: ${(error as Error).message}`; }
+  };
+  return { root, main, worktree, git, head, change, run, runWithEnv, unchanged, npmLogs };
 }
 
 function hangingCode(f: ReturnType<typeof fixture>) {

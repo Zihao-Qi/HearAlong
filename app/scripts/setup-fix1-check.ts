@@ -102,18 +102,26 @@ export async function runSetupFix1Checks(check: Check) {
       if (headers['x-page'] || new URL(request.url()).pathname === '/api/bye') afterGoodbye.push(`${request.method()} ${new URL(request.url()).pathname}${new URL(request.url()).search} seq=${headers['x-page-seq'] ?? '-'}`);
     });
     // The page's first requests must be out before its goodbye: sent after it (a busy runner can be that slow), they carry
-    // a later sequence number and register the page again, so the server never goes idle.
+    // a later sequence number and register the page again, so the server never goes idle. The page script sends its first
+    // reads all at once when it starts, so the first finished API read means they are all out (#71: the goodbye went out
+    // as number 0, before the dashboard's script had run; network idle alone came too early).
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname.startsWith('/api/')), undefined, { timeout: 10_000 });
     await page.waitForLoadState('networkidle');
     const pageId = await page.evaluate(async () => { const path = '/page-session.js'; return (await import(path)).pageId; });
     // CDP tab-close can destroy the target without running pagehide. Deliver that lifecycle event while the target is
     // alive, then acknowledge its real beacon before closing. A missing/wrong goodbye still fails the idle assertions.
+    // A closed page runs no timers, but this one stays alive until page.close(): from the goodbye on its later polls go
+    // nowhere, as they would from a closed page (requests its pagehide handlers start still go out).
     await Promise.all([
       page.context().waitForEvent('response', { predicate: response => {
         const url = new URL(response.url());
         return url.pathname === '/api/bye' && url.searchParams.get('page') === pageId
           && response.request().method() === 'POST' && response.status() === 204;
       } }),
-      page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide'))),
+      page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide'));
+        window.fetch = () => new Promise<Response>(() => {});
+      }),
     ]);
     await page.close();
   }

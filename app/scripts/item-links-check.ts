@@ -397,9 +397,11 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 
-/** A tag or time is a 44×44 px target. */
+/** A tag or time is a 44×44 px target. (A refresh can redraw the row just before (#119): wait for the target to be shown, then
+ * find and measure it in one step in the page.) */
 async function sized(_page: Page, name: string, target: ReturnType<Page['locator']>) {
-  const box = await target.boundingBox();
+  await target.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+  const box = await target.evaluate(element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }, undefined, { timeout: 10_000 }).catch(() => null);
   check(`${name} is at least 44×44 px`, Boolean(box && box.width >= 43.5 && box.height >= 43.5), JSON.stringify(box));
 }
 /** Project is shown with Q-1 outlined and its text focused. */
