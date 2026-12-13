@@ -549,7 +549,7 @@ test('calculate parent exit kills a group stopped behind the recording gate', as
   });
   assert.equal(result.code, 0, JSON.stringify(result));
   assert.doesNotMatch(result.stdout, /FICTIONAL_CODE_RAN/, JSON.stringify(result));
-  const { pid } = JSON.parse(result.stdout);
+  const { pid } = JSON.parse(result.stdout.split('\n')[0]!); // one line per stop; a pause repeats its stop
   // Register the group for the fixture's full non-zombie/stopped-member check, even on assertion failure.
   try { process.kill(-pid, 0); } catch { /* the parent's exit handler has already killed it */ }
   // Killed means gone or a zombie: with its parent gone, launchd reaps it a moment later (later still on a busy Mac),
@@ -698,15 +698,53 @@ test('a reader that goes silent leaves the calculation paused, never unchecked',
   try { result = await f.run('let n = 0; setInterval(() => console.log(++n, Date.now()), 50)'); } finally { clearInterval(probe); }
   assert.equal(result.details.timedOut, true, JSON.stringify(result));
   // Paused before the code is sent, resumed once by the single reading, paused when its window ends, never resumed.
-  const steps = f.signals.filter(entry => entry.signal === 'SIGSTOP' || entry.signal === 'SIGCONT');
+  // A pause is repeated while it lasts (#123): count each pause from its first stop.
+  const steps = f.signals.filter((entry, index, all) => (entry.signal === 'SIGSTOP' || entry.signal === 'SIGCONT')
+    && !(entry.signal === 'SIGSTOP' && all.slice(0, index).findLast(prior => prior.signal === 'SIGSTOP' || prior.signal === 'SIGCONT')?.signal === 'SIGSTOP'));
   assert.deepEqual(steps.map(entry => entry.signal), ['SIGSTOP', 'SIGCONT', 'SIGSTOP'], JSON.stringify(f.signals));
   // The window is 250 ms, late only by the measured timer delay; ticks count against the time it actually lasted.
   const ranMs = steps[2]!.at - steps[1]!.at;
   const lagMs = Math.max(0, ...gaps.map(gap => Math.min(gap.to, steps[2]!.at) - Math.max(gap.from, steps[1]!.at) - 20));
-  assert.ok(ranMs <= 250 + lagMs + 100, `run window ${Math.round(ranMs)} ms with timers ${Math.round(lagMs)} ms late`);
+  // Not shorter either: a repeat left running past the resume would stop it at once.
+  assert.ok(ranMs >= 200 && ranMs <= 250 + lagMs + 100, `run window ${Math.round(ranMs)} ms with timers ${Math.round(lagMs)} ms late`);
   const printed = result.details.stdout.trim().split('\n').filter(Boolean).length;
   const offset = Date.now() - performance.now(), wall = (at: number) => Math.round(offset + at); // the child's ticks use Date.now()
   assert.ok(printed <= Math.floor(ranMs / 50) + 1, `ticked only while let run (${Math.round(ranMs)} ms): ${printed} ticks; `
     + `resumed at ${wall(steps[1]!.at)}, paused at ${wall(steps[2]!.at)}, first pause at ${wall(steps[0]!.at)}; ticks (n, time): ${result.details.stdout.trim().split('\n').join(' | ')}`);
+  assert.deepEqual(await readdir(join(f.root, 'processes')), [], JSON.stringify(result));
+});
+
+test('a pause the system drops is repeated, so the calculation stops anyway (#123)', async t => {
+  // macOS drops a stop that arrives while a process is switching programs (sh → sandbox-exec → node); that race is rare
+  // and timing-bound, so the test drops the window-end stop itself.
+  const f = await fixture(t, 2500);
+  if (!await withReader(t, f, 'echo 20000000; exec /bin/sleep 30')) return;
+  // A plain wrap, restored below: a second t.mock.method on process.kill would leave the fixture's mock in place after the test.
+  const deliver = process.kill, sent: { signal: string; at: number; dropped: boolean }[] = [];
+  let resumed = false, dropped = false;
+  process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid < 0 && typeof signal === 'string') {
+      const drop = signal === 'SIGSTOP' && resumed && !dropped;
+      if (signal === 'SIGCONT') resumed = true;
+      if (drop) dropped = true;
+      sent.push({ signal, at: performance.now(), dropped: drop });
+      if (drop) return true;
+    }
+    return deliver.call(process, pid, signal as NodeJS.Signals);
+  }) as typeof process.kill;
+  let result: any;
+  try { result = await f.run('let n = 0; setInterval(() => console.log(++n, Date.now()), 50)'); } finally { process.kill = deliver; }
+  assert.equal(result.details.timedOut, true, JSON.stringify(result));
+  assert.equal(dropped, true, JSON.stringify(sent));
+  const resumedAt = sent.find(entry => entry.signal === 'SIGCONT')!.at, droppedIndex = sent.findIndex(entry => entry.dropped);
+  // The dropped stop is the one ending the 250 ms window, not a repeat left running past the resume.
+  const droppedAt = sent[droppedIndex]!.at;
+  assert.ok(droppedAt - resumedAt >= 200, `dropped stop came ${Math.round(droppedAt - resumedAt)} ms after the resume: ${JSON.stringify(sent)}`);
+  const held = sent.slice(droppedIndex + 1).find(entry => entry.signal === 'SIGSTOP');
+  assert.ok(held, `no stop reached the calculation after the dropped one: ${JSON.stringify(sent)}`);
+  // It ran from the resume until the repeated stop, not on to the time limit.
+  const ranMs = held.at - resumedAt, printed = result.details.stdout.trim().split('\n').filter(Boolean).length;
+  assert.ok(held.at - droppedAt < 500, `repeated stop came ${Math.round(held.at - droppedAt)} ms after the dropped one`);
+  assert.ok(printed <= Math.floor(ranMs / 50) + 1, `ticked only until the repeated stop (${Math.round(ranMs)} ms): ${printed} ticks`);
   assert.deepEqual(await readdir(join(f.root, 'processes')), [], JSON.stringify(result));
 });
