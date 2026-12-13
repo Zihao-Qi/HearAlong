@@ -43,12 +43,6 @@ test('a ready returning user with no meetings opens the dashboard; first-open op
   assert.equal((await f.root()).status, 200);
   await f.setSeen(false); assert.equal((await f.root()).status, 302);
   const response = await fetch(`${f.app.url}/api/setup`, { headers: { Cookie: f.Cookie } });
-  const status = await response.json(); assert.equal(typeof status.rows.find((r: { id: string }) => r.id === 'ai').signInCommand, 'string');
+  const status = await response.json(); assert.ok(status.rows.find((r: { id: string }) => r.id === 'ai'));
 });
 
-test('without a Pi on PATH or an override, sign-in uses npx only inside the app folder', async t => {
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: '' }; delete env.MEETING_PI;
-  const f = await fixture(t, false, { env, root: join(tmpdir(), 'example-no-bundled-pi') });
-  const status = await (await fetch(`${f.app.url}/api/setup`, { headers: { Cookie: f.Cookie } })).json();
-  assert.match(status.rows.find((r: { id: string }) => r.id === 'ai').signInCommand, /^cd '.+\/app' && npx pi$/);
-});

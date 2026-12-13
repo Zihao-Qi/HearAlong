@@ -50,7 +50,7 @@ for (const state of ['ok', 'unreadable'] as const) test(`FIX1.1 ${state} stale r
 });
 
 for (const [label, config, saved, detail] of [
-  ['signed-out', { table: 'No models available. Use /login.' }, { mainModel: null, quickModel: null }, "Pi isn't signed in. Run pi, then /login."],
+  ['signed-out', { table: 'No models available. Use /login.' }, { mainModel: null, quickModel: null }, 'Add an API key in AI settings.'],
   ['unreadable', { table: 'unknown table' }, { mainModel: null, quickModel: null }, "Couldn't read Pi's models."],
   ['not-installed', {}, { mainModel: null, quickModel: null }, 'Pi is not installed. Run npm ci.'],
   ['missing', {}, { mainModel: 'example/removed', quickModel: chosen.quickModel }, 'example/removed is no longer listed by Pi. Choose AI models in setup.'],

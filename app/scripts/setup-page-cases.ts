@@ -128,11 +128,11 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
         ['reading', 'Reading Pi’s models…'], ['checking', 'Checking access…'], ['choose', 'Pi is signed in. Choose two models.'],
         ['not-installed', 'Pi is not installed. Run npm ci.'], ['unreadable', 'Couldn’t read Pi’s models.'],
         ['missing', 'Example missing model'], ['no-access', 'No access · Example missing model'],
-        ['signed-out', 'Sign in with Pi in Terminal, then type /login — or add an API key with Choose models'],
+        ['signed-out', 'Add an API key with Choose models'],
       ]) {
         await page.evaluate(state => {
           const ui = (window as any).setupContract;
-          ui.status.rows[1] = { id: 'ai', mode: 'cloud', state, detail: 'Example missing model', signInCommand: 'pi' }; ui.render();
+          ui.status.rows[1] = { id: 'ai', mode: 'cloud', state, detail: 'Example missing model' }; ui.render();
         }, state);
         assert.equal(await page.locator('[data-setup-row="ai"] .su-detail').first().textContent(), text);
         if (['not-installed', 'unreadable'].includes(state)) {
@@ -147,9 +147,8 @@ export async function checkSetupPage(browser: Browser, url: string, out: string)
           } finally { release(); await page.unroute('**/api/setup/recheck'); }
         }
       }
-      await page.getByRole('button', { name: 'Copy pi', exact: true }).click();
-      assert.deepEqual(await page.evaluate(() => (window as any).copiedCommands), ['brew install ffmpeg', 'pi']);
-      assert.equal(await page.locator('[data-setup-row="ai"]').getByRole('button', { name: 'Copied', exact: true }).count(), 1);
+      // Signed out, the AI row offers no Terminal command: Pi's own sign-in is never used.
+      assert.equal(await page.locator('[data-setup-row="ai"] .su-code').count(), 0);
       // Sign in with ChatGPT: signed out (Other options, Continue), waiting for the browser (a link to the page, Cancel), signed in.
       for (const [chatgpt, state, text, buttons] of [
         [{ state: 'out' }, 'signed-out', 'Use your ChatGPT plan', ['Other options', 'Continue with ChatGPT']],

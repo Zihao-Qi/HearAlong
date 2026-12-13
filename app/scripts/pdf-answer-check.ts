@@ -2,14 +2,19 @@
 // Pi is told where it is, and the answer's citations are checked against it. One model call; the PDF is only read.
 // Usage: node --experimental-strip-types scripts/pdf-answer-check.ts <file.pdf> "<question>" [model]
 import { mkdir, realpath, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MeetingStore } from '../src/store.ts';
 import { ActionJobs, piActionRunner } from '../src/actions.ts';
 import { PdfText } from '../src/pdf-text.ts';
 import type { Material } from '../src/materials.ts';
+import { dataDirectory } from '../src/data-directory.ts';
+import { setPiAgentDir } from '../src/pi-command.ts';
 
-const [pdf, question, model = 'openai-codex/gpt-6-luna'] = process.argv.slice(2);
+const [pdf, question, model = 'openai/gpt-6-luna'] = process.argv.slice(2);
 if (!pdf || !question) throw new Error('Usage: pdf-answer-check.ts <file.pdf> "<question>" [model]');
+// Pi runs from HearAlong's own sign-in folder, as in the app (MEETING_DATA_DIR names the data folder), never the user's Pi.
+setPiAgentDir(join(dataDirectory(resolve(dirname(fileURLToPath(import.meta.url)), '..'), process.env.MEETING_DATA_DIR), 'pi-agent'));
 const directory = resolve('data', `pdf-answer-check-${Date.now()}`);
 await mkdir(directory, { recursive: true });
 const store = new MeetingStore(directory);

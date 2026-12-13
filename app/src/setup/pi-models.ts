@@ -65,8 +65,8 @@ export class PiModels {
     if (!allowed()) return Promise.resolve(empty('unreadable'));
     const keys = piKeysVersion();
     if (this.pending) {
-      // A forced refresh after a key change waits for the older listing, then lists again with the current keys.
-      if ((refresh && this.pendingKeys !== keys) || !this.pendingAllowed()) return this.pending.catch(() => {}).then(() => this.read(true, allowed));
+      // After a key or sign-in change, any read waits for the older listing, then lists again with the current credentials.
+      if (this.pendingKeys !== keys || !this.pendingAllowed()) return this.pending.catch(() => {}).then(() => this.read(true, allowed));
       return this.pending;
     }
     if (this.closed) return Promise.resolve(this.last ?? empty('unreadable'));
@@ -109,7 +109,9 @@ export class PiModels {
     if (result.failed || !hasWebPackage(result.stdout)) return false;
     const env = this.options.env ?? process.env;
     try {
-      const settings = JSON.parse(await readFile(join(env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'settings.json'), 'utf8'));
+      // The folder `pi list` just ran from (HearAlong's own for cloud), not the one the environment names.
+      const folder = piLaunch(['list'], { env, mode: this.options.mode, cwd: this.options.cwd }).env.PI_CODING_AGENT_DIR;
+      const settings = JSON.parse(await readFile(join(folder ?? join(homedir(), '.pi', 'agent'), 'settings.json'), 'utf8'));
       const packages: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
       const declaration = packages.find((item: any) => /^npm:pi-web-access(?:@[^\s]+)?$/.test(typeof item === 'string' ? item : item?.source ?? '')) as { extensions?: unknown } | undefined;
       if (Array.isArray(declaration?.extensions) && declaration.extensions.length === 0) return false;

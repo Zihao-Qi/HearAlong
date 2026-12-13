@@ -90,26 +90,31 @@ try {
         assert.equal(JSON.parse(await readFile(join(notice.directory, 'settings.json'), 'utf8')).cloudNotice, false);
         if (change) { await page.locator('dialog.setup-ui').waitFor(); await page.keyboard.press('Escape'); }
         await page.reload(); assert.equal(await page.locator('#ai-cloud-notice').isVisible(), false);
+        assert.equal(await page.locator('#usage-notice').isVisible(), false, 'the usage-limit notice shows only at a limit');
       } finally { await notice.close(); }
     }
-    // Sign in with ChatGPT: a one-time notice while AI still runs through Pi's own ChatGPT sign-in. Later hides it for good.
-    const gpt = await appFixture({ aiMode: 'cloud', cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna', cloudConsent: { providers: ['openai-codex'], time: 1 } });
+    // Sign in with ChatGPT's plan at its usage limit: the notice says AI resumes by itself and links to the plan's usage page.
+    const limit = await appFixture({ aiMode: 'cloud', cloudConsent: { providers: ['example'], time: 1 } });
     try {
-      await page.goto(gpt.app.url); await page.locator('#chatgpt-notice').waitFor();
-      assert.equal(await page.locator('#chatgpt-notice span').textContent(), 'Sign in to ChatGPT in HearAlong.');
-      assert.deepEqual(await page.locator('#chatgpt-notice button').allTextContents(), ['Continue with ChatGPT', 'Later']);
-      assert.equal(await page.locator('#usage-notice').isVisible(), false);
-      await shot(page, `${width}-chatgpt-notice`);
-      await page.locator('#chatgpt-notice-later').click();
-      await until(async () => !await page.locator('#chatgpt-notice').isVisible());
-      assert.equal(JSON.parse(await readFile(join(gpt.directory, 'settings.json'), 'utf8')).chatgptNotice, false);
-      await page.reload(); await page.locator('#open-system').waitFor();
-      assert.equal(await page.locator('#chatgpt-notice').isVisible(), false);
-    } finally { await gpt.close(); }
+      await page.route('**/api/status', async route => {
+        const response = await route.fetch(); const status = await response.json();
+        if (status.ai) status.ai.usageLimit = true;
+        await route.fulfill({ response, json: status });
+      });
+      await page.goto(limit.app.url); await page.locator('#usage-notice').waitFor();
+      assert.equal(await page.locator('#usage-notice span').textContent(), 'ChatGPT usage limit reached. AI resumes by itself.');
+      assert.equal(await page.locator('#usage-notice-link').getAttribute('href'), 'https://chatgpt.com/settings/usage');
+      await shot(page, `${width}-usage-notice`);
+      // The limit ends: the next status read hides the notice on the open page (picking the meeting reads it again).
+      await page.unroute('**/api/status');
+      await page.locator('#meeting-button').click();
+      await page.locator('#meeting-list [role=menuitemradio]').first().click();
+      await page.locator('#usage-notice').waitFor({ state: 'hidden' });
+    } finally { await page.unroute('**/api/status').catch(() => {}); await limit.close(); }
     await context.close();
   }
   await checkFix2(browser, join(out, 'fix2'));
   assert.deepEqual(errors, []);
   await writeFile(join(out, 'report.json'), JSON.stringify({ screenshots, errors, fix2: 'fix2/report.json' }, null, 2));
-  console.log(`PASS AI modes, discovery retry, consent, notice, Settings and keyboard at both widths (${screenshots.length} screenshots)`);
+  console.log(`PASS AI modes, discovery retry, consent, Settings and keyboard at both widths (${screenshots.length} screenshots)`);
 } finally { await browser.close(); for (const cleanup of cleanups.reverse()) await cleanup(); }

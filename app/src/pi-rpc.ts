@@ -12,7 +12,7 @@ export type PiAnswer = {
   usages: unknown[];
 };
 export type PiRpcOptions = {
-  /** Model as Pi names it, e.g. openai-codex/gpt-6-luna. */
+  /** Model as Pi names it, e.g. openai/gpt-6-luna. */
   model: string;
   aiMode?: AiMode;
   env?: NodeJS.ProcessEnv;

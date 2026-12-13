@@ -16,7 +16,7 @@ const out = resolve(process.argv[2] ?? 'artifacts/api-keys-check'); await mkdir(
 const cleanups: (() => unknown)[] = [], shots: string[] = [], checks: string[] = [], errors: string[] = [];
 const owner = { after(fn: () => unknown) { cleanups.push(fn); } };
 const GOOD = 'AIza-fictional-browser-key-7781', BAD = 'AIza-fictional-wrong-key-0000';
-const SUBSCRIPTION = table(['openai-codex gpt-6.1-sol 272K 128K yes yes', 'openai-codex gpt-6-luna 272K 128K yes no']);
+const SUBSCRIPTION = table(['openai gpt-6.1-sol 272K 128K yes yes', 'openai gpt-6-luna 272K 128K yes no']);
 const GOOGLE = { google: ['google gemini-fictional-pro 1M 64K yes yes', 'google gemini-fictional-flash 1M 64K yes yes'] };
 const SIGNED_OUT = 'No models available. Use /login to log into a provider.';
 const pi = await fakePi(owner, { table: SIGNED_OUT, keyRows: GOOGLE, stored: [] });
@@ -68,7 +68,7 @@ try {
       assert.ok(await oneLine(keyLine.locator('.su-key-text')), 'the line wraps beside three buttons');
       // The ChatGPT line is the way in: no Pi sign-in error beside it.
       await dialog.locator('.su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
-      assert.equal(await dialog.locator('.su-error[role="alert"]').filter({ hasText: /Pi isn’t signed in/ }).count(), 0);
+      assert.equal(await dialog.locator('.su-error').filter({ visible: true, hasText: /\S/ }).count(), 0, 'no error beside the sign-in');
       for (const b of await keyLine.locator('button').all()) assert.ok(await height(b) >= 44, 'provider buttons are 44 px');
       await shot(page, `${width}-signed-out`);
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
@@ -164,7 +164,7 @@ try {
     const notice = dialog.getByText(noticeText, { exact: true });
     await notice.waitFor();
     assert.equal(await status.textContent(), noticeText);
-    assert.equal(await modelValue(dialog, 'main'), width === 1280 ? '' : 'openai-codex/gpt-6.1-sol');
+    assert.equal(await modelValue(dialog, 'main'), width === 1280 ? '' : 'openai/gpt-6.1-sol');
     assert.equal(await dialog.locator('.su-key-line').filter({ hasText: 'key ending' }).count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-key-add')), 'google');
     assert.equal((await settings()).mainModel, null); assert.deepEqual(await security.store(), {});

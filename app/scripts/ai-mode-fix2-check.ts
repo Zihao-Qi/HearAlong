@@ -10,7 +10,7 @@ import { Keychain } from '../src/setup/api-keys.ts';
 import { fakePi, table, until } from '../test/helpers/setup-pi.ts';
 import { chooseModel, listedModels, modelValue } from './model-picker.ts';
 
-const rows = ['ollama example-local 32K 4K no no', 'openai-codex gpt-6.1-sol 32K 4K no no', 'openai-codex gpt-6-luna 32K 4K no no'];
+const rows = ['ollama example-local 32K 4K no no', 'openai gpt-6.1-sol 32K 4K no no', 'openai gpt-6-luna 32K 4K no no'];
 export async function checkFix2(browser: Browser, out: string) {
   await mkdir(out, { recursive: true });
   const results: { name: string; pass: boolean; error?: string }[] = [];
@@ -66,14 +66,17 @@ export async function checkFix2(browser: Browser, out: string) {
     }, { keyRows: { google: ['google fictional 32K 4K no no'] } });
     await run('2-cloud-defaults', {}, async (page, _pi, app) => {
       await open(page, app.url); await cloud(page);
-      assert.equal(await modelValue(page, 'main'), 'openai-codex/gpt-6.1-sol');
-      assert.equal(await modelValue(page, 'quick'), 'openai-codex/gpt-6-luna');
+      assert.equal(await modelValue(page, 'main'), 'openai/gpt-6.1-sol');
+      assert.equal(await modelValue(page, 'quick'), 'openai/gpt-6-luna');
       await page.locator('#su-cloud-consent').check(); assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isEnabled(), true);
     });
     await run('2-no-cloud-hint', {}, async (page, _pi, app) => {
       await open(page, app.url); await cloud(page);
       // No cloud models: Sign in with ChatGPT is the way in (it replaced the Terminal /login hint).
       await page.locator('dialog.setup-ui .su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
+      // Nothing to choose: no error under the pickers, and Save stays off.
+      assert.equal(await page.locator('dialog.setup-ui .su-error').filter({ visible: true, hasText: /\S/ }).count(), 0, 'no picker error with no cloud model listed');
+      assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isEnabled(), false);
     }, { table: table(rows.slice(0, 1)) });
     await run('3-dialog-close-promise', {}, async (page, _pi, app) => {
       await page.goto(app.url + '/setup');
@@ -86,14 +89,14 @@ export async function checkFix2(browser: Browser, out: string) {
       await page.locator('#su-ai-main').waitFor(); assert.equal(await page.evaluate(() => (window as any).dialogSettled), false);
       await page.keyboard.press('Escape'); await until(async () => page.evaluate(() => (window as any).dialogSettled));
     });
-    await run('3-settings-save-live', { aiMode: 'off', cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna' }, async (page, _pi, app) => {
+    await run('3-settings-save-live', { aiMode: 'off', cloudMainModel: 'openai/gpt-6.1-sol', cloudQuickModel: 'openai/gpt-6-luna' }, async (page, _pi, app) => {
       await page.goto(app.url); await page.locator('#open-system').click(); await page.locator('.settings-nav [data-section="cloud"]').click();
       await page.locator('#settings-ai-change').click(); await page.getByRole('radio', { name: 'Cloud', exact: true }).click(); await page.locator('#su-cloud-consent').check();
       await page.getByRole('button', { name: 'Save', exact: true }).last().click(); await page.locator('dialog.setup-ui').waitFor({ state: 'detached' });
       await until(async () => await page.locator('#board-model').isVisible() && await page.locator('#board-model').isEnabled(), 2000);
       assert.match(await page.locator('#cloud').innerText(), /Cloud/);
     });
-    await run('3-setup-save-live', { aiMode: 'off', cloudMainModel: 'openai-codex/gpt-6.1-sol', cloudQuickModel: 'openai-codex/gpt-6-luna' }, async (page, _pi, app) => {
+    await run('3-setup-save-live', { aiMode: 'off', cloudMainModel: 'openai/gpt-6.1-sol', cloudQuickModel: 'openai/gpt-6-luna' }, async (page, _pi, app) => {
       await page.goto(app.url); await page.locator('#open-system').click(); await page.locator('.settings-nav [data-section="setup"]').click();
       await page.locator('#setup-settings [data-setup-row="ai"]').getByRole('button', { name: 'Change', exact: true }).click();
       await page.getByRole('radio', { name: 'Cloud', exact: true }).click(); await page.locator('#su-cloud-consent').check();
@@ -115,7 +118,7 @@ export async function checkFix2(browser: Browser, out: string) {
       await page.getByRole('radio', { name: 'On this Mac', exact: true }).focus(); await page.keyboard.press('ArrowRight'); await page.locator('#su-cloud-consent').waitFor();
       assert.equal(await page.evaluate(() => window.opener === null), wasNull);
     });
-    for (const change of [false, true]) await run(`4-notice-${change ? 'change' : 'keep'}-focus`, { aiMode: 'cloud', mainModel: 'openai-codex/gpt-6.1-sol', quickModel: 'openai-codex/gpt-6-luna', cloudNotice: true, cloudConsent: { providers: ['openai-codex'], time: 1, legacy: true } }, async (page, _pi, app) => {
+    for (const change of [false, true]) await run(`4-notice-${change ? 'change' : 'keep'}-focus`, { aiMode: 'cloud', mainModel: 'openai/gpt-6.1-sol', quickModel: 'openai/gpt-6-luna', cloudNotice: true, cloudConsent: { providers: ['openai'], time: 1, legacy: true } }, async (page, _pi, app) => {
       await page.goto(app.url); await page.locator('#ai-cloud-notice').waitFor();
       assert.equal(await page.locator('#ai-cloud-notice').getAttribute('role'), 'status');
       assert.equal(await page.locator('#ai-cloud-notice').evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(238, 242, 253)');

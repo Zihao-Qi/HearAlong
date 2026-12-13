@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { KEY_PROVIDERS, envProvides, setPiKeys, type KeyProvider } from '../pi-command.ts';
+import { KEY_PROVIDERS, envProvides, piKeysVersion, setPiKeys, type KeyProvider } from '../pi-command.ts';
 import type { PiModels } from './pi-models.ts';
 
 /** What the dialog names, where a key comes from, and the free model-list endpoint that checks one (base overridable for tests). */
@@ -87,7 +87,7 @@ export class ApiKeys {
   private keys = new Map<KeyProvider, string>();
   private unconfirmed = new Set<KeyProvider>();
   private closed = false;
-  private signedIn = new Map<KeyProvider, { at: number; ready: Promise<boolean> }>();
+  private signedIn = new Map<KeyProvider, { at: number; version: number; ready: Promise<boolean> }>();
   private mutations: Promise<unknown> = Promise.resolve();
   private loaded: Promise<void> = Promise.resolve();
   readonly options: ApiKeysOptions;
@@ -112,12 +112,12 @@ export class ApiKeys {
     return this.loaded;
   }
   ready() { return this.loaded; }
-  /** Pi's own credential for a provider (asked without HearAlong's key), for a few seconds; an unknown answer counts as none. */
+  /** Pi's own credential for a provider (asked without HearAlong's key), for a few seconds or until a sign-in or sign-out; an unknown answer counts as none. */
   private piSignedIn(provider: KeyProvider, fresh = false): Promise<boolean> {
-    const now = (this.options.clock ?? Date.now)(), cached = this.signedIn.get(provider);
-    if (!fresh && cached && now - cached.at < 10_000) return cached.ready;
+    const now = (this.options.clock ?? Date.now)(), cached = this.signedIn.get(provider), version = piKeysVersion();
+    if (!fresh && cached && now - cached.at < 10_000 && cached.version === version) return cached.ready;
     const ready = this.options.reader.providerAuth(provider, false).then(result => result === 'ready');
-    this.signedIn.set(provider, { at: now, ready });
+    this.signedIn.set(provider, { at: now, version, ready });
     return ready;
   }
   async list(fresh = false): Promise<KeyState[]> {

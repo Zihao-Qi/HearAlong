@@ -72,7 +72,7 @@ function glyph(path, color) {
   span.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
   return span;
 }
-const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Gemini', 'openai-codex': 'ChatGPT via Pi' };
+const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Gemini' };
 export const providerName = id => PROVIDER_NAMES[id] ?? id;
 const TUNED = ['gpt-6.1-sol', 'gpt-6-luna'];
 /**
@@ -475,7 +475,8 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
     const validate = () => {
       let valid = true;
       for (const f of Object.values(fields)) {
-        const value = f.picker.value, bad = data.state === 'ok' && !known.has(value), trigger = f.picker.trigger;
+        // With no cloud model listed there is nothing to choose: no error under the pickers (Save stays off).
+        const value = f.picker.value, bad = data.state === 'ok' && known.size > 0 && !known.has(value), trigger = f.picker.trigger;
         f.hint.textContent = value ? 'Pi doesn’t list this model' : 'Choose a model.';
         trigger.classList.toggle('invalid', bad); f.hint.hidden = !bad;
         const descriptions = [bad ? f.hint.id : '', f.environment?.id].filter(Boolean);
@@ -537,12 +538,11 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
     const gpt = ai.chatgpt ? chatgptLine(ai.chatgpt, d, reload, showError) : null;
     body.replaceChildren(...(gpt ? [gpt] : []), keys, field('main', 'Main model'), field('quick', 'Quick model'), consentBox, error, footer);
     // A redraw (Continue with ChatGPT, a sign-in ending, Sign out) keeps the models and consent picked here but not saved, if
-    // still listed. The first sign-in moved Pi's own ChatGPT models to the new provider, so a pick moves with them.
+    // still listed.
     if (carried) for (const role of ['main', 'quick']) {
       const pick = carried[role];
-      if (!pick || fields[role].env) continue;
-      const moved = ai.chatgpt?.state === 'in' && pick.startsWith('openai-codex/') ? `openai/${pick.slice('openai-codex/'.length)}` : pick;
-      if (known.has(moved)) { fields[role].picker.value = moved; picked.add(role); }
+      if (!pick || fields[role].env || !known.has(pick)) continue;
+      fields[role].picker.value = pick; picked.add(role);
     }
     validate();
     if (carried?.consentKey !== undefined && carried.consentKey === consentKey) { consent.checked = carried.consent; consentTouched = true; validate(); }
@@ -552,7 +552,7 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
     }));
     const detail = ai.detail ?? (data.state === 'off' ? 'AI is off for this start.' : 'Couldn’t read Pi’s models.');
     // With Sign in with ChatGPT, its line above is the way in; no error is needed for a list that is only empty.
-    if (!data.count && ['ok', 'signed-out'].includes(data.state)) { if (!ai.chatgpt) showError(new Error('Pi isn’t signed in. Run pi, then /login — or add a key above.')); }
+    if (!data.count && ['ok', 'signed-out'].includes(data.state)) { if (!ai.chatgpt) showError(new Error('Add a key above.')); }
     else if (data.state !== 'ok') showError(new Error(data.state === 'signed-out' && keyData ? detail.replace(/\.$/, ' — or add a key above.') : detail));
   } catch (e) { showError(e); }
 }
@@ -810,7 +810,7 @@ export class SetupUI {
       case 'unreadable': return row('AI', 'Couldn’t read Pi’s models.', 'warn', recheck());
       default:
         if (gpt) return row('AI', gpt.error ? prose(gpt.error) : 'Use your ChatGPT plan', gpt.error ? 'warn' : 'todo', [button('Other options', this.changeAi, true), button('Continue with ChatGPT', this.chatgpt('POST'), false, true)]);
-        return row('AI', 'Sign in with Pi in Terminal, then type /login — or add an API key with Choose models', 'todo', [...recheck(), button('Choose models', this.changeAi, true)], [copyCommand(r.signInCommand)]);
+        return row('AI', 'Add an API key with Choose models', 'todo', [...recheck(), button('Choose models', this.changeAi, true)]);
     }
   }
   async allowMic() {

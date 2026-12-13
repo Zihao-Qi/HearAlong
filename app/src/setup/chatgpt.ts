@@ -2,7 +2,7 @@
 // its own Pi folder, and Pi's `openai` provider uses them against api.openai.com and refreshes them under the same file lock.
 // https://developers.openai.com/siwc/token-sharing-open-source — PKCE, loopback callback on 127.0.0.1, no client secret.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -42,7 +42,7 @@ export type ChatGptOptions = {
 };
 /** `exchanging`: a callback is trading its code (later ones are told so). `committing`: the code is traded; only saving is left, and Cancel or the timeout no longer end it. */
 type Pending = { server: Server; state: string; verifier: string; redirect: string; url: string; timer: NodeJS.Timeout; controller: AbortController; done: boolean; exchanging: boolean; committing: boolean };
-type Meta = { hostId?: string; email?: string; switched?: boolean };
+type Meta = { hostId?: string; email?: string };
 
 const base64url = (bytes: Buffer) => bytes.toString('base64url');
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -75,13 +75,7 @@ export class ChatGptSignIn {
   }
   private get endpoints() { return { ...CHATGPT_ENDPOINTS, ...this.options.endpoints }; }
   private now() { return (this.options.clock ?? Date.now)(); }
-  /**
-   * HearAlong has its own Pi folder (a sign-in here once saved its credential): Pi runs from it, and the old route through the
-   * user's Pi ends, also after signing out. Marked only after a credential was written, so a failed first sign-in switches nothing.
-   */
-  switched(): boolean { return this.meta().switched === true && existsSync(this.authPath); }
   signedIn(): boolean {
-    if (!this.switched()) return false;
     try {
       const credential = JSON.parse(readFileSync(this.authPath, 'utf8'))?.[CHATGPT_PROVIDER];
       return credential?.type === 'oauth' && typeof credential.refresh === 'string' && typeof credential.clientId === 'string';
@@ -92,7 +86,7 @@ export class ChatGptSignIn {
   }
   private async saveMeta(change: Meta) {
     await mkdir(this.agentDir, { recursive: true, mode: 0o700 });
-    // Whole-file replace: switched() reads this file, and a half-written one must never look like "not switched".
+    // Whole-file replace: a half-written file must never be read.
     const temporary = `${this.metaPath}.${randomUUID()}.tmp`;
     try { await writeFile(temporary, JSON.stringify({ ...this.meta(), ...change }), { mode: 0o600, flag: 'wx' }); await rename(temporary, this.metaPath); }
     finally { await rm(temporary, { force: true }).catch(() => {}); }
@@ -219,7 +213,8 @@ export class ChatGptSignIn {
       const credential = { type: 'oauth', access: token.access_token, refresh: token.refresh_token, expires: this.now() + token.expires_in * 1000 - EXPIRY_MARGIN_MS, clientId, scopes };
       await this.update(current => pending.done ? current : { ...current, [CHATGPT_PROVIDER]: credential });
       if (pending.done) { reply(400, 'Not signed in', 'Start signing in again from HearAlong.'); return; } // signed out or shut down meanwhile
-      await this.saveMeta({ email: emailOf(token.id_token), switched: true });
+      // The credential is saved: a failure to note the email shown beside it does not undo the sign-in.
+      await this.saveMeta({ email: emailOf(token.id_token) }).catch(() => {});
       reply(200, 'Signed in', 'You can close this tab and go back to HearAlong.');
       this.finish(pending, undefined, true);
     } catch (error) {
@@ -244,8 +239,9 @@ export class ChatGptSignIn {
     this.abandon();
     this.error = undefined;
     let removed: Record<string, unknown> | undefined;
-    if (this.switched()) await this.update(current => { const { [CHATGPT_PROVIDER]: credential, ...rest } = current; removed = isObject(credential) ? credential : undefined; return rest; });
-    await this.saveMeta({ email: undefined });
+    // Always under the lock, also with no auth.json yet: a first sign-in may be writing its credential right now.
+    await this.update(current => { const { [CHATGPT_PROVIDER]: credential, ...rest } = current; removed = isObject(credential) ? credential : undefined; return rest; });
+    await this.saveMeta({ email: undefined }).catch(() => {}); // the credential is gone: models, access and revocation follow anyway
     this.options.onChange?.();
     const refresh = removed?.refresh, clientId = removed?.clientId;
     if (typeof refresh === 'string' && typeof clientId === 'string') void this.revoke(refresh, clientId).catch(() => {});
