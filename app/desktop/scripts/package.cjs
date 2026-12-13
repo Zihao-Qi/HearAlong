@@ -81,6 +81,10 @@ function pruneModules(modules) {
   run('/usr/bin/tar', ['-xzf', join(out, archive), '-C', out]);
   const nodeRoot = join(out, `node-v${NODE_VERSION}-darwin-arm64`);
   cpSync(join(nodeRoot, 'bin/node'), join(bin, 'node'));
+  // Local symbols only (debug names): about 21 MB. Exported symbols stay, which native addons (Koffi, speech) resolve at load.
+  // This voids Node's official signature, so it is signed ad hoc below like every other binary in the app.
+  run('/usr/bin/codesign', ['--remove-signature', join(bin, 'node')]);
+  run('/usr/bin/strip', ['-x', join(bin, 'node')]);
   cpSync(join(nodeRoot, 'LICENSE'), join(resources, 'NODE-LICENSE'));
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'pdf-text'), join(source, 'native/pdf-text.swift')]);
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'footprint'), join(source, 'native/footprint.swift')]);
@@ -106,14 +110,9 @@ function pruneModules(modules) {
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false, [FuseV1Options.EnableNodeCliInspectArguments]: false,
     [FuseV1Options.EnableCookieEncryption]: false });
   const node = join(bundled, 'bin/node');
-  // Sign inside-out, without hardened runtime. Preserve the official Node signature if strict validation accepts it.
+  // Sign inside-out, without hardened runtime (Node too: stripped above, its official signature is gone).
   const paths = walk(app);
-  for (const path of paths.filter(macho)) {
-    if (path === node) {
-      try { run('/usr/bin/codesign', ['--verify', '--strict', node]); continue; } catch { /* Ad-hoc fallback. */ }
-    }
-    run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
-  }
+  for (const path of paths.filter(macho)) run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
   for (const path of paths.filter(path => /\.(?:framework|app)$/.test(path) && lstatSync(path).isDirectory())) run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
   run('/usr/bin/codesign', ['--force', '--sign', '-', app]);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
