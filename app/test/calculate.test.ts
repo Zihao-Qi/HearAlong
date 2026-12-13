@@ -719,9 +719,10 @@ test('a pause the system drops is repeated, so the calculation stops anyway (#12
   // and timing-bound, so the test drops the window-end stop itself.
   const f = await fixture(t, 2500);
   if (!await withReader(t, f, 'echo 20000000; exec /bin/sleep 30')) return;
-  const deliver = process.kill.bind(process), sent: { signal: string; at: number; dropped: boolean }[] = [];
+  // A plain wrap, restored below: a second t.mock.method on process.kill would leave the fixture's mock in place after the test.
+  const deliver = process.kill, sent: { signal: string; at: number; dropped: boolean }[] = [];
   let resumed = false, dropped = false;
-  t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
+  process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
     if (pid < 0 && typeof signal === 'string') {
       const drop = signal === 'SIGSTOP' && resumed && !dropped;
       if (signal === 'SIGCONT') resumed = true;
@@ -729,9 +730,10 @@ test('a pause the system drops is repeated, so the calculation stops anyway (#12
       sent.push({ signal, at: performance.now(), dropped: drop });
       if (drop) return true;
     }
-    return deliver(pid, signal as NodeJS.Signals);
-  });
-  const result = await f.run('let n = 0; setInterval(() => console.log(++n, Date.now()), 50)');
+    return deliver.call(process, pid, signal as NodeJS.Signals);
+  }) as typeof process.kill;
+  let result: any;
+  try { result = await f.run('let n = 0; setInterval(() => console.log(++n, Date.now()), 50)'); } finally { process.kill = deliver; }
   assert.equal(result.details.timedOut, true, JSON.stringify(result));
   assert.equal(dropped, true, JSON.stringify(sent));
   const resumedAt = sent.find(entry => entry.signal === 'SIGCONT')!.at, droppedIndex = sent.findIndex(entry => entry.dropped);
