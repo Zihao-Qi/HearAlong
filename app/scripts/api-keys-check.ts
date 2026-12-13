@@ -68,7 +68,7 @@ try {
       assert.ok(await oneLine(keyLine.locator('.su-key-text')), 'the line wraps beside three buttons');
       // The ChatGPT line is the way in: no Pi sign-in error beside it.
       await dialog.locator('.su-chatgpt').getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
-      assert.equal(await dialog.locator('.su-error[role="alert"]').filter({ visible: true, hasText: /\S/ }).count(), 0, 'no error beside the sign-in');
+      assert.equal(await dialog.locator('.su-error').filter({ visible: true, hasText: /\S/ }).count(), 0, 'no error beside the sign-in');
       for (const b of await keyLine.locator('button').all()) assert.ok(await height(b) >= 44, 'provider buttons are 44 px');
       await shot(page, `${width}-signed-out`);
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });

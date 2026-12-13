@@ -101,6 +101,9 @@ export class AiSetup {
     await this.initializing;
     if (this.mode() === 'off' || this.closed) throw new Error(CHOOSE_AI);
     await this.runnerCatalog();
+    // Signed out for the cloud: HearAlong's own message, not a Pi run that fails with Pi's sign-in advice. (An unreadable list
+    // still lets a saved model run, and a model named in the environment always gets its run.)
+    if (this.mode() === 'cloud' && this.catalogState() === 'signed-out' && this.choices()[role].choice?.source !== 'env') throw new Error(this.unavailable(role));
     const model = this.current(role);
     if (!model) throw new Error(this.unavailable(role));
     return this.allow(model);

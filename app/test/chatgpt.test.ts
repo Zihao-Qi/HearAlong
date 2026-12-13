@@ -370,3 +370,17 @@ test('in cloud mode a list of local models only reads as signed out: the row off
   assert.equal(ai.status().detail, 'Sign in with ChatGPT.');
   await assert.rejects(ai.require('main'), { message: 'Sign in with ChatGPT.' });
 });
+
+test('after a sign-out with saved cloud models, jobs stop with HearAlong’s sign-in message instead of running Pi', async t => {
+  const pi = await fakePi(t, { table: 'No models available. Use /login to log into a provider.' });
+  const settings: AiSettings = { mainModel: null, quickModel: null, aiMode: 'cloud', setupSeen: true,
+    cloudMainModel: 'openai/gpt-6.1-sol', cloudQuickModel: 'openai/gpt-6-luna', cloudConsent: { providers: ['openai'], time: 1 } };
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', signedIn: () => false, close() {}, async signOut() {}, status: () => ({ state: 'out' }) } as unknown as ChatGptSignIn;
+  const ai = new AiSetup(() => settings, async () => {}, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
+  t.after(() => ai.close());
+  ai.start();
+  await ai.recheck();
+  await assert.rejects(ai.require('main'), { message: 'Sign in with ChatGPT.' });
+  await assert.rejects(ai.require('quick'), { message: 'Sign in with ChatGPT.' });
+  await assert.rejects(ai.correction(), { message: 'Sign in with ChatGPT.' });
+});
