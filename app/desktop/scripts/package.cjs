@@ -36,17 +36,16 @@ function macho(path) {
 }
 /**
  * Files in node_modules that never run: source maps (nothing enables them), type declarations and Markdown docs. License and
- * notice files stay, and so does everything of Pi's own packages, which read their docs at run time.
+ * notice files, and docs that mention a license or copyright, stay, and so does everything of Pi's own packages, which read their docs at run time.
  */
 function pruneModules(modules) {
   let files = 0, bytes = 0;
   for (const path of walk(modules)) {
     if (path.includes('/node_modules/@earendil-works/') || !lstatSync(path).isFile()) continue;
-    const name = path.slice(path.lastIndexOf('/') + 1), folder = path.slice(0, path.lastIndexOf('/'));
-    const licenseFile = file => /^(?:licen[cs]e|notice|copying|authors|patents)/i.test(file);
-    // A package whose only license text is in its README (no license file beside it) keeps that README.
-    const docs = /\.(?:md|markdown)$/i.test(name) && !licenseFile(name)
-      && !(!readdirSync(folder).some(licenseFile) && /licen[cs]e|copyright/i.test(readFileSync(path, 'utf8')));
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    // Docs that carry license or copyright text stay: a README can hold a notice its license file lacks (mathjs: CSparse).
+    const docs = /\.(?:md|markdown)$/i.test(name) && !/^(?:licen[cs]e|notice|copying|authors|patents)/i.test(name)
+      && !/licen[cs]e|copyright/i.test(readFileSync(path, 'utf8'));
     if (!/\.(?:js|mjs|cjs|css)\.map$/.test(name) && !/\.d\.[cm]?ts$/.test(name) && !docs) continue;
     bytes += lstatSync(path).size; files++;
     rmSync(path);
