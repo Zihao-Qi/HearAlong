@@ -397,12 +397,20 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 
-/** A tag or time is a 44×44 px target. (A refresh can redraw the row just before (#119): wait for the target to be shown, then
- * find and measure it in one step in the page.) */
+/** A tag or time is a 44×44 px target. A refresh can redraw the row between finding and measuring it (#119): find, check
+ * and measure in one step in the page, retried by Playwright until it holds or 10 s pass. */
 async function sized(_page: Page, name: string, target: ReturnType<Page['locator']>) {
-  const shown = await target.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false);
-  const box = await target.evaluate(element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }, undefined, { timeout: 10_000 }).catch(() => null);
-  check(`${name} is at least 44×44 px`, shown && Boolean(box && box.width >= 43.5 && box.height >= 43.5), JSON.stringify({ shown, box }));
+  let error = '';
+  const ok = await target.waitForFunction(element => {
+    if (!element.isConnected || getComputedStyle(element).visibility !== 'visible') return false;
+    const r = element.getBoundingClientRect();
+    return r.width >= 43.5 && r.height >= 43.5;
+  }, undefined, { timeout: 10_000 }).then(() => true, (e: unknown) => { error = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; return false; });
+  const box = ok ? null : await target.evaluate(element => {
+    const r = element.getBoundingClientRect();
+    return { width: r.width, height: r.height, connected: element.isConnected, visibility: getComputedStyle(element).visibility };
+  }, undefined, { timeout: 500 }).catch(() => null);
+  check(`${name} is at least 44×44 px`, ok, ok ? '' : JSON.stringify({ error, box }));
 }
 /** Project is shown with Q-1 outlined and its text focused. */
 async function opened(page: Page, t: string, what: string) {
