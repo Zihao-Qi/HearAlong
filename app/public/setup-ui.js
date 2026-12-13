@@ -443,10 +443,15 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
   body.append(node('span', 'Reading Pi’s models…', 'su-count'), error);
   try {
     // Keys are optional: with AI off (or an older server) the dialog shows only the models.
-    const [first, keyData] = await Promise.all([setupRequest('/api/setup/ai/models?refresh=1&mode=cloud'), setupRequest('/api/setup/ai/keys?fresh=1').catch(() => null)]);
-    let data = first;
+    const read = () => Promise.all([setupRequest('/api/setup/ai/models?refresh=1&mode=cloud'), setupRequest('/api/setup/ai/keys?fresh=1').catch(() => null)]);
     // A newer read may win the refresh (it then answers nothing): read the status directly rather than draw from an old one.
-    const snapshot = await changed() ?? await setupRequest('/api/setup').catch(() => null);
+    const status = async () => await changed() ?? await setupRequest('/api/setup').catch(() => null);
+    const signIn = snapshot => snapshot?.rows.find(row => row.id === 'ai')?.chatgpt?.state;
+    const before = signIn(await setupRequest('/api/setup').catch(() => null));
+    let [first, keyData] = await read(), snapshot = await status();
+    // A sign-in that ended meanwhile changed Pi's list after it was read: read it once more so the drawing matches.
+    if (signIn(snapshot) !== before) { [first, keyData] = await read(); snapshot = await status(); }
+    let data = first;
     ai = snapshot?.rows.find(row => row.id === 'ai') ?? ai;
     if (!d.open || !body.isConnected) return;
     let known = new Set(data.models.map(m => m.id));
@@ -520,8 +525,8 @@ async function cloudAiControls(ai, changed, { d, body, error, showError, reload,
         if (fields[role].env || !fields[role].picker.value.startsWith(`${provider}/`)) continue;
         const candidate = ai.mode === 'local' || ai.mode === 'off' ? data.defaults?.[role] : ai[role]?.id;
         fields[role].picker.value = candidate && known.has(candidate) ? candidate : data.defaults?.[role] ?? ''; reset.add(role);
+        picked.delete(role); // reset to the default here: no longer the user's pick
       }
-      for (const role of reset) picked.delete(role); // the server reset it: no longer the user's pick
       validate();
       if (reset.size) keys.notify(`${reset.size === 2 ? 'Main and Quick models are' : reset.has('main') ? 'Main model is' : 'Quick model is'} back to the default${reset.size === 2 ? 's' : ''}.`);
     };
