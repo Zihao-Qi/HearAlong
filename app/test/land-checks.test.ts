@@ -117,7 +117,9 @@ test('full runner leaves an existing ignored audio fixture unchanged', t => {
 test('malformed merged npm configuration fails and rolls back', t => {
   const f = fixture(t); writeFileSync(join(f.worktree, 'app/package.json'), '{invalid');
   const r = f.run(); assert.equal(r.status, 1, r.output); assert.ok(r.logs);
-  assert.match(readFileSync(join(r.logs, 'check.log'), 'utf8'), /EJSONPARSE/);
+  // Once (#81, under load) the log held only land's own line: npm's debug log says what npm did then.
+  const log = readFileSync(join(r.logs, 'check.log'), 'utf8');
+  if (!/EJSONPARSE/.test(log)) assert.fail(`check.log has no EJSONPARSE:\n${log}\nnpm debug logs:\n${f.npmLogs()}`);
   assert.equal(f.git(f.main, 'rev-parse', 'HEAD'), f.head); assert.equal(f.git(f.main, 'status', '--porcelain'), '');
   assert.ok(existsSync(f.worktree)); assert.notEqual(f.git(f.worktree, 'rev-parse', 'HEAD'), f.head);
 });
