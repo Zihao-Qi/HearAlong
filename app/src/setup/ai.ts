@@ -51,6 +51,8 @@ export class AiSetup {
   /** Whether model jobs are paused after a rate or usage limit (the server's shared cooldown). */
   quotaPaused: () => boolean = () => false;
   private signedIn = false;
+  /** Sign-in changes whose new model list is still being read: the row says reading, not the list from before. */
+  private relisting = 0;
   constructor(settings: () => AiSettings, save: (change: AiSettings) => Promise<void>, options: AiSetup['options']) {
     this.settings = settings; this.save = save; this.options = options; this.reader = new PiModels({ ...options, mode: 'cloud' }); this.localReader = new PiModels({ ...options, mode: 'local' });
   }
@@ -129,7 +131,7 @@ export class AiSetup {
     // In particular an env id absent from an ok list cannot become ready, even if auth says ready.
     if (this.mode() === 'off') state = 'off';
     else if (this.saveCheck?.pending) state = 'checking';
-    else if (!list) state = 'reading';
+    else if (!list || this.relisting) state = 'reading';
     else if (list.state !== 'ok') {
       state = list.state;
       detail = this.unavailable();
@@ -311,17 +313,20 @@ export class AiSetup {
     if (this.closed || !chatgpt || !this.options.cloud || chatgpt.status().state === 'waiting') return;
     // A wait that ended without a sign-in (cancelled, timed out, failed) changes nothing: no rereading.
     if (chatgpt.signedIn() === this.signedIn) return;
+    ++this.relisting;
     const mutation = this.mutations.catch(() => {}).then(async () => {
-      await this.initializing; // a first start's model discovery finishes first
-      if (this.closed) return;
-      const wasSignedIn = this.signedIn;
-      this.applyAgentDir();
-      if (wasSignedIn === this.signedIn) return;
-      piCredentialsChanged(); // same folder, other credentials
-      // A Save's check still running used the old credentials: it ends, and the recheck below checks the new ones.
-      if (this.saveCheck?.pending) { this.saveCheck.controller.abort(); this.saveCheck = undefined; }
-      ++this.generation;
-      await this.recheck(false);
+      try {
+        await this.initializing; // a first start's model discovery finishes first
+        if (this.closed) return;
+        const wasSignedIn = this.signedIn;
+        this.applyAgentDir();
+        if (wasSignedIn === this.signedIn) return;
+        piCredentialsChanged(); // same folder, other credentials
+        // A Save's check still running used the old credentials: it ends, and the recheck below checks the new ones.
+        if (this.saveCheck?.pending) { this.saveCheck.controller.abort(); this.saveCheck = undefined; }
+        ++this.generation;
+        await this.recheck(false);
+      } finally { --this.relisting; }
     });
     this.mutations = mutation;
     this.background(mutation);

@@ -105,9 +105,11 @@ try {
       assert.equal(await page.locator('#usage-notice span').textContent(), 'ChatGPT usage limit reached. AI resumes by itself.');
       assert.equal(await page.locator('#usage-notice-link').getAttribute('href'), 'https://chatgpt.com/settings/usage');
       await shot(page, `${width}-usage-notice`);
+      // The limit ends: the next status read hides the notice on the open page (picking the meeting reads it again).
       await page.unroute('**/api/status');
-      await page.reload(); await page.locator('#open-system').waitFor();
-      assert.equal(await page.locator('#usage-notice').isVisible(), false);
+      await page.locator('#meeting-button').click();
+      await page.locator('#meeting-list [role=menuitemradio]').first().click();
+      await page.locator('#usage-notice').waitFor({ state: 'hidden' });
     } finally { await page.unroute('**/api/status').catch(() => {}); await limit.close(); }
     await context.close();
   }

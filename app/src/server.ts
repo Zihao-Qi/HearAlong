@@ -108,7 +108,7 @@ export async function startServer(options: {
   setup?: SetupOptions;
   ai?: Omit<AiSetup['options'], 'cwd' | 'cloud' | 'keysReady' | 'chatgpt'>;
   /** Sign in with ChatGPT's network and browser boundaries (tests give stand-ins); null leaves it out. */
-  chatgpt?: Omit<ChatGptOptions, 'directory' | 'onChange'> | null;
+  chatgpt?: Omit<ChatGptOptions, 'directory' | 'onChange'>;
   /** The Keychain and the provider check behind saved API keys (tests give stand-ins; MEETING_SECURITY also replaces the tool). */
   keys?: { keychain?: Keychain; fetch?: typeof fetch };
   /** Live draft transcription; by default on with the local model, off when a test recognizer is injected. */
@@ -341,7 +341,8 @@ export async function startServer(options: {
     await mkdir(scratchRoot, { recursive: true, mode: 0o700 });
     let keysLoaded = Promise.resolve();
     let chatgptChanged = () => {};
-    const chatgpt = cloud && options.chatgpt !== null ? new ChatGptSignIn({
+    // Always with cloud: its folder is the only one cloud Pi runs from, signed in or not.
+    const chatgpt = cloud ? new ChatGptSignIn({
       // The sign-in page opens in the user's browser; the Setup row also links to it.
       openUrl: url => { if (process.platform === 'darwin') execFile('/usr/bin/open', [url], () => {}); },
       ...options.chatgpt, directory, onChange: () => chatgptChanged() }) : undefined;

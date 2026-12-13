@@ -275,3 +275,33 @@ test('a sign-in ending while a Save is still checking access checks the new cred
   ai.chatgptChanged();
   await until(() => ai.status().state === 'ready', 10_000, 'the row ready after the sign-in');
 });
+
+test('a sign-out still tells AI and revokes the token when the email beside the credential cannot be cleared', async t => {
+  const f = await signIn(t);
+  await f.browser({ code: 'c', state: f.url.searchParams.get('state')!, client_id: 'oaiapp_fictional' });
+  const metaPath = (f.chatgpt as unknown as { metaPath: string }).metaPath;
+  await rm(metaPath, { force: true }); await mkdir(join(metaPath, 'blocked'), { recursive: true }); // hearalong.json cannot be replaced
+  const before = f.changes();
+  await f.chatgpt.signOut();
+  assert.equal(f.chatgpt.signedIn(), false);
+  assert.equal(f.changes(), before + 1, 'AI was told the credentials changed');
+  await until(() => f.calls.some(call => call.url === 'https://auth.example.test/revoke'), 10_000, 'the revocation');
+});
+
+test('after a sign-in the AI row reads the new model list instead of showing the old signed-out one', async t => {
+  const pi = await fakePi(t, { table: 'No models available. Use /login to log into a provider.' });
+  let settings: AiSettings = { mainModel: null, quickModel: null, aiMode: 'cloud', setupSeen: true, cloudConsent: { providers: ['openai'], time: 1 } };
+  let signedIn = false;
+  const chatgpt = { agentDir: '/fictional/data/pi-agent', signedIn: () => signedIn, close() {}, async signOut() {},
+    status: () => ({ state: signedIn ? 'in' : 'out' }) } as unknown as ChatGptSignIn;
+  const ai = new AiSetup(() => settings, async change => { settings = change; }, { cwd: pi.cwd, env: pi.env, cloud: true, chatgpt });
+  t.after(() => ai.close());
+  ai.start();
+  await ai.recheck();
+  assert.equal(ai.status().state, 'signed-out');
+  await pi.configure({ table: PLAN });
+  signedIn = true;
+  ai.chatgptChanged();
+  assert.equal(ai.status().state, 'reading', 'the Setup row keeps polling while the new list is read');
+  await until(() => ai.status().state === 'ready', 10_000, 'the row ready with the plan’s models');
+});

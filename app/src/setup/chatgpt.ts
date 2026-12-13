@@ -213,7 +213,8 @@ export class ChatGptSignIn {
       const credential = { type: 'oauth', access: token.access_token, refresh: token.refresh_token, expires: this.now() + token.expires_in * 1000 - EXPIRY_MARGIN_MS, clientId, scopes };
       await this.update(current => pending.done ? current : { ...current, [CHATGPT_PROVIDER]: credential });
       if (pending.done) { reply(400, 'Not signed in', 'Start signing in again from HearAlong.'); return; } // signed out or shut down meanwhile
-      await this.saveMeta({ email: emailOf(token.id_token) });
+      // The credential is saved: a failure to note the email shown beside it does not undo the sign-in.
+      await this.saveMeta({ email: emailOf(token.id_token) }).catch(() => {});
       reply(200, 'Signed in', 'You can close this tab and go back to HearAlong.');
       this.finish(pending, undefined, true);
     } catch (error) {
@@ -240,7 +241,7 @@ export class ChatGptSignIn {
     let removed: Record<string, unknown> | undefined;
     // Always under the lock, also with no auth.json yet: a first sign-in may be writing its credential right now.
     await this.update(current => { const { [CHATGPT_PROVIDER]: credential, ...rest } = current; removed = isObject(credential) ? credential : undefined; return rest; });
-    await this.saveMeta({ email: undefined });
+    await this.saveMeta({ email: undefined }).catch(() => {}); // the credential is gone: models, access and revocation follow anyway
     this.options.onChange?.();
     const refresh = removed?.refresh, clientId = removed?.clientId;
     if (typeof refresh === 'string' && typeof clientId === 'string') void this.revoke(refresh, clientId).catch(() => {});
