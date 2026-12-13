@@ -111,7 +111,8 @@ export async function runSetupFix1Checks(check: Check) {
     // CDP tab-close can destroy the target without running pagehide. Deliver that lifecycle event while the target is
     // alive, then acknowledge its real beacon before closing. A missing/wrong goodbye still fails the idle assertions.
     // A closed page runs no timers, but this one stays alive until page.close(): from the goodbye on its later polls go
-    // nowhere, as they would from a closed page (requests its pagehide handlers start still go out).
+    // nowhere, as they would from a closed page. Requests its pagehide handlers start still go out, and so does any keepalive
+    // request (a closing page delivers those).
     await Promise.all([
       page.context().waitForEvent('response', { predicate: response => {
         const url = new URL(response.url());
@@ -120,7 +121,8 @@ export async function runSetupFix1Checks(check: Check) {
       } }),
       page.evaluate(() => {
         window.dispatchEvent(new PageTransitionEvent('pagehide'));
-        window.fetch = () => new Promise<Response>(() => {});
+        const send = window.fetch.bind(window);
+        window.fetch = (input, init) => init?.keepalive ? send(input, init) : new Promise<Response>(() => {});
       }),
     ]);
     await page.close();

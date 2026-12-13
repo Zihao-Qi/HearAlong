@@ -78,7 +78,11 @@ try {
       check(`${width}: Look into it hover reserves identical bounds`, Object.keys(before).every(k => Math.abs(before[k as keyof typeof before] - after[k as keyof typeof after]) <= 0.5), { before, after });
       check(`${width}: Look into it appears on hover`, await look.evaluate(n => getComputedStyle(n).opacity === '1')); await shot('look-hover');
       await page.mouse.move(0, 0); await look.locator('button').first().focus(); const focused = (await item.boundingBox())!;
-      check(`${width}: Look into it focus reserves identical bounds`, Object.keys(before).every(k => Math.abs(before[k as keyof typeof before] - focused[k as keyof typeof focused]) <= 0.5));
+      check(`${width}: Look into it focus reserves identical bounds`, Object.keys(before).every(k => Math.abs(before[k as keyof typeof before] - focused[k as keyof typeof focused]) <= 0.5),
+        { before, focused, scrolled: await item.evaluate(n => { // a focus that scrolls the pane moves the row without a layout change
+          for (let e = n.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) return { id: e.id || e.className, top: e.scrollTop };
+          return { id: 'window', top: scrollY };
+        }) });
       check(`${width}: Look into it appears on focus`, await look.evaluate(n => getComputedStyle(n).opacity === '1')); await shot('look-focus');
       await page.locator(width === 390 ? '#ctab-plans' : '#tab-plans').click();
       await page.locator('#plans .plans-content').waitFor();
