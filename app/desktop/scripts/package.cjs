@@ -2,7 +2,7 @@
 'use strict';
 // Build dependencies must already be installed in desktop/. All downloads, caches, staging and output stay under argv[2].
 const { resolve, join } = require('node:path');
-const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, openSync, readSync, closeSync, existsSync } = require('node:fs');
+const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, openSync, readSync, closeSync, existsSync, rmSync } = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { packager } = require('@electron/packager');
@@ -34,6 +34,24 @@ function macho(path) {
   try { readSync(fd, magic, 0, 4, 0); } finally { closeSync(fd); }
   return ['cffaedfe', 'cefaedfe', 'cafebabe', 'bebafeca', 'cafebabf'].includes(magic.toString('hex'));
 }
+/**
+ * Files in node_modules that never run: source maps (nothing enables them), type declarations and Markdown docs. License and
+ * notice files, and docs that mention a license or copyright, stay, and so does everything of Pi's own packages, which read their docs at run time.
+ */
+function pruneModules(modules) {
+  let files = 0, bytes = 0;
+  for (const path of walk(modules)) {
+    if (path.includes('/node_modules/@earendil-works/') || !lstatSync(path).isFile()) continue;
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    // Docs that carry license or copyright text stay: a README can hold a notice its license file lacks (mathjs: CSparse).
+    const docs = /\.(?:md|markdown)$/i.test(name) && !/^(?:licen[cs]e|notice|copying|authors|patents)/i.test(name)
+      && !/licen[cs]e|copyright/i.test(readFileSync(path, 'utf8'));
+    if (!/\.(?:js|mjs|cjs|css)\.map$/.test(name) && !/\.d\.[cm]?ts$/.test(name) && !docs) continue;
+    bytes += lstatSync(path).size; files++;
+    rmSync(path);
+  }
+  console.log(`Pruned ${files} files (${(bytes / 1048576).toFixed(1)} MB) that never run from node_modules.`);
+}
 (async () => {
   const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
   const desktop = JSON.parse(readFileSync(join(source, 'desktop/package.json'), 'utf8'));
@@ -53,6 +71,7 @@ function macho(path) {
   cpSync(resolve(source, '../LICENSE'), join(resources, 'LICENSE'));
   cpSync(resolve(source, '../THIRD-PARTY-LICENSES'), join(resources, 'THIRD-PARTY-LICENSES'), { recursive: true });
   run('npm', ['ci', '--ignore-scripts', '--omit=dev'], { cwd: server });
+  pruneModules(join(server, 'node_modules'));
   const archive = `node-v${NODE_VERSION}-darwin-arm64.tar.gz`;
   download(`https://nodejs.org/dist/v${NODE_VERSION}/${archive}`, join(out, archive));
   download(`https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt`, join(out, 'SHASUMS256.txt'));
@@ -62,6 +81,10 @@ function macho(path) {
   run('/usr/bin/tar', ['-xzf', join(out, archive), '-C', out]);
   const nodeRoot = join(out, `node-v${NODE_VERSION}-darwin-arm64`);
   cpSync(join(nodeRoot, 'bin/node'), join(bin, 'node'));
+  // Local symbols only (debug names): about 21 MB. Exported symbols stay, which native addons (Koffi, speech) resolve at load.
+  // This voids Node's official signature, so it is signed ad hoc below like every other binary in the app.
+  run('/usr/bin/codesign', ['--remove-signature', join(bin, 'node')]);
+  run('/usr/bin/strip', ['-x', join(bin, 'node')]);
   cpSync(join(nodeRoot, 'LICENSE'), join(resources, 'NODE-LICENSE'));
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'pdf-text'), join(source, 'native/pdf-text.swift')]);
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'footprint'), join(source, 'native/footprint.swift')]);
@@ -87,14 +110,9 @@ function macho(path) {
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false, [FuseV1Options.EnableNodeCliInspectArguments]: false,
     [FuseV1Options.EnableCookieEncryption]: false });
   const node = join(bundled, 'bin/node');
-  // Sign inside-out, without hardened runtime. Preserve the official Node signature if strict validation accepts it.
+  // Sign inside-out, without hardened runtime (Node too: stripped above, its official signature is gone).
   const paths = walk(app);
-  for (const path of paths.filter(macho)) {
-    if (path === node) {
-      try { run('/usr/bin/codesign', ['--verify', '--strict', node]); continue; } catch { /* Ad-hoc fallback. */ }
-    }
-    run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
-  }
+  for (const path of paths.filter(macho)) run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
   for (const path of paths.filter(path => /\.(?:framework|app)$/.test(path) && lstatSync(path).isDirectory())) run('/usr/bin/codesign', ['--force', '--sign', '-', path]);
   run('/usr/bin/codesign', ['--force', '--sign', '-', app]);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
