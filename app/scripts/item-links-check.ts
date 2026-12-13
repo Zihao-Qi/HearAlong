@@ -397,14 +397,20 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 
-/** A tag or time is a 44×44 px target. A refresh can redraw the row between finding and measuring it, leaving a removed or
- * not-yet-laid-out element with a 0×0 box (#119): measure again until the found element is laid out, then judge that size. */
-async function sized(page: Page, name: string, target: ReturnType<Page['locator']>) {
-  const measure = () => target.evaluate(element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, connected: element.isConnected }; }, undefined, { timeout: 10_000 }).catch(() => null);
-  const until = Date.now() + 10_000;
-  let box = await measure(), tries = 1;
-  while (!(box && box.connected && box.width > 0 && box.height > 0) && Date.now() < until) { await page.waitForTimeout(50); box = await measure(); tries++; }
-  check(`${name} is at least 44×44 px`, Boolean(box && box.connected && box.width >= 43.5 && box.height >= 43.5), JSON.stringify({ box, tries }));
+/** A tag or time is a 44×44 px target. A refresh can redraw the row between finding and measuring it (#119): find, check
+ * and measure in one step in the page, retried by Playwright until it holds or 10 s pass. */
+async function sized(_page: Page, name: string, target: ReturnType<Page['locator']>) {
+  let error = '';
+  const ok = await target.waitForFunction(element => {
+    if (!element.isConnected || getComputedStyle(element).visibility !== 'visible') return false;
+    const r = element.getBoundingClientRect();
+    return r.width >= 43.5 && r.height >= 43.5;
+  }, undefined, { timeout: 10_000 }).then(() => true, (e: unknown) => { error = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; return false; });
+  const box = ok ? null : await target.evaluate(element => {
+    const r = element.getBoundingClientRect();
+    return { width: r.width, height: r.height, connected: element.isConnected, visibility: getComputedStyle(element).visibility };
+  }, undefined, { timeout: 500 }).catch(() => null);
+  check(`${name} is at least 44×44 px`, ok, ok ? '' : JSON.stringify({ error, box }));
 }
 /** Project is shown with Q-1 outlined and its text focused. */
 async function opened(page: Page, t: string, what: string) {
