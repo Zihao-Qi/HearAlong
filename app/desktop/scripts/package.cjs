@@ -2,7 +2,7 @@
 'use strict';
 // Build dependencies must already be installed in desktop/. All downloads, caches, staging and output stay under argv[2].
 const { resolve, join } = require('node:path');
-const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, openSync, readSync, closeSync, existsSync } = require('node:fs');
+const { mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, openSync, readSync, closeSync, existsSync, rmSync } = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { packager } = require('@electron/packager');
@@ -34,6 +34,22 @@ function macho(path) {
   try { readSync(fd, magic, 0, 4, 0); } finally { closeSync(fd); }
   return ['cffaedfe', 'cefaedfe', 'cafebabe', 'bebafeca', 'cafebabf'].includes(magic.toString('hex'));
 }
+/**
+ * Files in node_modules that never run: source maps (nothing enables them), type declarations and Markdown docs. License and
+ * notice files stay, and so does everything of Pi's own packages, which read their docs at run time.
+ */
+function pruneModules(modules) {
+  let files = 0, bytes = 0;
+  for (const path of walk(modules)) {
+    if (path.includes('/node_modules/@earendil-works/') || !lstatSync(path).isFile()) continue;
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const docs = /\.(?:md|markdown)$/i.test(name) && !/^(?:licen[cs]e|notice|copying|authors|patents)/i.test(name);
+    if (!/\.(?:js|mjs|cjs|css)\.map$/.test(name) && !/\.d\.[cm]?ts$/.test(name) && !docs) continue;
+    bytes += lstatSync(path).size; files++;
+    rmSync(path);
+  }
+  console.log(`Pruned ${files} files (${(bytes / 1048576).toFixed(1)} MB) that never run from node_modules.`);
+}
 (async () => {
   const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
   const desktop = JSON.parse(readFileSync(join(source, 'desktop/package.json'), 'utf8'));
@@ -53,6 +69,7 @@ function macho(path) {
   cpSync(resolve(source, '../LICENSE'), join(resources, 'LICENSE'));
   cpSync(resolve(source, '../THIRD-PARTY-LICENSES'), join(resources, 'THIRD-PARTY-LICENSES'), { recursive: true });
   run('npm', ['ci', '--ignore-scripts', '--omit=dev'], { cwd: server });
+  pruneModules(join(server, 'node_modules'));
   const archive = `node-v${NODE_VERSION}-darwin-arm64.tar.gz`;
   download(`https://nodejs.org/dist/v${NODE_VERSION}/${archive}`, join(out, archive));
   download(`https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt`, join(out, 'SHASUMS256.txt'));
