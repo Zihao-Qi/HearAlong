@@ -4881,6 +4881,8 @@ $('delete-go').onclick = async () => {
     log(`Deleted “${meeting.title}”.`);
     await refreshStatus();
     await loadProjects(); // project meeting counts
+    // Re-rendering after the last meeting can drop focus to the page; keyboard users continue from the meeting button.
+    if (!document.activeElement || document.activeElement === document.body) $('meeting-button').focus();
   } catch (e) {
     deletingMeeting = null;
     log(e.message, true);

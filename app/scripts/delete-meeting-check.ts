@@ -135,7 +135,7 @@ try {
         assert.equal(await page.locator('#tab-project').isHidden(), true, 'no project tab');
         assert.match((await page.locator('#open-meeting').textContent())!, /Add materials|Materials/);
         assert.equal(await page.locator('#material-scope').isHidden(), true);
-        assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-button');
+        await page.waitForFunction(() => document.activeElement?.id === 'meeting-button', undefined, { timeout: 5000 });
         await page.screenshot({ path: join(out, `${label}-empty.png`) });
       });
 
