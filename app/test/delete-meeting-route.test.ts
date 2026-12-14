@@ -36,7 +36,8 @@ test('Delete this meeting: the preview names what it holds, then the meeting and
     const preview = await (await f.request(`/api/meetings/${doomed.id}/deletion`)).json();
     assert.equal(preview.notes, false);
     assert.equal(preview.cards, 0);
-    assert.deepEqual(preview.busy, []);
+    assert.equal(preview.refusal, null, 'nothing must finish first');
+    assert.equal(preview.copies, 0);
     assert.ok(preview.durationMs > 0, 'the transcript length is known');
 
     const deleted = await f.request(`/api/meetings/${doomed.id}`, { method: 'DELETE' });
@@ -58,7 +59,7 @@ test('Delete this meeting waits for the recording to finish', async () => {
     assert.equal((await f.frame(meeting.id, source)).status, 201); // recording, not ended
 
     const preview = await (await f.request(`/api/meetings/${meeting.id}/deletion`)).json();
-    assert.ok(preview.busy.includes('the recording'));
+    assert.equal(preview.refusal, 'Wait for the recording to finish before deleting this meeting.', 'the dialog says why it waits');
     const refused = await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' });
     assert.equal(refused.status, 409);
     assert.match((await refused.json()).error, /^Wait for the recording to finish before deleting this meeting\.$/);
@@ -67,6 +68,31 @@ test('Delete this meeting waits for the recording to finish', async () => {
     assert.equal((await f.request(`/api/meetings/${meeting.id}/pcm/end`, { method: 'POST', body: JSON.stringify({ source, lastSequence: 0 }) })).status, 200);
     await f.app.jobs!.wait();
     assert.equal((await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' })).status, 200, 'after Stop it deletes');
+    assert.equal(f.app.store.meetings().length, 0);
+  } finally { await f.close(); }
+});
+
+test('a meeting whose transcription failed stays deletable; one still transcribing waits, in words', async () => {
+  const f = await setup();
+  try {
+    const meeting = await f.create();
+    const source = `mic:${randomUUID()}`;
+    assert.equal((await f.frame(meeting.id, source)).status, 201);
+    assert.equal((await f.request(`/api/meetings/${meeting.id}/pcm/end`, { method: 'POST', body: JSON.stringify({ source, lastSequence: 0 }) })).status, 200);
+    await f.app.jobs!.wait();
+
+    // A piece still waiting for transcription (as right after Stop): the preview and the deletion say to wait for it.
+    f.app.store.db.prepare("UPDATE chunks SET status='queued' WHERE meetingId=?").run(meeting.id);
+    const waiting = 'Wait for the transcription to finish before deleting this meeting.';
+    assert.equal((await (await f.request(`/api/meetings/${meeting.id}/deletion`)).json()).refusal, waiting);
+    const refused = await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' });
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).error, waiting);
+
+    // Failed for good (three tries): final, so nothing to wait for.
+    f.app.store.db.prepare("UPDATE chunks SET status='failed' WHERE meetingId=?").run(meeting.id);
+    assert.equal((await (await f.request(`/api/meetings/${meeting.id}/deletion`)).json()).refusal, null);
+    assert.equal((await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' })).status, 200);
     assert.equal(f.app.store.meetings().length, 0);
   } finally { await f.close(); }
 });

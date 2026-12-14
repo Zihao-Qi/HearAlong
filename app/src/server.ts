@@ -23,7 +23,7 @@ import { probeDuration, CHUNK_SECONDS } from './audio.ts';
 import { serveMeetingAudio } from './listen.ts';
 import { AudioRetention, isAudioRetention, type AudioRetentionSetting } from './audio-retention.ts';
 import { MeetingStore, type Chunk, type Mode } from './store.ts';
-import { finishPendingMeetingDeletions } from './delete-meeting.ts';
+import { finishPendingMeetingDeletions, inspectMeetingDeletion } from './delete-meeting.ts';
 import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
 import { LiveDrafts, ownsDisplayInterval, type Draft } from './drafts.ts';
@@ -599,7 +599,24 @@ export async function startServer(options: {
       ...(corrector?.isBusy(meetingId) ? ['the glossary corrections'] : []),
       ...(building.get(projects.scope(meetingId).glossaryScope) && !building.get(projects.scope(meetingId).glossaryScope)!.error ? ['the glossary build'] : []),
     ];
-    store.registerDeletionGuard('server activity', id => busy(id).length > 0 || capture.active(id) || importing.has(id));
+    /** Materials being added, by meeting: their row is written after a file-system check. */
+    const addingMaterial = new Map<string, number>();
+    store.registerDeletionGuard('server activity', id => busy(id).length > 0 || capture.active(id) || importing.has(id) || addingMaterial.has(id));
+    /** Why "Delete this meeting…" must wait, in the words Move uses; null when nothing named is running. */
+    const deletionWait = (meetingId: string) => {
+      const running = [...busy(meetingId), ...(addingMaterial.has(meetingId) ? ['the material being added'] : [])];
+      return running.length ? `Wait for ${running.join(', ')} to finish before deleting this meeting.` : null;
+    };
+    /** The deletion engine's own refusals (409), in words; null for any other error. */
+    const deletionRefusal = (error: unknown) => {
+      if ((error as { status?: number }).status !== 409) return null;
+      const message = (error as Error).message;
+      if (/recording has not ended/.test(message)) return 'Wait for the recording to finish before deleting this meeting.';
+      if (/replay is still playing/.test(message)) return 'Wait for the replay to finish before deleting this meeting.';
+      if (/transcription is still running/.test(message)) return 'Wait for the transcription to finish before deleting this meeting.';
+      if (/references planned path/.test(message)) return 'Another meeting uses this meeting’s saved audio, so it stays while that meeting exists.';
+      return 'Wait for this meeting’s AI work to finish before deleting it.';
+    };
     // Drain the tail once nothing more is coming: replay finished, or no audio for a minute and nothing queued.
     const finished = (meetingId: string) => {
       if (appStoreRef.chunks(meetingId).some(c => c.status === 'queued' || c.status === 'running')) return false;
@@ -1314,23 +1331,28 @@ export async function startServer(options: {
           if (projectId) files.touch(projectId);
           send(res, 200, { project: projectId ? projects.get(projectId) : null }); return;
         }
-        // "Delete this meeting…": what the confirmation names, then the permanent deletion (delete-meeting.ts).
+        // "Delete this meeting…": what the confirmation names (and why it must wait, by the same checks as the deletion), then the
+        // permanent deletion (delete-meeting.ts).
         if (req.method === 'GET' && action === 'deletion') {
           const segments = appStore.segments(meetingId);
           const cards = (await boards.load(meetingId)).cards.filter(c => !c.dismissed).length;
+          let refusal = deletionWait(meetingId), copies = 0;
+          if (!refusal) {
+            try { copies = inspectMeetingDeletion(appStore, meetingId).evidenceCopiesElsewhere; }
+            catch (error) { refusal = deletionRefusal(error); if (!refusal) throw error; }
+          }
           send(res, 200, { durationMs: segments.reduce((end, s) => Math.max(end, s.endMs), 0), notes: Boolean((await notesJobs.status(meetingId)).notes),
-            cards, busy: busy(meetingId) }); return;
+            cards, refusal, copies }); return;
         }
         if (req.method === 'DELETE' && !action) {
-          const running = busy(meetingId);
-          if (running.length) throw new HttpError(409, `Wait for ${running.join(', ')} to finish before deleting this meeting.`);
+          const wait = deletionWait(meetingId);
+          if (wait) throw new HttpError(409, wait);
           try { appStore.deleteMeeting(meetingId); }
           catch (error) {
-            const status = (error as { status?: number }).status;
-            // The store's own guard also covers capture, imports and agent processes that busy() does not name.
-            if (status === 409) throw new HttpError(409, 'Wait for this meeting’s work to finish before deleting it.');
-            throw new HttpError(status ?? 500, (error as Error).message);
+            const refusal = deletionRefusal(error);
+            throw new HttpError(refusal ? 409 : (error as { status?: number }).status ?? 500, refusal ?? (error as Error).message);
           }
+          boards.forget(meetingId);
           pruneDeletedMeetingState();
           planJobs.publications++; // "plan ›" links may have pointed at it
           send(res, 200, { deleted: meetingId }); return;
@@ -1553,7 +1575,10 @@ export async function startServer(options: {
           const projectId = projects.projectOf(meetingId);
           const scope = value.scope === 'meeting' || !projectId ? meetingScope(meetingId) : projectScope(projectId);
           if (value.scope === 'project' && !projectId) throw new HttpError(400, 'This meeting is not in a project.');
-          const root = await projects.addRoot(scope, value.path.trim());
+          addingMaterial.set(meetingId, (addingMaterial.get(meetingId) ?? 0) + 1); // deleting the meeting waits for it
+          let root;
+          try { root = await projects.addRoot(scope, value.path.trim()); }
+          finally { const left = addingMaterial.get(meetingId)! - 1; if (left) addingMaterial.set(meetingId, left); else addingMaterial.delete(meetingId); }
           pdfText.warm([root]);
           send(res, 201, root); return;
         }

@@ -1,6 +1,7 @@
 // Fictional meetings only; headless disposable Chromium and loopback-only requests; no model.
 // "Delete this meeting…": the menu item, the confirmation that names the meeting, Keep it, and after deleting the
-// next older meeting in the same list opens. At the desktop size and a phone-width window.
+// next older meeting in the same list opens, even when a status refresh lands during the deletion; Escape waits for it.
+// At the desktop size and a phone-width window.
 import './check-env.ts';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -26,6 +27,7 @@ try {
       notes: null, actions: null, board: null, plans: null });
     try {
       const make = async (title: string) => { const m = app.store.createMeeting(title); await new Promise(r => setTimeout(r, 15)); return m; };
+      const oldest = await make('Fictional garden plan');
       const older = await make('Fictional lab check-in'), target = await make('Fictional budget review');
       await make('Fictional reading group');
       for (const [i, text] of ['The van is booked for Tuesday.', 'Poster drafts are due next week.'].entries()) {
@@ -68,7 +70,7 @@ try {
       await check(`${label}: Keep it closes the dialog and changes nothing`, async () => {
         await page.locator('#delete-keep').click();
         await page.locator('#delete-dialog').waitFor({ state: 'hidden' });
-        assert.equal(app.store.meetings().length, 3);
+        assert.equal(app.store.meetings().length, 4);
         assert.equal(await page.locator('#meeting-title').textContent(), 'Fictional budget review');
       });
 
@@ -84,6 +86,29 @@ try {
         assert.equal(await page.locator('#meeting-list', { hasText: 'Fictional budget review' }).count(), 0, 'the list no longer has it');
         await page.keyboard.press('Escape');
         await page.screenshot({ path: join(out, `${label}-after.png`) });
+      });
+
+      await check(`${label}: a status refresh during the deletion keeps the next older meeting; Escape waits`, async () => {
+        // The server deletes at once; its answer is held 6 s, so the page's 5 s status refresh sees the meeting gone first.
+        await page.route('**/api/meetings/*', async route => {
+          if (route.request().method() !== 'DELETE') return route.fallback();
+          const response = await route.fetch();
+          await new Promise(r => setTimeout(r, 6000));
+          await route.fulfill({ response });
+        });
+        await page.locator('#meeting-button').click();
+        await page.locator('#delete-meeting').click();
+        await page.locator('#delete-go:not([disabled])').waitFor();
+        await page.locator('#delete-go').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#delete-dialog').isVisible(), true, 'the dialog stays while deleting');
+        assert.equal(await page.locator('#delete-keep').isDisabled(), true);
+        await page.locator('#delete-dialog').waitFor({ state: 'hidden', timeout: 15000 });
+        await page.locator('#meeting-title', { hasText: 'Fictional garden plan' }).waitFor();
+        assert.equal(app.store.meetings().some(m => m.id === older.id), false);
+        assert.equal(await page.evaluate(() => localStorage.getItem('meeting-id')), oldest.id, 'not the newest meeting');
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-button', 'focus returns to the meeting button');
+        await page.unroute('**/api/meetings/*');
       });
 
       await check(`${label}: no page errors`, async () => { assert.deepEqual(errors, []); });

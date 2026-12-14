@@ -169,3 +169,31 @@ test('verified owned-audio absence covers every generation even when transcript 
     assert.match(store.markdown(m.id), /Historical transcript stays/);
   } finally { retention?.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('a meeting deleted while the sweep scans its files is skipped; the sweep finishes the other meetings', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-deleted-'));
+  const store = new MeetingStore(directory);
+  const logged: string[] = [];
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false, log: (line: string) => logged.push(line) });
+  try {
+    const meetings = [store.createMeeting(), store.createMeeting()];
+    for (const m of meetings) {
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    // "Delete this meeting…" lands while the sweep awaits the first meeting's file scan.
+    let deleted: string | undefined;
+    const scan = (retention as any).files.bind(retention);
+    (retention as any).files = async (id: string, generation?: number) => {
+      const found = await scan(id, generation);
+      if (!deleted) { deleted = id; store.deleteMeeting(id); }
+      return found;
+    };
+    await retention.run();
+    assert.deepEqual(logged, [], 'the sweep did not stop on the deleted meeting');
+    const kept = meetings.find(m => m.id !== deleted)!;
+    assert.equal(store.meetings().some(m => m.id === deleted), false);
+    assert.ok(store.meeting(kept.id).audioRemovedAt, 'the other meeting is still swept');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});

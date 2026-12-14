@@ -156,7 +156,7 @@ const refusalCases: [string, (f: Awaited<ReturnType<typeof setup>>) => Promise<v
   ['recording', f => f.store.claimRecording(f.meeting.id, 'mic', null)],
   ['recovering recording', f => { f.store.claimRecording(f.meeting.id, 'mic', null); f.store.recoverRecordings(); }],
   ['playing replay', f => { f.store.db.prepare('UPDATE meetings SET replay=? WHERE id=?').run(JSON.stringify({ startedAt: Date.now(), speed: 1, durationMs: 60000, baseMs: 0, sourceId: 'file' }), f.meeting.id); }],
-  ...(['queued', 'running', 'failed', 'cancelled'] as const).map(status => [`${status} chunk`, (f: Awaited<ReturnType<typeof setup>>) => {
+  ...(['queued', 'running'] as const).map(status => [`${status} chunk`, (f: Awaited<ReturnType<typeof setup>>) => {
     f.store.addMedia(f.meeting.id, '/external/not-deleted.media', 1); f.store.setStatus(f.store.chunks(f.meeting.id)[0].id, status);
   }] as [string, (f: Awaited<ReturnType<typeof setup>>) => void]),
   ['notes job', f => file(f.directory, `notes/${f.meeting.id}.job.json`, JSON.stringify({ state: 'running' }))],
@@ -185,6 +185,17 @@ for (const [name, arrange] of refusalCases) test(`refuses ${name} without changi
     const beforeRows = rows(f.store), beforeFiles = await snapshot(f.directory);
     assert.throws(() => f.store.deleteMeeting(f.meeting.id), (e: Error & { status?: number }) => e.status === 409 && /Cannot delete/.test(e.message));
     assert.deepEqual(rows(f.store), beforeRows); assert.deepEqual(await snapshot(f.directory), beforeFiles);
+  } finally { await f.close(); }
+});
+
+for (const status of ['failed', 'cancelled'] as const) test(`a ${status} chunk is final: the meeting deletes, its audio with it`, async () => {
+  const f = await setup();
+  try {
+    await f.store.addPcm(f.meeting.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+    f.store.setStatus(f.store.chunks(f.meeting.id)[0].id, status);
+    f.store.deleteMeeting(f.meeting.id);
+    assert.equal(f.store.meetings().some(m => m.id === f.meeting.id), false);
+    assert.equal(existsSync(join(f.directory, 'audio', f.meeting.id)), false);
   } finally { await f.close(); }
 });
 

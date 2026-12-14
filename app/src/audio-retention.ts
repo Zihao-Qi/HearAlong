@@ -142,7 +142,9 @@ export class AudioRetention {
       const generation = m.audioGeneration, rows = this.audioRowCount(m.id);
       const owned = await this.files(m.id); // Ownership is independent of transcript rows and covers every generation, never imports.
       if (this.stopped) return;
-      m = this.store.meeting(m.id);
+      const current = this.current(m.id);
+      if (!current) continue; // deleted meanwhile
+      m = current;
       if (!this.ready(m) || m.audioGeneration !== generation || this.audioRowCount(m.id) !== rows) continue;
       if (!owned.count) {
         this.store.db.prepare('UPDATE meetings SET audioEmpty=1 WHERE id=?').run(m.id);
@@ -153,7 +155,8 @@ export class AudioRetention {
         // Legacy startMs is a position within the audio, not a wall-clock timestamp (meetings can be resumed days later).
         if (!done) done = (await this.files(m.id, m.audioGeneration)).newest;
         if (this.stopped) return;
-        if (!this.ready(this.store.meeting(m.id))) continue;
+        const again = this.current(m.id);
+        if (!again || !this.ready(again)) continue;
         if (!done) continue;
         done = Math.max(done, this.latestTime(m.id)); // capture/transcription may have finished during the file scan
         // A new meeting interrupted without an explicit Stop starts conservatively at recovery.
@@ -170,7 +173,9 @@ export class AudioRetention {
       }
       // Revalidate after any async work; the mark and path clearing are one synchronous durable transaction.
       if (this.stopped) return;
-      m = this.store.meeting(m.id);
+      const latest = this.current(m.id);
+      if (!latest) continue;
+      m = latest;
       if (!this.ready(m) || m.audioKept || m.audioDoneAt === null || this.now() < m.audioDoneAt + AUDIO_RETENTION[this.options.setting()]) continue;
       this.store.db.exec('BEGIN IMMEDIATE');
       try {
@@ -186,6 +191,8 @@ export class AudioRetention {
     }
     if (!this.stopped) { this.notice = !this.decision() && count ? { count, bytes } : null; this.observe(); }
   }
+  /** The meeting as saved now, or undefined once it has been deleted (the sweep awaits file scans in between). */
+  private current(id: string): Meeting | undefined { try { return this.store.meeting(id); } catch { return undefined; } }
   /** Does not await filesystem work. In-flight deletions never access the closed store. */
   close() { this.stopped = true; clearTimeout(this.timer); }
 }

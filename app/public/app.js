@@ -18,6 +18,7 @@ const store = {
 let meetingId = store.get('meeting-id') || null;
 let status;
 let detail;
+let deletingMeeting = null; // the meeting "Delete meeting" is deleting right now
 let capture;
 let captureEndedAt = 0; // when this page's last recording ended (performance.now(), immune to clock changes): an older snapshot predates its last audio
 let lastSnapshot;
@@ -416,7 +417,8 @@ async function refreshStatus() {
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
     // Only a snapshot requested after the current selection may say that meeting no longer exists.
-    if (generation === selectionGeneration && !capture && !requestingMic && !status.meetings.some(m => m.id === meetingId)) selectMeeting(status.meetings[0]?.id ?? null);
+    // While "Delete meeting" runs, that click picks the next meeting itself (its neighbour, not the newest overall).
+    if (generation === selectionGeneration && !capture && !requestingMic && !deletingMeeting && !status.meetings.some(m => m.id === meetingId)) selectMeeting(status.meetings[0]?.id ?? null);
     renderMeetingMenu();
     const ai = fresh.ai;
     $('settings-ai-change').hidden = !!ai?.forcedOff;
@@ -4805,55 +4807,71 @@ function deletionFacts(meeting, info) {
 async function openDeleteDialog() {
   const owner = meetingId;
   const meeting = status?.meetings.find(m => m.id === owner);
-  if (!owner || !meeting) return;
+  if (!owner || !meeting || deletingMeeting) return;
   closeMeetingMenu();
   closePanel();
   const dialog = $('delete-dialog');
   dialog.dataset.owner = owner;
   $('delete-meeting-name').textContent = meeting.title;
   $('delete-meeting-facts').textContent = deletionFacts(meeting);
+  $('delete-copies').hidden = true;
   $('delete-dialog-error').hidden = true;
-  $('delete-go').disabled = false;
+  for (const id of ['delete-keep', 'close-delete-dialog']) $(id).disabled = false;
+  $('delete-go').disabled = true; // until the server has checked that nothing must finish first
   dialog.showModal();
   $('delete-keep').focus(); // the safe choice has the focus
+  let refusal = null;
   try {
     const info = await api(`/api/meetings/${owner}/deletion`);
     if (dialog.dataset.owner !== owner || !dialog.open) return;
     $('delete-meeting-facts').textContent = deletionFacts(meeting, info);
-    if (info.busy.length) {
-      $('delete-dialog-error').textContent = `Wait for ${info.busy.join(', ')} to finish before deleting this meeting.`;
-      $('delete-dialog-error').hidden = false;
-      $('delete-go').disabled = true;
+    refusal = info.refusal;
+    if (info.copies) {
+      $('delete-copies').textContent = `${info.copies === 1 ? 'A copy' : `${info.copies} copies`} of its notes stay${info.copies === 1 ? 's' : ''} in other meetings’ AI work.`;
+      $('delete-copies').hidden = false;
     }
-  } catch { /* The date alone is enough to recognize it. */ }
+  } catch { /* The deletion itself checks again. */ }
+  if (dialog.dataset.owner !== owner || !dialog.open) return;
+  $('delete-dialog-error').textContent = refusal ?? '';
+  $('delete-dialog-error').hidden = !refusal;
+  $('delete-go').disabled = Boolean(refusal);
 }
 $('delete-meeting').onclick = guarded(openDeleteDialog);
 $('close-delete-dialog').onclick = () => $('delete-dialog').close();
 $('delete-keep').onclick = () => $('delete-dialog').close();
-$('delete-dialog').addEventListener('close', () => { delete $('delete-dialog').dataset.owner; if (meetingId) $('meeting-button').focus(); });
+// Escape cannot close it while the deletion is under way: its result belongs in this dialog.
+$('delete-dialog').addEventListener('cancel', event => { if (deletingMeeting) event.preventDefault(); });
+$('delete-dialog').addEventListener('close', () => { delete $('delete-dialog').dataset.owner; $('meeting-button').focus(); });
 $('delete-go').onclick = async () => {
   const dialog = $('delete-dialog');
   const owner = dialog.dataset.owner;
   const meeting = status?.meetings.find(m => m.id === owner);
+  if (deletingMeeting) return;
   if (!owner || !meeting) { dialog.close(); return; }
+  // Chosen before the request, from the list as shown: the next older meeting in the same list, else the newer one before it,
+  // else any other meeting.
+  const list = status.meetings.filter(m => (m.projectId ?? null) === (meeting.projectId ?? null));
+  const at = list.findIndex(m => m.id === owner);
+  const next = list[at + 1] ?? list[at - 1] ?? status.meetings.find(m => m.id !== owner);
   const error = $('delete-dialog-error');
   error.hidden = true;
-  $('delete-go').disabled = true;
+  deletingMeeting = owner;
+  for (const id of ['delete-go', 'delete-keep', 'close-delete-dialog']) $(id).disabled = true;
   try {
     await send(`/api/meetings/${owner}`, 'DELETE');
-    // The next older meeting in the same list, else the newer one before it, else any other meeting.
-    const list = status.meetings.filter(m => (m.projectId ?? null) === (meeting.projectId ?? null));
-    const at = list.findIndex(m => m.id === owner);
-    const next = list[at + 1] ?? list[at - 1] ?? status.meetings.find(m => m.id !== owner);
     status = { ...status, meetings: status.meetings.filter(m => m.id !== owner) };
+    deletingMeeting = null;
     dialog.close();
-    if (meetingId === owner) selectMeeting(next?.id ?? null);
+    if (meetingId === owner || !status.meetings.some(m => m.id === meetingId)) selectMeeting(next?.id ?? null);
+    if (!meetingId) { setProject(null); renderMeetingChip(); } // the last meeting: nothing of its project or materials stays shown
     log(`Deleted “${meeting.title}”.`);
     await refreshStatus();
     await loadProjects(); // project meeting counts
   } catch (e) {
+    deletingMeeting = null;
+    log(e.message, true);
     error.textContent = e.message; error.hidden = false;
-    $('delete-go').disabled = false;
+    for (const id of ['delete-go', 'delete-keep', 'close-delete-dialog']) $(id).disabled = false;
   }
 };
 $('switch-project').onclick = guarded(() => openProjectDialog('switch'));

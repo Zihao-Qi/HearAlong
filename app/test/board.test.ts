@@ -383,3 +383,19 @@ test('a quote made only of earlier lines does not count, even with an unrelated 
     assert.deepEqual([kept.length, dropped[0]?.reason], [0, 'quote is only in earlier lines']);
   } finally { await f.close(); }
 });
+
+test('a board change in progress keeps the meeting busy, so deleting it waits; forget drops the cached board', async () => {
+  const f = await fixture();
+  try {
+    const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: stubActions().api, glossaryFor: async () => null, hasMaterials: () => true,
+      ask: async () => { throw new Error('no scan in this test'); } });
+    const saving = boards.setPreset(f.meeting.id, 'lecture');
+    assert.equal(boards.busy(f.meeting.id), true, 'queued or saving counts');
+    assert.equal(await saving, 'lecture');
+    assert.equal(boards.busy(f.meeting.id), false);
+    assert.equal((await boards.load(f.meeting.id)).preset, 'lecture');
+    boards.forget(f.meeting.id);
+    await rm(join(f.directory, 'board', `${f.meeting.id}.json`), { force: true });
+    assert.equal((await boards.load(f.meeting.id)).preset, 'discussion', 'nothing cached survives forget');
+  } finally { await f.close(); }
+});
