@@ -2372,16 +2372,18 @@ function showSettingsSection(name) {
     button.tabIndex = button.dataset.section === name ? 0 : -1; // Tab goes to the section; arrows move between sections
   }
   store.set('settings-section', name);
-  renderSettingsHeader(name);
+  settingsSection = name;
+  renderSettingsHeader();
   if (name === 'microphone') void listMicrophones();
   if (name === 'project') renderPlanSetting();
 }
 /** Which scope the section is about: the project (project, and its materials and glossary), this meeting, or this Mac. Also
  * after the shown meeting changes under an open Settings (deleted in another window). */
-function renderSettingsHeader(name = store.get('settings-section')) {
+let settingsSection = null; // the section this window shows (the saved one is shared by every window)
+function renderSettingsHeader(name = settingsSection) {
   const title = status?.meetings.find(m => m.id === meetingId)?.title;
   const project = projectView.project;
-  $('settings-meeting').textContent = name === 'project' ? (project ? `This project: ${project.name}` : `This meeting: ${title ?? ''}`)
+  $('settings-meeting').textContent = name === 'project' ? (project ? `This project: ${project.name}` : title ? `This meeting: ${title}` : 'This Mac')
     : ['materials', 'glossary'].includes(name) && project ? `This project: ${project.name}`
     : ['materials', 'glossary', 'export'].includes(name) && title ? `This meeting: ${title}` : 'This Mac';
 }
