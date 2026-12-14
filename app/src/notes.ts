@@ -15,7 +15,9 @@ import { ROLE_LABEL, compareSegments, speakerPrefix } from './speakers.ts';
 import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
+import { lexicalTokens, tokens, words } from './transcript-words.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
+export { tokens };
 
 /** `source` and `speaker` are set only in a labelled (online) meeting; `speaker` is "Me"/"Them", frozen when the snapshot is taken. */
 export type SnapshotSegment = { ref: string; id: string; startMs: number; endMs: number; revision: number; text: string; originalText: string; source?: string; speaker?: string };
@@ -215,17 +217,6 @@ export function notesInstructions(labelled = false): string {
   ].join('\n');
 }
 
-/**
- * Tokens for comparing quotes. Case, typography (all dashes and minus signs read as "-") and sentence punctuation
- * (. , ; : ? quotes) are ignored; numbers stay whole ("7.25") and everything that can carry mathematical meaning is kept
- * as its own token: hyphens and minus signs ("n-1" is not "n 1"), signs, comparisons, "!" (factorial) and brackets.
- * A quote must therefore copy hyphens as written; "one way" for "one-way" goes to Needs review rather than risk "x-y" = "x y".
- */
-export function tokens(text: string): string[] {
-  const plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/g, "'").replace(/[‐‑‒–—−]/g, '-');
-  return plain.match(/[\p{L}\p{N}]+(?:['.,][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}.,;:?"'…]/gu) ?? [];
-}
-const words = (list: string[]) => list.filter(t => /[\p{L}\p{N}]/u.test(t)).length;
 /** Whole-token phrase containment: "sort toolbox labels" is not found in "sort toolbox labelling". */
 export const contains = (line: string[], phrase: string[]) => phrase.length > 0 && ` ${line.join(' ')} `.includes(` ${phrase.join(' ')} `);
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -237,12 +228,13 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * "Vela will, if the labels arrive, …") do not count: when in doubt there is no owner.
  */
 export function assignsTo(text: string, name: string): boolean {
-  const who = tokens(name);
+  // Keep full names intact: a suffix of a Han name must not confirm a different owner.
+  const who = lexicalTokens(name);
   // Name parts are words; a hyphen may join two of them ("Jean-Luc").
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  const line = ` ${tokens(text).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
+  const line = ` ${lexicalTokens(text).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence.
   if (/ (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
   if (/n't /.test(line)) return false;
@@ -268,7 +260,8 @@ type QuoteReading = { tokens: string[]; joined: string };
 type QuoteLine = SnapshotSegment & { index: number; corrected: QuoteReading; original: QuoteReading };
 type QuoteLocation = { lines: QuoteLine[]; quoteIn: 'corrected' | 'original' };
 type QuoteMatch = (run: QuoteLine[]) => QuoteLocation['quoteIn'] | null;
-const unsafeElision = /(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u;
+// Han characters are separate tokens: a gap must not swallow a negation or condition.
+const unsafeElision = /[不没无未非]|如 果|除 非|假 如|若|(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u;
 
 function elidedIn(line: string[], pieces: string[][]): boolean {
   const counts = [0];

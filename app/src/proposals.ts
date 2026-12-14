@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MeetingStore } from './store.ts';
-import { clock, tokens, type NoteItem, type NotesRecord, type NotesRunner } from './notes.ts';
+import { clock, type NoteItem, type NotesRecord, type NotesRunner } from './notes.ts';
+import { lexicalTokens, tokens } from './transcript-words.ts';
 import { extractJson } from './pi-task.ts';
 import { RATE_LIMIT, type Cooldowns } from './quota.ts';
 import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item, type ItemType, type Memory, type Source, type Status } from './memory.ts';
@@ -32,7 +33,7 @@ const STOP = new Set('the a an of to in on for and or is are be it that this wit
 const fail = (status: number, message: string, extra: object = {}) => Object.assign(new Error(message), { status, ...extra });
 const OPEN: Status[] = ['open', 'in force'];
 
-const contentWords = (text: string) => new Set(tokens(text).filter(w => w.length > 2 && !STOP.has(w) && /[\p{L}\p{N}]/u.test(w)));
+const contentWords = (text: string) => new Set(lexicalTokens(text).filter(w => w.length > 2 && !STOP.has(w) && /[\p{L}\p{N}]/u.test(w)));
 /** Share of the smaller set of content words found in the other (0–1). */
 export function overlap(a: string, b: string) {
   const x = contentWords(a), y = contentWords(b);

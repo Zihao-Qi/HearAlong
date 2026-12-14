@@ -1,0 +1,132 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { scanWindow, validateItems } from '../src/board.ts';
+import { assignsTo, CARD_SECTION, sourcesFor, validateNotes, type NotesRecord, type Snapshot } from '../src/notes.ts';
+import { overlap, proposalInput, sourcesFromNotes } from '../src/proposals.ts';
+import { rolesFor } from '../src/speakers.ts';
+import { buildPlanInput } from '../src/plans/input.ts';
+import { speechLength, tokens, words } from '../src/transcript-words.ts';
+import type { Segment } from '../src/store.ts';
+
+const cases = [
+  { type: 'decision', en: 'We decided to finish the experiment on Friday.', zh: '我们决定周五完成实验。', mixed: '我们决定周五完成这个 experiment。' },
+  { type: 'action', en: 'Lin will send the revised budget on Friday.', zh: '小林会在周五发送修改后的预算。', mixed: 'Lin 会在周五发送修改后的 budget。', owner: 'Lin', zhOwner: '小林' },
+  { type: 'question', en: 'Does the contract allow cancellation within thirty days?', zh: '合同允许我们在三十天内取消吗？', mixed: '这个 contract 允许我们在三十天内取消吗？' },
+  { type: 'decision', en: 'If the error exceeds five percent, we will repeat the test.', zh: '如果错误率超过百分之五，我们就重新测试。', mixed: '如果 error rate 超过 5%，我们就重新测试。' },
+  { type: 'decision', en: 'We will not release the model before Friday.', zh: '我们不会在周五之前发布模型。', mixed: '我们不会在 Friday 之前 release 这个 model。' },
+  { type: 'action', en: 'Chen will compare the baseline against the new model.', zh: '小陈会比较基线和新模型。', mixed: 'Chen 会比较 baseline 和新的 model。', owner: 'Chen', zhOwner: '小陈' },
+] as const;
+
+function fixture(lines: string[]) {
+  const segments = lines.map((text, i): Segment & { ref: string } => ({ id: `id${i}`, ref: `S${i + 1}`, text, originalText: text,
+    meetingId: 'fixture', chunkId: 'chunk', source: 'mic', ord: i, state: 'final', timing: 'word', startMs: i * 1000, endMs: (i + 1) * 1000,
+    correctionChecked: 0, revision: 1, edits: '[]' }));
+  const snapshot: Snapshot = { segments, meetingId: 'fixture', title: 'Experiment', takenAt: 0, terms: [], glossaryVersion: null,
+    inputHash: 'fixture', coverage: { chunks: 1, untilMs: lines.length * 1000, gaps: [], pendingChunks: 0, uncorrected: 0 } };
+  return { snapshot, window: scanWindow(segments, {})! };
+}
+const card = { confidence: 'high', materials: false, nonProject: false };
+function check(lines: string[], quote: string, cites = ['S1']) {
+  const { snapshot, window } = fixture(lines);
+  const item = { text: 'Experiment decision', quote, cites };
+  const board = validateItems({ items: [{ ...card, ...item, type: 'decision' }] }, window);
+  const { notes } = validateNotes({ decisions: [item] }, snapshot);
+  return { board, notes };
+}
+
+for (const language of ['en', 'zh', 'mixed'] as const) {
+  test(`${language}: six exact quotes reach Board, Notes, memory proposals and plan input`, () => {
+    const lines = cases.map(c => c[language]);
+    const { snapshot, window } = fixture(lines);
+    const items = cases.map((c, i) => ({ ...card, type: c.type, text: lines[i], quote: lines[i], cites: [`S${i + 1}`],
+      ...(c.type === 'action' ? { owner: language === 'zh' ? c.zhOwner : c.owner, ownerQuote: lines[i] } : {}) }));
+    const board = validateItems({ items }, window);
+    assert.deepEqual(board.dropped, []);
+    assert.deepEqual(board.kept.map(c => c.occurrence.quote), lines);
+    const raw: Record<string, unknown[]> = {};
+    for (const item of items) (raw[CARD_SECTION[item.type]] ??= []).push(item);
+    const { notes, dropped } = validateNotes(raw, snapshot);
+    assert.deepEqual(notes.needsReview, []);
+    assert.deepEqual(notes.actions.map(a => a.owner ?? a.ownerProposed), language === 'zh' ? ['小林', '小陈'] : ['Lin', 'Chen']);
+    const record: NotesRecord = { version: 1, createdAt: 0, model: 'fixture', meetingId: snapshot.meetingId, title: snapshot.title,
+      input: { inputHash: snapshot.inputHash, coverage: snapshot.coverage, glossaryVersion: null, segments: lines.length, takenAt: 0 },
+      notes, dropped, sources: sourcesFor(notes, snapshot) };
+    const memory = sourcesFromNotes(record), plan = buildPlanInput({ notes: record, roots: [] });
+    const prompt = proposalInput([], memory);
+    assert.ok('refs' in plan);
+    for (const [index, item] of items.entries()) {
+      const section = CARD_SECTION[item.type];
+      assert.deepEqual(notes[section].find(n => n.text === item.text)?.cites, [`id${index}`]);
+      assert.ok(memory.some(s => s.section === section && s.text === item.text));
+      assert.ok(prompt.includes(item.text));
+      assert.deepEqual(plan.refs.notes.find(n => n.section === section && n.text === item.text)?.cites, [`id${index}`]);
+    }
+  });
+
+  test(`${language}: short, invented and ambiguous uncited quotes cannot support a claim`, () => {
+    const line = cases[0][language], elsewhere = cases[2][language];
+    for (const quote of [line.slice(0, 1), line.slice(0, 2), cases[4][language], elsewhere]) {
+      const { board, notes } = check([line, elsewhere, elsewhere], quote);
+      assert.equal(board.kept.length, 0, quote);
+      assert.equal(notes.decisions.length, 0, quote);
+      assert.equal(notes.needsReview[0].quoteIn, null);
+    }
+    // Notes can repair a unique bad reference, but the uncited quote never verifies on S1.
+    const { board, notes } = check([line, elsewhere], elsewhere);
+    assert.equal(board.kept.length, 0);
+    assert.equal(notes.decisions[0].quoteCheck, 'located');
+    assert.deepEqual(notes.decisions[0].quotes?.[0].cites, ['id1']);
+  });
+
+  test(`${language}: a quote cannot join two channels`, () => {
+    const quote = cases[0][language], boundary = language === 'en' ? quote.indexOf(' finish') : 4;
+    const { snapshot, window } = fixture([quote.slice(0, boundary), quote.slice(boundary).trim()]);
+    const lines = window.lines.map(l => l.segment);
+    lines[0].source = 'mic:fixture'; lines[1].source = 'tab:fixture';
+    const item = { ...card, type: 'decision', text: quote, quote, cites: ['S1', 'S2'] };
+    const board = validateItems({ items: [item] }, scanWindow(lines, {}, rolesFor(lines))!);
+    assert.equal(board.dropped[0].reason, 'quote joins lines of different speakers');
+    const { notes } = validateNotes({ decisions: [item] }, { ...snapshot, labelled: true });
+    assert.equal(notes.needsReview[0].quoteIn, null);
+  });
+}
+
+test('word-level owner and memory comparisons keep Han names and phrases intact', () => {
+  assert.equal(assignsTo('王小林 will review the results.', '小林'), false);
+  assert.equal(overlap('周五完成实验', '周五完成实验'), 1);
+});
+
+test('script boundaries are optional spaces, not permission to match part of a Latin word or change math', () => {
+  const compact = '请将baseline结果与模型A对比', spaced = '请将 baseline 结果与模型 A 对比';
+  for (const [line, quote] of [[compact, spaced], [spaced, compact]]) {
+    const { board, notes } = check([line], quote);
+    assert.equal(board.kept.length, 1);
+    assert.equal(notes.decisions[0].quoteIn, 'corrected');
+  }
+  const span = check(['我们决定周五', '完成实验。'], '我们决定周五完成实验。', ['S1', 'S2']);
+  assert.equal(span.board.kept.length, 1);
+  assert.equal(span.notes.decisions[0].quoteCheck, 'spans_lines');
+  const line = '请用baseline检查n-1是否小于−7.25';
+  for (const quote of [line.replace('baseline', 'base'), line.replace('−', '+'), line.replace('n-1', 'n 1'), line.replace('7.25', '725')]) {
+    const { board, notes } = check([line], quote);
+    assert.equal(board.kept.length, 0);
+    assert.equal(notes.needsReview[0].quoteIn, null);
+  }
+  assert.deepEqual(tokens('值−7.25和1,000个'), ['值', '-', '7.25', '和', '1,000', '个']);
+  assert.equal(words(tokens('𠀀测试I/O')), 5);
+  assert.equal(speechLength('𠀀测试I/O'), 4); // Cadence retains the whitespace-based Latin reading.
+});
+
+test('25 Han characters fit, 26 are over the limit, and elision cannot hide a negation', () => {
+  const long = '我们周五完成实验之后再检查结果'.repeat(2);
+  for (const size of [25, 26]) {
+    const { board, notes } = check([long], long.slice(0, size));
+    assert.equal(board.kept.length, size === 25 ? 1 : 0);
+    assert.equal(notes.decisions.length, size === 25 ? 1 : 0);
+  }
+  const a = '在本周五之前我们决定', b = '发布这次改进之后的模型';
+  for (const gap of ['马上', '不']) {
+    const { notes } = check([a + gap + b], `${a}…${b}`);
+    assert.equal(notes.decisions.length, gap === '不' ? 0 : 1);
+  }
+});

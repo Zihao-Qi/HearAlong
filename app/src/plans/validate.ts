@@ -1,7 +1,8 @@
 // The checks on a plans run's answer (M7b §2b "Checks"): code, not the model. Quotes are checked against the pinned transcript
 // lines and the run's saved evidence only; ids, bases and quick checks are checked as given, never repaired. Nothing is cut:
 // an over-long row text is flagged. The checks show that the sources exist and say what is quoted, not that a plan is right.
-import { contains, tokens } from '../notes.ts';
+import { contains } from '../notes.ts';
+import { speechLength, tokens, words } from '../transcript-words.ts';
 import { pageAt, pdfQuoteSpan, quoteReadings } from '../pdf-text.ts';
 import { normUrl, type EvidenceItem, type MaterialEvidence, type PythonEvidence, type CalculationEvidence, type SavedEvidence, type WebEvidence } from './evidence.ts';
 import type { InputRefs, NoteRef } from './input.ts';
@@ -87,9 +88,8 @@ export type CheckContext = {
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const strings = (value: unknown) => Array.isArray(value) ? value.map(text).filter((s): s is string => s !== null) : [];
-/** Words for the row limits: whitespace-separated runs with a letter or digit. */
-export const wordCount = (value: string) => value.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
-const quoteWords = (quote: string) => tokens(quote).filter(t => /[\p{L}\p{N}]/u.test(t)).length;
+export const wordCount = speechLength;
+const quoteWords = (quote: string) => words(tokens(quote));
 const ID = /^[A-Za-z][\w.-]{0,31}$/;
 
 /**
