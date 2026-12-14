@@ -103,6 +103,8 @@ export class LiveCapture {
     return [...this.sources.values()].some(s => !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000);
   }
   /** Includes admission/sealing in progress, before a frame has reached disk. */
+  /** Any source still writing its held frames (Stop seals the last block after the recording has ended). */
+  sealing(): boolean { return [...this.sources.values()].some(s => s.busy > 0); }
   active(meetingId: string): boolean {
     return this.store.recordingUnended(meetingId) || [...this.sources.values()].some(s => s.meetingId === meetingId && s.busy > 0);
   }

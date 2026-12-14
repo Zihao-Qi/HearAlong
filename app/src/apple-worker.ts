@@ -1,7 +1,6 @@
 // Isolated adapter for both LocalRecognizer and LiveDrafts. A draft never publishes a final.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
 import { nativeWorker, APPLE_CHINESE, APPLE_BILINGUAL, ULTRA } from './apple-speech.ts';
 import { bilingualTokens, type SpeechToken } from './bilingual.ts';
 import { decodeChunk, readRecordingChunk, SAMPLE_RATE } from './audio.ts';
@@ -71,6 +70,8 @@ function start(argument: string, window?: string) {
 }
 
 async function recognize(data: Buffer) {
+  // Nothing was heard: no helper needed (and none waits for audio that never comes).
+  if (!data.length) return { tokens: [] as SpeechToken[], segments: [] as Word[] };
   const sessions = inputs.map(input => start(input));
   try {
     for (const session of sessions) session.child.stdin.end(data);
@@ -90,7 +91,7 @@ async function recognize(data: Buffer) {
 // current (at most 24 s) window, coalescing new frames while a pair is running.
 const previewStepBytes = 2 * SAMPLE_RATE * Int16Array.BYTES_PER_ELEMENT;
 function refresh(p: Preview) {
-  if (p.busy || (p.sent && p.bytes - p.sent < previewStepBytes)) return;
+  if (p.busy || !p.bytes || (p.sent && p.bytes - p.sent < previewStepBytes)) return;
   p.busy = true;
   p.sent = p.bytes;
   recognize(Buffer.concat(p.frames)).then(({ tokens }) => {
@@ -168,5 +169,22 @@ process.on('message', (message: Message) => {
     case 'end': if (active?.window === message.window || preview?.window === message.window) stop(); break;
   }
 });
-for (const input of inputs) await promisify(execFile)(executable, [input, 'check'], { timeout: model.id === ULTRA ? 50_000 : 10_000 });
-send({ kind: 'ready', backend: name });
+/** Loads the model once before this worker says it is ready; shutdown stops it like any other helper. */
+function check(input: string) {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(executable, [input, 'check'], { timeout: model!.id === ULTRA ? 50_000 : 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    children.add(child);
+    let stderr = '';
+    child.stderr.on('data', part => { stderr = (stderr + part).slice(-2048); });
+    child.once('error', reject);
+    child.once('close', code => {
+      children.delete(child);
+      if (code === 0 || controller.signal.aborted) resolve(); else reject(new Error(stderr.trim() || `${name} could not load (${code}).`));
+    });
+  });
+}
+for (const input of inputs) {
+  if (controller.signal.aborted) process.exit(0);
+  await check(input);
+}
+if (!controller.signal.aborted) send({ kind: 'ready', backend: name });

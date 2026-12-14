@@ -340,14 +340,20 @@ export class SpeechSetup {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000), ...(disconnected ? [disconnected] : [])]);
       try {
         // A missing Ultra bundle never becomes a background download on startup or ordinary use.
-        await this.prepare(native, native.id === ULTRA && !download ? 'check' : 'install', signal);
-        signal.throwIfAborted();
+        try {
+          await this.prepare(native, native.id === ULTRA && !download ? 'check' : 'install', signal);
+          signal.throwIfAborted();
+        } catch (error) {
+          if (controller.signal.aborted) return { cancelled: true }; // a newer choice (or closing) stopped it, not a failure
+          throw error;
+        }
         if (this.closed || seq !== this.intentSeq) return { cancelled: true };
         return this.choose(native.id);
       } finally { if (this.preparing === controller) this.preparing = undefined; }
     }
     const model = this.scan.models.find(m => m.id === id);
     if (!model) throw new Error('That speech model is no longer in the list. Check again.');
+    this.preparing?.abort(); // a newer choice: an Apple or Ultra download still running for an older one stops
     await this.scanner.inspect(model.chosenFile.path);
     return this.choose(model.chosenFile.path);
   }
@@ -357,6 +363,7 @@ export class SpeechSetup {
     try {
       const path = await (this.options.picker ?? macModelPicker)();
       if (path === null) return { cancelled: true };
+      this.preparing?.abort();
       try { await this.scanner.inspect(path); }
       catch (error) { throw new Error(`Not a speech model HearAlong can run: ${(error as Error).message.replace(/[\r\n]+/g, ' ')}`); }
       return await this.choose(path);
@@ -364,7 +371,7 @@ export class SpeechSetup {
   }
   async startDownload(use = false) {
     if (this.closed) return this.status();
-    if (use) this.intent = { seq: ++this.intentSeq, kind: 'download' };
+    if (use) { this.preparing?.abort(); this.intent = { seq: ++this.intentSeq, kind: 'download' }; }
     if (this.download.state.state === 'done' && use) {
       try { await this.applyIntent(true); }
       catch (error) { console.warn(`The speech model was downloaded, but setup could not be updated: ${(error as Error).message}`); }

@@ -297,7 +297,11 @@ export async function startServer(options: {
     const capture = new LiveCapture(store, { drafts, echo: options.echo, clock: options.clock, onChunk: id => { liveJobs?.kick(); onLiveChunk(id); }, log: message => console.warn(message) });
     live = capture;
     if (switchable) speechSetup.attachRuntime({
-      recording: () => capture.recording(), cancelSwitch: () => switchable.cancelSwitch(),
+      // A recording keeps its speech engine until its last live blocks are sealed and transcribed (imports have no sample rate),
+      // so a language switch chosen during a Mandarin meeting never transcribes that meeting's last seconds in English.
+      recording: () => capture.recording() || capture.sealing()
+        || Boolean(store!.db.prepare("SELECT 1 FROM chunks WHERE status IN ('queued','running') AND sampleRate IS NOT NULL LIMIT 1").get()),
+      cancelSwitch: () => switchable.cancelSwitch(),
       switchTo: (path, applied, canApply) => switchable.switchTo(path, applied, canApply),
       applied: next => drafts?.setModel(next.path, Boolean(next.streaming)),
       kick: () => liveJobs.kick(),

@@ -127,3 +127,21 @@ test('cancelling the optional download leaves Apple selected', async t => {
   assert.equal(settings.speechModelPath, APPLE_SPEECH);
   assert.equal(setup.preparingSpeech, false);
 });
+
+test('choosing a GGUF model stops an Ultra download still running for the older choice', async t => {
+  let aborted = false;
+  const { setup, settings, root } = await fixture(t, async () => {}, APPLE_SPEECH, null, async (mode, signal) => {
+    if (mode === 'check') return;
+    await new Promise<void>((_, reject) => signal.addEventListener('abort', () => { aborted = true; reject(signal.reason); }));
+  });
+  await model(join(root, 'models/example.gguf'));
+  await setup.recheck();
+  const ultra = setup.use(ULTRA, true);
+  assert.equal(setup.preparingSpeech, true);
+  const file = setup.models().models[0];
+  await setup.use(file.id);
+  assert.deepEqual(await ultra, { cancelled: true });
+  assert.equal(aborted, true, 'the download saw the abort');
+  assert.equal(setup.preparingSpeech, false);
+  assert.equal(settings.speechModelPath, file.chosenFile.path);
+});

@@ -71,6 +71,14 @@ jobs:
           HOMEBREW_NO_ANALYTICS: 1
           HOMEBREW_NO_ENV_HINTS: 1
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The release builds these two helpers (package.cjs); build them on every change too, so a Swift or Package.resolved
+      # error shows up here, not after tagging. An empty input must end at once (a helper once waited forever for audio).
+      - name: Build native speech helpers
+        run: |
+          npm run build:apple-speech
+          npm run build:ultra
+          for helper in apple-speech parakeet-ultra; do test -x "artifacts/bin/$helper"; done
+          perl -e 'alarm 20; exec @ARGV' artifacts/bin/apple-speech en-US final < /dev/null || [ $? -ne 142 ]
       # Experiment, CI only: 3 test files at a time instead of package.json's 2. Many of the slowest tests wait on real
       # timers (18 s keep-alive windows, 10 s disconnect fallbacks), and the macOS runner has 3 cores. Node ignores a
       # --test-concurrency after the file list (npm test -- ...) and refuses it in NODE_OPTIONS, so this runs

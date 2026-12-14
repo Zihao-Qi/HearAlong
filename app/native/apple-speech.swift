@@ -35,6 +35,9 @@ struct Failure: LocalizedError {
 
 @main struct LocalSpeech {
     static func main() async {
+        // A worker killed with SIGKILL cannot stop its helpers: leave with it, so no helper keeps a model loaded.
+        let parent = getppid()
+        Thread.detachNewThread { while true { sleep(1); if getppid() != parent { exit(2) } } }
         do { try await run() }
         catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
@@ -78,15 +81,18 @@ struct Failure: LocalizedError {
         let (input, source) = AsyncStream<AnalyzerInput>.makeStream()
         async let results: Void = emit(transcriber)
         let reader = Task.detached { try readPCM(source) }
-        _ = try await analyzer.analyzeSequence(input)
-        try await reader.value
+        async let analyzed = analyzer.analyzeSequence(input)
+        // No audio at all: the analyzer would wait forever for input that never came. Nothing was said, so nothing is printed.
+        if try await reader.value == 0 { exit(0) }
+        _ = try await analyzed
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         try await results
     }
 
     // Pipes may split samples. Input is signed 16-bit little-endian PCM, not a WAV file.
-    static func readPCM(_ source: AsyncStream<AnalyzerInput>.Continuation) throws {
+    static func readPCM(_ source: AsyncStream<AnalyzerInput>.Continuation) throws -> Int {
         defer { source.finish() }
+        var samples = 0
         let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
         var bytes = Data()
         while true {
@@ -102,8 +108,10 @@ struct Failure: LocalizedError {
             bytes.copyBytes(to: UnsafeMutableRawBufferPointer(start: audio.int16ChannelData![0], count: n * 2))
             bytes.removeFirst(n * 2)
             source.yield(AnalyzerInput(buffer: audio))
+            samples += n
         }
         if !bytes.isEmpty { throw Failure("Truncated audio sample.") }
+        return samples
     }
 
     private static func emit(_ transcriber: Transcriber) async throws {

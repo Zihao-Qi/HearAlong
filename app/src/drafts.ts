@@ -61,7 +61,8 @@ export class LiveDrafts {
   private watchdog: NodeJS.Timeout;
   constructor(options: DraftOptions) {
     this.options = { streaming: true, workerScript: new URL('./stt-stream-worker.ts', import.meta.url), maxBacklogMs: 4000, idleCloseMs: 60_000, hangMs: 10_000,
-      loadMs: 30_000, maxQueued: 30, maxSources: 2, ...options };
+      // As long as a final model may take to load (SwitchableRecognizer): a cold Parakeet Ultra check alone may take 50 s.
+      loadMs: 60_000, maxQueued: 30, maxSources: 2, ...options };
     this.watchdog = setInterval(() => this.check(), Math.min(1000, this.options.hangMs / 2));
     this.watchdog.unref();
   }
