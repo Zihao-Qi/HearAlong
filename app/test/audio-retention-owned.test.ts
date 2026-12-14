@@ -224,3 +224,28 @@ test('a meeting deleted before the sweep reaches it is skipped; the meetings aft
     for (const id of [order[0], order[2]]) assert.ok(store.meeting(id).audioRemovedAt, 'swept');
   } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('a meeting deleted between finding its audio folder and reading it is skipped; the others are swept', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-deleted-folder-'));
+  const store = new MeetingStore(directory);
+  const logged: string[] = [];
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false, log: (line: string) => logged.push(line) });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const m = store.createMeeting();
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    const [first, second] = store.meetings().map(m => m.id);
+    const folder = (retention as any).folder.bind(retention);
+    (retention as any).folder = async (id: string) => {
+      const path = await folder(id);
+      if (id === first && store.meetings().some(m => m.id === first)) store.deleteMeeting(first); // its folder goes with it
+      return path;
+    };
+    await retention.run();
+    assert.deepEqual(logged, []);
+    assert.ok(store.meeting(second).audioRemovedAt, 'the other meeting is still swept');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});

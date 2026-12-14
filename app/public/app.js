@@ -485,17 +485,16 @@ async function refreshDetail() {
 
 /** No meeting is shown (the last one was deleted, here or elsewhere): nothing of the previous meeting stays in the panels. */
 function clearDetail() {
-  if (detail === undefined && !projectView.project) return;
   detail = undefined;
   setProject(null);
   renderMeetingChip();
+  renderLive(null); // no replay chip, no glossary status of the previous meeting
   $('materials').replaceChildren();
   $('query').closest('.row').hidden = true;
   $('search-results').hidden = true;
   $('material-scope').hidden = true;
   $('jobs').replaceChildren();
-  $('glossary-status').textContent = '';
-  $('build-glossary-note').textContent = '';
+  $('settings-meeting').textContent = 'This Mac';
 }
 
 function updateTranscriptDownloads(id) {

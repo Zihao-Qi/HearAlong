@@ -1356,6 +1356,7 @@ export async function startServer(options: {
           }
           boards.forget(meetingId);
           pruneDeletedMeetingState();
+          audioRetention?.runInBackground(); // its older audio may have been counted in the keep-or-remove question
           planJobs.publications++; // "plan ›" links may have pointed at it
           send(res, 200, { deleted: meetingId }); return;
         }

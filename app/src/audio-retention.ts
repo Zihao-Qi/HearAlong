@@ -94,7 +94,7 @@ export class AudioRetention {
     const path = await this.folder(id);
     if (!path) return { count: 0, bytes: 0, newest: 0 };
     let count = 0, bytes = 0, newest = 0;
-    for (const name of await readdir(path)) {
+    for (const name of await this.names(path)) {
       const s = await lstat(join(path, name)).catch(() => null);
       if ((generation === undefined ? name.endsWith('.f32') : this.inGeneration(name, generation)) && s?.isFile()) {
         count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs);
@@ -102,10 +102,15 @@ export class AudioRetention {
     }
     return { count, bytes, newest };
   }
+  /** A folder's names; none once the meeting was deleted meanwhile (its folder goes with it). */
+  private async names(path: string) {
+    try { return await readdir(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  }
   private async erase(id: string, generation: number) {
     const path = await this.folder(id);
     if (!path || this.stopped) return;
-    const names = (await readdir(path)).filter(name => this.inGeneration(name, generation));
+    const names = (await this.names(path)).filter(name => this.inGeneration(name, generation));
     if (this.options.removeFiles) { await this.options.removeFiles(path, names); return; }
     // Only this removed generation's top-level raw audio. New recordings and unexpected files stay untouched.
     for (const name of names) {
@@ -170,7 +175,7 @@ export class AudioRetention {
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
       if (m.audioLegacy && !this.decision()) {
         const size = await this.files(m.id, m.audioGeneration);
-        if (size.bytes) { count++; bytes += size.bytes; }
+        if (size.bytes && this.current(m.id)) { count++; bytes += size.bytes; } // not one deleted during the scan
         continue;
       }
       // Revalidate after any async work; the mark and path clearing are one synchronous durable transaction.
