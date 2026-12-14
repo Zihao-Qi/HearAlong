@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { timedWords, midpoint, type TimedWord } from '../public/preview-composition.js';
+import { timedWords, wordText, midpoint, type TimedWord } from '../public/preview-composition.js';
 import type { Chunk } from './store.ts';
 import { nativeWorker, speechWorker } from './apple-speech.ts';
 
@@ -130,7 +130,7 @@ export class LiveDrafts {
       // Every terminal interval applies to every pending block of that source, not only its own block.
       pending.words = pending.words.filter(w => !terminal.some(c => c.source === pending.source
         && midpoint(w) >= c.startMs && midpoint(w) < c.startMs + c.seconds * 1000));
-      pending.text = pending.words.map(w => w.text).join(' ');
+      pending.text = wordText(pending.words);
       if (!pending.words.length && chunk.status === 'completed') { this.sealed.delete(id); continue; }
       out.push({ ...pending, words: pending.words.map(w => ({ ...w })) });
     }
@@ -141,7 +141,7 @@ export class LiveDrafts {
       if (pending.meetingId !== draft.meetingId || pending.source !== draft.source) continue;
       // Only the after-cut part belongs to the replay; before-cut text waits for its own final.
       pending.words = pending.words.filter(w => midpoint(w) < pending.cutMs || midpoint(w) < draft.windowStartMs || midpoint(w) >= draft.committedUntilMs);
-      pending.text = pending.words.map(w => w.text).join(' ');
+      pending.text = wordText(pending.words);
     }
   }
   /** The source has ended: its worker exits now instead of after the idle wait, so a new source (a re-added tab) can get a preview. */

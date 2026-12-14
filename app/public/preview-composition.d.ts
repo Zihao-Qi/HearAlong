@@ -3,6 +3,7 @@ export type TimedWord = { text: string; startMs: number; endMs: number };
 export type Preview = { source: string; window: string; windowStartMs: number; committedUntilMs?: number; coveredUntilMs: number; words: TimedWord[]; text: string; behind: boolean; speaker?: string | null };
 export type PendingPreview = Preview & { chunkId: string; cutMs: number };
 export type ComposedPreview = (Preview | PendingPreview) & { key: string; kind: 'active' | 'pending'; part: 'before' | 'post'; boundaryStartMs?: number; gapAtMs?: number; startMs: number; endMs: number; chunkId?: string };
+export function wordText(words: { text: string }[]): string;
 export function timedWords(tokens: { text: string; t0Ms: number; t1Ms: number }[], startMs?: number): TimedWord[];
 export function midpoint(word: TimedWord): number;
 export function coversTime(span: { startMs: number; endMs: number }, at: number): boolean;

@@ -1,7 +1,12 @@
-// Display-only timing. Nothing here is persisted or passed to a model.
 import { paragraphsOf } from './live-shared.js';
-/** Token text is detokenized by the binding (leading spaces mark word boundaries).
- * Keep a whole whitespace-delimited word together, including punctuation, at the union of its token times.
+
+/** Timed Han runs are not space-delimited words. Reassemble them the same way in previews and finals. */
+export function wordText(words) {
+  return words.map(w => w.text).join(' ').replace(/(?<=[\p{Script=Han}，。！？；：、]) (?=\p{Script=Han})/gu, '');
+}
+
+/** Keep Latin subwords together. Apple times each Han character or phrase separately,
+ * without a leading space. Keep those boundaries, attaching punctuation to its word.
  * `words` are on the meeting clock; tokens are on the stream clock. */
 export function timedWords(tokens, startMs = 0) {
   const words = [];
@@ -10,7 +15,8 @@ export function timedWords(tokens, startMs = 0) {
     for (const part of token.text.match(/\s+|\S+/g) ?? []) {
       if (/^\s+$/.test(part)) { if (words.length) words.at(-1).complete = true; continue; }
       let word = words.at(-1);
-      if (!word || word.complete) {
+      if (!word || word.complete || /^\p{Script=Han}/u.test(part)
+        || (/[\p{Script=Han}，。！？；：、]$/u.test(word.text) && /^[\p{L}\p{N}]/u.test(part))) {
         word = { text: '', startMs: startMs + token.t0Ms, endMs: startMs + token.t1Ms, complete: false };
         words.push(word);
       }
@@ -86,7 +92,7 @@ export function composePreview(drafts = [], pending = [], finals = []) {
     run.endMs = Math.max(run.endMs, word.endMs);
   }
   const runs = [...before, ...postRuns.values()];
-  for (const run of runs) run.text = run.words.map(w => w.text).join(' ');
+  for (const run of runs) run.text = wordText(run.words);
   return runs.sort((a, b) => a.startMs - b.startMs || a.source.localeCompare(b.source) || a.key.localeCompare(b.key));
 }
 
@@ -99,7 +105,7 @@ function newest(source, finals, drafts, pending, limit) {
   return pieces.flatMap(p => p.text.split(/\s+/).filter(Boolean).map(text => ({ text, final: p.final, key: p.key }))).slice(-limit);
 }
 export function newestWords(source, finals, drafts, pending, limit = 20) {
-  return newest(source, finals, drafts, pending, limit).map(w => w.text).join(' ');
+  return wordText(newest(source, finals, drafts, pending, limit));
 }
 /** One total order for mini line grouping, pending insertion and equal-time placements: finals first, then source/key. */
 export function compareDisplayOrder(a, b) {
@@ -125,7 +131,8 @@ export function miniLog(finals, drafts, pending, gaps = [], chunkBarriers = []) 
 /** Budget from the same newest 20, excluding only pending rows that have a log placement. */
 export function miniPreviewWords(source, finals, drafts, pending, limit = 20, placed = miniPendingRows(finals, drafts, pending)) {
   const inLog = new Set(placed.map(p => p.key));
-  return composePreview(drafts, pending, finals).filter(p => p.source === source && !inLog.has(p.key))
+  const words = composePreview(drafts, pending, finals).filter(p => p.source === source && !inLog.has(p.key))
     .flatMap(p => p.words).sort((a, b) => a.startMs - b.startMs)
-    .flatMap(w => w.text.split(/\s+/).filter(Boolean)).slice(-limit).join(' ');
+    .flatMap(w => w.text.split(/\s+/).filter(Boolean).map(text => ({ text })));
+  return wordText(words.slice(-limit));
 }

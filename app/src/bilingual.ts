@@ -12,19 +12,20 @@ const spelling = (word: Word) => word.text.toLowerCase().replace(/[^a-z0-9]/g, '
 // boundaries: English recognition can turn Mandarin into fluent-looking names.
 function englishSpan(original: SpeechToken[], candidates: SpeechToken[]): SpeechToken[] {
   const first = original[0], last = original.at(-1)!;
-  // A short Mandarin syllable can leak across the estimated boundary on either side.
-  // If both passes agree on a loanword, keep it without adding a spurious article.
   const negation = (t: SpeechToken) => /\b(?:not|no|never)\b|n['’]t\b/i.test(t.text);
-  if (original.length === 1 && candidates.some(t => spelling(t) === spelling(first))
-    && !candidates.some(negation)) return original;
   const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45 || (score(t) < 0.6 && t.t0Ms < first.t0Ms))
     && !negation(t) && spelling(t) !== spelling(anchor);
   while (candidates.length && weakEdge(candidates[0], first)) candidates.shift();
   while (candidates.length && weakEdge(candidates.at(-1)!, last)) candidates.pop();
   if (!candidates.length || candidates.reduce((n, t) => n + score(t), 0) < candidates.length * 0.55) return original;
+  // A Mandarin syllable straddling the start can sound like an article before a loanword.
+  // Agreement on just one word of a longer phrase (e.g. user interface) is not enough.
+  const tail = candidates.at(-1)!;
+  const strayArticle = candidates.length === 2 && candidates[0].t0Ms < first.t0Ms && /^(?:a|an|the)$/.test(spelling(candidates[0]));
+  if (original.length === 1 && (candidates.length === 1 || strayArticle) && spelling(tail) === spelling(first)
+    && !negation(tail)) return original;
   // Do not replace a long phrase with a fragment, or silently alter numeric literals.
   const digits = (words: Word[]) => words.map(w => w.text).join('').replace(/\D/g, '');
-  const tail = candidates.at(-1)!;
   if ((original.some(negation) && !candidates.some(negation))
     || digits(original) !== digits(candidates) || candidates[0].t0Ms > first.t0Ms + 600
     || (tail.t1Ms < last.t1Ms - 600 && tail.t1Ms < last.t0Ms && spelling(tail) !== spelling(last))) return original;

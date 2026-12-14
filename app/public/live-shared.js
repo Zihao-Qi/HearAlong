@@ -2,7 +2,7 @@
 // lines group into paragraphs, and the problem notices' words, so both windows and the transcript say the same thing.
 
 /** A sentence ends only at the end of a line (possibly before closing quotes/brackets). */
-const sentenceEnd = text => /[.?!…][\p{Pe}\p{Pf}"']*$/u.test((text ?? '').trim());
+const sentenceEnd = text => /[.?!…。？！][\p{Pe}\p{Pf}"']*$/u.test((text ?? '').trim());
 
 /** One open paragraph per speaker, keyed by its first line. Only gaps close all speakers;
  * previews/missing chunks close their own speaker (the single open lane in unlabelled meetings). */
