@@ -80,7 +80,7 @@ export function scanInstructions(preset: Board['preset'], labelled = false): str
     '  past the last line, skip it; it will be seen in the next window.',
     '- One item each, in a short neutral sentence (at most 300 characters). Keep conditions and proposals as said ("if X, then Y";',
     '  "proposed"), never turn a question into a finding, and never say who said or owns anything.',
-    '- cites: the NEW line references (S<n>) the item rests on, at most 8; quote: 3-25 words copied exactly from the cited lines (a',
+    '- cites: the NEW line references (S<n>) the item rests on, at most 8; quote: 3-25 words (two Chinese characters count as one word) copied exactly from the cited lines (a',
     '  quote may run over several consecutive lines; cite every line it uses).',
     '- confidence: high only if the item is clearly stated. materials: true only if it can be answered by looking up results,',
     '  numbers, definitions or text in the project\'s files; false if it needs reasoning, new experiments or a person\'s answer.',

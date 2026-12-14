@@ -113,17 +113,18 @@ test('script boundaries are optional spaces, not permission to match part of a L
     assert.equal(notes.needsReview[0].quoteIn, null);
   }
   assert.deepEqual(tokens('值−7.25和1,000个'), ['值', '-', '7.25', '和', '1,000', '个']);
-  assert.equal(words(tokens('𠀀测试I/O')), 5);
-  assert.equal(speechLength('𠀀测试I/O'), 4); // Cadence retains the whitespace-based Latin reading.
+  assert.equal(words(tokens('𠀀测试I/O')), 3.5); // three Han characters count as 1.5 words
+  assert.equal(speechLength('𠀀测试I/O'), 2.5); // Cadence retains the whitespace-based Latin reading.
 });
 
-test('25 Han characters fit, 26 are over the limit, and elision cannot hide a negation', () => {
-  const long = '我们周五完成实验之后再检查结果'.repeat(2);
-  for (const size of [25, 26]) {
+test('50 Han characters (25 words) fit, 51 are over the limit; 5 are under the Board minimum; elision cannot hide a negation', () => {
+  const long = '我们周五完成实验之后再检查结果'.repeat(4);
+  for (const size of [50, 51]) {
     const { board, notes } = check([long], long.slice(0, size));
-    assert.equal(board.kept.length, size === 25 ? 1 : 0);
-    assert.equal(notes.decisions.length, size === 25 ? 1 : 0);
+    assert.equal(board.kept.length, size === 50 ? 1 : 0);
+    assert.equal(notes.decisions.length, size === 50 ? 1 : 0);
   }
+  for (const size of [5, 6]) assert.equal(check([long], long.slice(0, size)).board.kept.length, size === 6 ? 1 : 0, 'a 3-word minimum is 6 characters'); 
   const a = '在本周五之前我们决定', b = '发布这次改进之后的模型';
   for (const gap of ['马上', '不']) {
     const { notes } = check([a + gap + b], `${a}…${b}`);

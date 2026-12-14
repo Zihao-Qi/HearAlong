@@ -2,6 +2,11 @@
 // on script boundaries needs neither a dictionary nor spaces inserted by the ASR.
 const units = /\p{Script=Han}|[^\s\p{Script=Han}]+/gu;
 const word = /[\p{L}\p{N}]/u;
+const han = /^\p{Script=Han}$/u;
+/** Lengths are in English words. One English word carries about as much as 1.5–2 Han characters, so a Han character
+ * counts as half a word: a 3–25-word quote is 6–50 characters, as long a sentence as the English limits allow. */
+export const HAN_PER_WORD = 2;
+const weight = (part: string) => !word.test(part) ? 0 : han.test(part) ? 1 / HAN_PER_WORD : 1;
 export const hasHan = (text: string) => /\p{Script=Han}/u.test(text);
 
 /** Keep runs intact for lexical similarity (e.g. memory's minimum term length). */
@@ -17,7 +22,7 @@ export function tokens(text: string): string[] {
 }
 
 export function words(parts: readonly string[]): number {
-  return parts.filter(t => word.test(t)).length;
+  return parts.reduce((n, t) => n + weight(t), 0);
 }
 
 /** Cadence and titles keep whitespace-delimited Latin words (including I/O or
@@ -32,7 +37,7 @@ export function speechPrefix(text: string, limit: number): string {
   let count = 0, end = 0;
   for (const part of plain.matchAll(units)) {
     if (!word.test(part[0])) continue;
-    if (++count > limit) return plain.slice(0, end);
+    if ((count += weight(part[0])) > limit) return plain.slice(0, end);
     end = part.index + part[0].length;
   }
   return plain;

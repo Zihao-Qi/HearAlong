@@ -81,7 +81,7 @@ test('scan cadence counts unspaced Han and Latin words at the same threshold', a
   assert.equal(calls, 1);
   now += BOARD.everyMs;
   const chunk = await f.store.addPcm(f.meeting.id, 'mic:t', 1, 1000, 16000, Buffer.alloc(64000));
-  const text = '测'.repeat(BOARD.minWords - 1);
+  const text = '测'.repeat(BOARD.minWords * 2 - 1); // two Han characters are one word
   f.store.completeChunk(chunk.id, recognition(text));
   await boards.tick(f.meeting.id, false);
   assert.equal(calls, 1);
