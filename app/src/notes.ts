@@ -186,7 +186,7 @@ export function notesInstructions(labelled = false): string {
     'Rules:',
     '- One claim per item. Keep conditions and uncertainty ("if X does not help, shorten Y" stays conditional). Keep proposals apart from',
     '  decisions, and questions as questions; never turn an open question into a result.',
-    '- Every item cites the lines it comes from ("cites", at most 6) and gives "quotes": 1–3 quotes that support it, each 5–25 words (two Chinese characters count as one word)',
+    '- Every item cites the lines it comes from ("cites", at most 6) and gives "quotes": 1–3 quotes that support it, each 5–25 words',
     '  copied exactly from one place in the transcript (one line or neighbouring lines). "…" may skip words inside a quote',
     '  (each piece at least 10 characters). Use more than one quote only when the support is in different places.',
     '- Do not guess who said something or label speakers ("the advisor said"). Do not attribute results or work to a person unless',
