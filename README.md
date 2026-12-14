@@ -12,7 +12,7 @@ HearAlong is a Mac app for people who mostly listen in meetings and lectures. It
 
 ## What it does
 
-- **Live transcript, on the Mac.** It records the room microphone, or a call in a meeting app such as Zoom or Teams or in a browser. On a call, your microphone is labelled *Me* and the call *Them*. Without headphones, HearAlong removes the call's sound from your microphone, so you can talk over the call; headphones still give the cleanest *Me* text. Grey preview text appears about 2 seconds after the words are spoken (about a second later during a call through speakers) and settles into final text in place. English only for now.
+- **Live transcript, on the Mac.** It records the room microphone, or a call in a meeting app such as Zoom or Teams or in a browser. On a call, your microphone is labelled *Me* and the call *Them*. Without headphones, HearAlong removes the call's sound from your microphone, so you can talk over the call; headphones still give the cleanest *Me* text. Grey preview text appears about 2 seconds after the words are spoken (about a second later during a call through speakers) and settles into final text in place. Apple Speech can transcribe US English or Mandarin Chinese (Simplified). For mixed conversations, try **Mandarin + English · 中英双语** (beta).
 - **Ask about any line.** Select a sentence to have it explained, answered from your project's files, looked up, or worked out as a small calculation, with the sources shown.
 - **A board of questions and decisions** that fills in during the meeting (in On this Mac mode, once you stop).
 - **Notes and plans afterwards.** Each point links to where it came from, and the quotes are checked against the source.
@@ -29,7 +29,7 @@ You need an Apple Silicon Mac with macOS 26 or later. Intel Macs are not support
 curl -fsSL https://github.com/Zihao-Qi/HearAlong/releases/latest/download/install.sh | sh
 ```
 
-The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. In Setup, download the speech model (731 MB) or pick one already on your Mac. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
+The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. In Setup, choose **Other options** or **Change** under Speech model for Apple Speech, compact Parakeet Ultra (632 MB, no Chinese), or a local GGUF file. macOS may download the selected Apple language. English Parakeet Unified (731 MB) is also available. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
 
 For a call, choose the meeting app playing sound, including a browser. On first capture, allow HearAlong in System Settings › Privacy & Security › Screen & System Audio Recording.
 
@@ -65,7 +65,7 @@ Accuracy and latency on a public meeting corpus are in [Benchmarks](docs/benchma
 
 ## Built with
 
-TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, NVIDIA's Parakeet speech model through `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
+TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, Apple Speech, Parakeet Ultra via Core ML, GGUF speech models via `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
 
 I designed HearAlong and made its product decisions; the code was written with AI coding agents under my direction.
 

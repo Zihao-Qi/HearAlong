@@ -10,15 +10,26 @@ Requirements:
 - Node.js ≥ 22.19.0 and npm.
 - Google Chrome for the app. Browser checks and rehearsals require `MEETING_TEST_CHROME` pointing to a disposable Chromium executable; they never default to the user's browser.
 - FFmpeg and ffprobe on PATH only to import audio/video files. Recording and transcription of HearAlong recordings do not need them.
-- A compatible speech model for `transcribe-cpp`. The setup page finds installed models or downloads the English Parakeet model. Supported families are Whisper, Parakeet, buffered Parakeet, Moonshine and Voxtral. Only a streaming model shows a live preview.
+- Speech recognition: Apple Speech, compact Parakeet Ultra via Core ML, or a compatible `transcribe-cpp` GGUF model. Supported GGUF families are Whisper, Parakeet, buffered Parakeet, Moonshine and Voxtral. Only a streaming model shows a live preview.
 - Optional AI: Ollama or LM Studio on this Mac, or explicit consent to cloud models through Pi. A pinned Pi 1.3.0 is included and always used for tool-using tasks. Other commands prefer `MEETING_PI`, then a `pi` on PATH, then the bundled executable, and do not check that an external Pi is 1.3.0. Set `MEETING_PI` to the absolute path of `app/node_modules/.bin/pi` when diagnosing local mode. Accounts and enabled user extensions retain their existing agent-directory configuration. Calculations run JavaScript on HearAlong's bundled Node with bundled mathjs; nothing is installed or downloaded for them. In Cloud mode, web lookups are available when Pi's web-search package is already set up in Pi. HearAlong does not install it; otherwise web-only actions are hidden and Plans/Explore continue without web.
 
 ```sh
 git clone https://github.com/Zihao-Qi/HearAlong.git
 cd HearAlong/app
 npm ci --ignore-scripts
+# Optional native helpers (already included in desktop builds):
+npm run build:apple-speech  # macOS 26+ SDK
+npm run build:ultra         # Swift 6.3+; no model download at build time
 npm start
 ```
+
+In **Settings › This Mac › Setup › Speech model › Change** (or **Other options**), choose Apple Speech for US English, Mandarin Chinese (Simplified), or **Mandarin + English · 中英双语** (beta). macOS may download missing language assets on selection. Changes during recording take effect afterwards. An explicit `MEETING_MODEL_PATH` takes precedence.
+
+Bilingual mode runs both Apple recognizers locally. It uses Mandarin script boundaries and timed English phrases to combine the readings. Because Apple’s partial results lack consistent word times, bilingual previews reprocess the current window about every two seconds; the final pass uses the saved window. This uses more processing power and may miss short switches or misrecognize names. Prefer the single-language modes for monolingual meetings.
+
+**Parakeet Ultra (Core ML)** is optional. **Download & use** fetches the 632 MB compact model from Hugging Face into `models/parakeet-ultra-coreml` under the data directory, verifies SHA-256 checksums and installs it atomically. Closing the picker during download cancels it. No Chinese support. Both native engines run locally and use a second recognition pass for saved lines. To free Ultra storage, switch to another model, quit and remove only that model folder.
+
+[Ultra by Moondream](https://huggingface.co/moondream/parakeet-ultra) is a post-trained [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [converted by FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). HearAlong uses the unmodified standard encoder, decoder, joint and vocabulary with [AnySpeechRecognizer](https://github.com/mattt/AnySpeechRecognizer).
 
 The setup page finds or downloads a speech model, checks optional FFmpeg for imports, and offers optional AI and microphone setup. If meetings exist only in `prototype/data` and `app/data` does not, startup refuses to create a replacement store until you move that folder to `app/data`. The release installer keeps data in Application Support and does not migrate a source checkout.
 

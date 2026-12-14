@@ -39,7 +39,7 @@ const processGroupBoundary = {
   message: 'Only pi-task, server and explorations may import the process-group launcher.',
 };
 const processOwners = [
-  'audio.ts', 'drafts.ts', 'recognizer.ts', 'pdf-text.ts', 'pi-rpc.ts', 'pi-task.ts', 'server.ts',
+  'audio.ts', 'drafts.ts', 'recognizer.ts', 'apple-worker.ts', 'pdf-text.ts', 'pi-rpc.ts', 'pi-task.ts', 'server.ts',
   'memory-files.ts', 'setup/api-keys.ts', 'setup/service.ts', 'setup/pi-models.ts', 'echo-audio.ts', 'echo-worker.ts',
 ].map(file => `src/${file}`);
 

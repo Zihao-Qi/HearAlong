@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { APPLE_BILINGUAL, ULTRA, helper, hasHelper, nativeModels, ultraDirectory, workerKey, type NativeModel } from '../apple-speech.ts';
+import { installUltra, verifyUltra } from './ultra.ts';
 import { SpeechModels, type ScanOptions, type ScanResult } from './speech-models.ts';
 import { checkFfmpeg, type FfmpegResult } from './ffmpeg.ts';
 import { ModelDownload, type DownloadOptions } from './model-download.ts';
@@ -22,9 +25,12 @@ export type SetupOptions = {
   worker?: SwitchOptions;
   scan?: Omit<ScanOptions, 'directory' | 'savedPath'>;
   picker?: () => Promise<string | null>;
+  appleSpeech?: (mode: 'check' | 'install', locale: string) => Promise<void>;
+  ultra?: (mode: 'check' | 'install', signal: AbortSignal) => Promise<void>;
   ffmpeg?: (env: NodeJS.ProcessEnv) => Promise<FfmpegResult>;
   download?: Omit<DownloadOptions, 'directory' | 'onDone'>;
 };
+
 export function macModelPicker(): Promise<string | null> {
   return new Promise((resolve, reject) => {
     execFile('osascript', ['-e', 'POSIX path of (choose file with prompt "Choose a speech model (GGUF)")'], { timeout: 10 * 60_000, maxBuffer: 16_384 }, (error, stdout, stderr) => {
@@ -63,6 +69,30 @@ export class SpeechSetup {
   private closed = false;
   private closing?: Promise<void>;
   private picking = false;
+  private preparing?: AbortController;
+  get preparingSpeech() { return Boolean(this.preparing); }
+  private offered(model: NativeModel) {
+    return Boolean(model.id === ULTRA ? this.options.ultra : this.options.appleSpeech) || hasHelper(model);
+  }
+  private async prepare(model: NativeModel, mode: 'check' | 'install', signal: AbortSignal) {
+    if (model.id === ULTRA) {
+      if (this.options.ultra) return this.options.ultra(mode, signal);
+      if (mode === 'install') return installUltra(this.directory, signal);
+      if (!await verifyUltra(this.directory)) throw new Error('The compact Ultra model is missing or damaged.');
+      return;
+    }
+    // Install sequentially: macOS manages the shared speech asset inventory.
+    for (const locale of model.locales) {
+      signal.throwIfAborted();
+      if (this.options.appleSpeech) { await this.options.appleSpeech(mode, locale); continue; }
+      await new Promise<void>((resolve, reject) => {
+        execFile(helper(model), [locale, mode], { signal, timeout: mode === 'check' ? 10_000 : 300_000 }, (error, _stdout, stderr) => {
+          if (error) reject(new Error(stderr.trim() || `Could not prepare ${model.name}. Check macOS speech assets.`));
+          else resolve();
+        });
+      });
+    }
+  }
   readonly directory: string;
   readonly settings: () => SetupSettings;
   readonly save: (change: Partial<SetupSettings>) => Promise<void>;
@@ -80,7 +110,7 @@ export class SpeechSetup {
     this.runningPath = this.scan.config.available ? this.scan.config.path : null;
     this.runningStreaming = this.scan.config.streaming;
     this.runningConfig = { ...this.scan.config };
-    this.runningChoice = this.settings().speechModelPath === null ? null : this.runningPath;
+    this.runningChoice = this.settings().speechModelPath;
     this.workerDecoders = this.decoderPaths();
   }
   /** Serialize saves and their rechecks; decide what to save only when the step starts. */
@@ -206,7 +236,17 @@ export class SpeechSetup {
     const env = { ...process.env, ...this.userDecoders };
     // Drain both checks even on failure, so a queued pass cannot overlap either one.
     const [scanned, checked] = await Promise.allSettled([
-      Promise.resolve().then(() => this.scanner.scan({ ...this.options.scan, directory: this.directory, savedPath })),
+      Promise.resolve().then(async () => {
+        const native = nativeModels.find(m => m.id === savedPath);
+        const scan = await this.scanner.scan({ ...this.options.scan, directory: this.directory, savedPath: native ? null : savedPath });
+        if (!native || scan.config.source === 'MEETING_MODEL_PATH') return scan;
+        const ready = this.offered(native) && await this.prepare(native, 'check', AbortSignal.timeout(15_000)).then(() => true, () => false);
+        // Never silently substitute an English GGUF for an explicitly selected language.
+        scan.config = { available: ready, path: ready ? workerKey(native, this.directory) : null, name: native.name,
+          source: native.id === ULTRA ? 'Core ML' : 'macOS', streaming: ready, error: ready ? null : `${native.name} is unavailable.` };
+        if (!ready) scan.missingPath = native.name;
+        return scan;
+      }),
       Promise.resolve().then(() => this.options.ffmpeg ? this.options.ffmpeg(env) : checkFfmpeg({ env })),
     ]);
     // A choice or rollback may have completed while either check was in flight.
@@ -234,6 +274,7 @@ export class SpeechSetup {
   /** Stop pending switches before shutting down recording and queue owners. */
   stopSwitches() {
     this.closed = true;
+    this.preparing?.abort();
     ++this.switchVersion;
     clearTimeout(this.switchTimer);
     this.pending = undefined;
@@ -272,7 +313,15 @@ export class SpeechSetup {
       { id: 'ffmpeg', needed: false, state: this.ffmpeg.found ? 'found' : 'missing', ...(this.ffmpeg.ffmpeg ? { path: this.ffmpeg.ffmpeg } : {}) },
     ] };
   }
-  models() { return { models: this.scan.models.map(model => ({ ...model, inUse: model.files.some(file => file.path === this.runningPath) })), truncated: this.scan.truncated }; }
+  models() {
+    const native = this.scan.config.source === 'MEETING_MODEL_PATH' ? [] : nativeModels.filter(m => this.offered(m)).map(model => ({
+      id: model.id, name: model.name, inUse: this.runningPath === workerKey(model, this.directory) && !this.scan.missingPath,
+      ...(model.id === APPLE_BILINGUAL ? { bilingual: true } : {}),
+      ...(model.id === ULTRA ? { ultra: true, installed: existsSync(ultraDirectory(this.directory)) } : {}),
+    }));
+    return { models: this.scan.models.map(model => ({ ...model, inUse: model.files.some(file => file.path === this.runningPath) })),
+      truncated: this.scan.truncated, ...(native.length ? { native } : {}) };
+  }
   private async choose(path: string) {
     this.intent = { seq: ++this.intentSeq, kind: 'path', path };
     // Pause outside the mutation queue: the job may itself be waiting for its queued onDone step.
@@ -280,8 +329,23 @@ export class SpeechSetup {
     await this.applyIntent(true);
     return this.status();
   }
-  async use(id: unknown) {
+  async use(id: unknown, download = false, disconnected?: AbortSignal) {
     if (typeof id !== 'string') throw new Error('Give the id of a speech model.');
+    const native = nativeModels.find(m => m.id === id);
+    if (native) {
+      if (!this.offered(native) || this.scan.config.source === 'MEETING_MODEL_PATH') throw new Error(`${native.name} is not available in this configuration.`);
+      if (this.closed) return { cancelled: true };
+      this.preparing?.abort();
+      const seq = ++this.intentSeq, controller = this.preparing = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000), ...(disconnected ? [disconnected] : [])]);
+      try {
+        // A missing Ultra bundle never becomes a background download on startup or ordinary use.
+        await this.prepare(native, native.id === ULTRA && !download ? 'check' : 'install', signal);
+        signal.throwIfAborted();
+        if (this.closed || seq !== this.intentSeq) return { cancelled: true };
+        return this.choose(native.id);
+      } finally { if (this.preparing === controller) this.preparing = undefined; }
+    }
     const model = this.scan.models.find(m => m.id === id);
     if (!model) throw new Error('That speech model is no longer in the list. Check again.');
     await this.scanner.inspect(model.chosenFile.path);
