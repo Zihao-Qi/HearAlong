@@ -64,6 +64,7 @@ test('merging is conservative: opposite meanings, different numbers and differen
   assert.equal(sameItem(card('Store unpainted miniatures separately?'), item('Store unpainted miniatures separately?', 'question', ['z'])), true, 'identical text');
   assert.equal(sameItem(card('我们不要 release the model on Friday'), item('我们要 release the model on Friday')), false);
   assert.equal(sameItem(card('周五完成experiment'), item('周五完成 experiment')), true);
+  assert.equal(sameItem(card('周五完成实验。'), item('周五完成实验')), true);
   assert.equal(sameItem(card('Store unpainted miniatures separately?'), item('Store painted miniatures separately?')), false, 'opposite meaning from a negative prefix');
   assert.equal(sameItem(card('Pack 42 dice in each carry case.', 'decision'), item('Pack 63 dice in each carry case.', 'decision')), false, 'different numbers');
   assert.equal(sameItem(card('Put the wooden tokens in the blue cabinet.', 'decision'), item('Leave the card sleeves on the trolley.', 'decision')), false, 'two directions in one segment');

@@ -80,6 +80,23 @@ test('the answer is split from its metadata even after a Python code fence', () 
   assert.match(parseAnswer('x\n<<<META\n{bad json\nMETA>>>').error!, /not valid JSON/);
 });
 
+test('action citations require three words of Han or mixed evidence on every source', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const text = '这是我们的新方案。再比较API模型。 Check this result. x+y';
+  await writeFile(join(f.materials, 'sample.txt'), text);
+  const url = 'https://example.org/sample';
+  const line = { id: 'one', text, originalText: text, revision: 1, selected: true, startMs: 0, endMs: 5000 };
+  for (const [quote, found] of [['我们的', false], ['我们的新方', false], ['比较API', false], ['我们的新方案', true],
+    ['比较API模型', true], ['Check this', false], ['Check this result', true], ['x+y', true]] as const) {
+    const expected = found ? 'quote found' : 'quote not found';
+    const file = await checkFileSource({ id: 1, rootId: 'R1', path: 'sample.txt', lines: '1', quote }, f.roots);
+    const web = checkWebSource({ id: 2, url, quote }, { pages: { [url]: { text } } });
+    const transcript = checkTranscriptSource({ id: 3, time: '0:00', quote }, [line]);
+    assert.deepEqual([file.status, web.status, transcript.status], [expected, expected, expected], quote);
+  }
+});
+
 test('file citations: inside the root, real lines, quote found; traversal and symlinks rejected', async () => {
   const f = await fixture();
   try {

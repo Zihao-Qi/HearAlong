@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MeetingStore } from './store.ts';
 import { clock, type NoteItem, type NotesRecord, type NotesRunner } from './notes.ts';
-import { lexicalTokens, tokens } from './transcript-words.ts';
+import { lexicalTokens, mandarinMarks, tokens } from './transcript-words.ts';
 import { extractJson } from './pi-task.ts';
 import { RATE_LIMIT, type Cooldowns } from './quota.ts';
 import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item, type ItemType, type Memory, type Source, type Status } from './memory.ts';
@@ -46,9 +46,10 @@ function protectedMarks(text: string) {
   const marks = new Set<string>(words.filter(w => /^\d+(?:[.,]\d+)?%?$/.test(w)));
   // A sign or a comparison is part of the number: "−10" is not "+10", "< 5" is not "5".
   for (const m of text.matchAll(/(?<![\w.])([+\-−±]|<=|>=|≤|≥|<|>)\s?(\d+(?:[.,]\d+)?)/g)) marks.add(`${m[1] === '−' ? '-' : m[1]}${m[2]}`);
-  if (words.some(w => /^(?:not|no|never|without|none|cannot)$/.test(w) || /n't$/.test(w))) marks.add('<negation>');
+  const { negation, condition } = mandarinMarks(text);
+  if (negation || words.some(w => /^(?:not|no|never|without|none|cannot)$/.test(w) || /n't$/.test(w))) marks.add('<negation>');
   // "whether" introduces a question ("ask whether…"), not a condition.
-  if (words.some(w => /^(?:if|unless|except|provided)$/.test(w))) marks.add('<condition>');
+  if (condition || words.some(w => /^(?:if|unless|except|provided)$/.test(w))) marks.add('<condition>');
   if (words.some(w => /^(?:maybe|might|perhaps|proposed|propose|suggest|suggested|consider|tentatively|possibly)$/.test(w))) marks.add('<hedge>');
   return marks;
 }

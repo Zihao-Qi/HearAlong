@@ -7,7 +7,8 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writ
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkCompleted, runPiTask, taskModel, toolResultOf, type TaskModel, type PiTaskResult, type ToolResult } from './pi-task.ts';
-import { clock, contains, mergeGaps, takeSnapshot, tokens, type Gap } from './notes.ts';
+import { clock, contains, mergeGaps, takeSnapshot, type Gap } from './notes.ts';
+import { hasHan, tokens, words } from './transcript-words.ts';
 import type { MeetingStore } from './store.ts';
 import type { Glossary } from './correction.ts';
 import type { Material } from './materials.ts';
@@ -342,11 +343,12 @@ export async function checkFileSource(source: any, roots: Material[], maxLines =
   // A PDF quote may have several readings (a wrapped word read joined or hyphenated); the first is the shortest.
   const readings = pdfRead ? quoteReadings(String(source?.quote ?? '')) : null;
   const quote = readings ? readings[0] : tokens(String(source?.quote ?? ''));
+  const usable = usableQuote(quote);
   // The smallest span of lines inside one cited range (±3 lines) that contains the quote.
   let matched: [number, number] | null = null;
   for (const [a0, b0] of ranges) {
     const lo = Math.max(1, a0 - 3), hi = Math.min(fileLines.length, b0 + 3);
-    if (matched || quote.length < 3) continue;
+    if (matched || !usable) continue;
     if (pdfRead) {
       // One token stream over the window, so a quote's place (and page) is where its first and last words really are.
       const span = pdfQuoteSpan(fileLines, new Set(pdfRead.generated), lo, hi, readings!);
@@ -370,8 +372,13 @@ export async function checkFileSource(source: any, roots: Material[], maxLines =
   const pages = pageFrom === null ? undefined : pageTo !== null && pageTo !== pageFrom ? `${pageFrom}-${pageTo}` : `${pageFrom}`;
   return {
     ...base, ...(pages ? { pages, label: `${base.label} (p. ${pages})` } : {}), from, to, ranges: ranges.map(([a, b]) => a === b ? `${a}` : `${a}-${b}`).join(', '), excerpt: fileLines.slice(showFrom - 1, excerptTo).join('\n'), excerptFrom: showFrom, excerptTo, matchedFrom: matched?.[0], matchedTo: matched?.[1], fileHash, citedText,
-    status: matched ? 'quote found' : 'quote not found', detail: quote.length < 3 ? 'no usable quote' : undefined,
+    status: matched ? 'quote found' : 'quote not found', detail: usable ? undefined : 'no usable quote',
   };
+}
+
+/** Count Han and mixed quotes in words. Keep the legacy three-token gate for non-Han evidence (e.g. x+y). */
+function usableQuote(quote: string[]) {
+  return (quote.some(hasHan) ? words(quote) : quote.length) >= 3;
 }
 
 const normUrl = (url: string) => {
@@ -440,7 +447,7 @@ export function checkWebSource(source: any, evidence: WebEvidence): SourceCheck 
   if (!page) return base;
   base.inherited = Boolean(page.inherited) || undefined;
   const quote = tokens(String(source?.quote ?? ''));
-  const has = (text: string | undefined) => quote.length >= 3 && text !== undefined && contains(tokens(text), quote);
+  const has = (text: string | undefined) => usableQuote(quote) && text !== undefined && contains(tokens(text), quote);
   if (page.text !== undefined) return has(page.text) ? { ...base, status: 'quote found', excerpt: around(page.text, String(source.quote)) } : { ...base, status: 'quote not found' };
   if (page.failed) return { ...base, status: 'fetch failed' };
   return has(page.snippets) ? { ...base, status: 'quote in search snippet', excerpt: around(page.snippets!, String(source.quote)) } : { ...base, status: 'seen in search only' };
@@ -493,7 +500,7 @@ export function checkTranscriptSource(source: any, lines: ContextLine[]): Source
   const time = String(source?.time ?? '');
   const base: SourceCheck = { id: Number(source?.id), type: 'transcript', label: `Transcript [${time}]`, status: 'quote not found' };
   const quote = tokens(String(source?.quote ?? ''));
-  if (quote.length < 3) return { ...base, detail: 'no usable quote' };
+  if (!usableQuote(quote)) return { ...base, detail: 'no usable quote' };
   const m = /^(?:(\d+):)?(\d{1,2}):(\d{2})/.exec(time.replace(/^Transcript\s*/i, '').replace(/^\[/, '').trim()); // "17:42" or "17:42–17:48": the start counts
   const statedMs = m ? ((Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 : null;
   const candidates: { lines: ContextLine[]; text: string; heard: boolean }[] = [];

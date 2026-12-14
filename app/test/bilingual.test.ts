@@ -1,12 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bilingualTokens, type SpeechToken } from '../src/bilingual.ts';
-import { composePreview, miniPreviewWords, timedWords } from '../public/preview-composition.js';
+import { composePreview, miniPreviewWords, timedWords, wordText } from '../public/preview-composition.js';
 import { active, pending, source } from './fixtures/m9a-handoff.ts';
 import { buildSegments } from '../src/segments.ts';
 
 const t = (text: string, t0Ms: number, t1Ms: number, confidence = 0.95): SpeechToken => ({ text, t0Ms, t1Ms, confidence });
 const text = (tokens: SpeechToken[]) => tokens.map(token => token.text).join('').trim();
+
+test('preview and saved sentences keep CJK punctuation tight without changing English spacing', () => {
+  for (const [parts, expected] of [
+    [['明天', '，', 'API', '上线'], '明天，API 上线'], [['模型', 'A', '、', 'B', '对比'], '模型 A、B 对比'],
+    [['样本', '：', '40', '个'], '样本：40 个'], [['他说', '“', '可以', '”', '吧'], '他说“可以”吧'],
+    [['看', '《', '论文', '》', '说'], '看《论文》说'], [['看', '「', '模型', '」', '（', '新版', '）'], '看「模型」（新版）'],
+    [['温度', '-5', '度'], '温度 -5 度'], [['请读', ' She', ' said', ' “yes”', ' today.'], '请读 She said “yes” today.'],
+    [['She', ' said', ' “yes”', ' today.'], 'She said “yes” today.'], [['Compare', ' x', '-', 'y', ' now.'], 'Compare x-y now.'],
+  ] as const) {
+    const timed = timedWords(parts.map((p, i) => t(p, i * 100, i * 100 + 100)));
+    assert.equal(wordText(timed), expected);
+    const words = timed.map(w => ({ text: w.text, t0Ms: w.startMs, t1Ms: w.endMs }));
+    assert.equal(buildSegments(2000, { text: expected, words })[0].text, expected);
+  }
+});
+
+test('a replay starting on an opening mark or signed number neither repeats the mark nor hides the prior word', () => {
+  for (const [before, after] of [['大约', ['（测试）']], ['讨论', ['“', '实验', '”']], ['温度', ['-5', '度']], ['结果', ['−', '12']]] as const) {
+    const suffix = after.map((p, i) => t(p, i * 600, i * 600 + 600));
+    const words = timedWords([t(before, 17500, 18000), ...suffix.map(s => t(s.text, s.t0Ms + 18000, s.t1Ms + 18000))]);
+    const old = pending('c', 0, 18, words), next = { ...active(18, 20), words: timedWords(suffix, 18000) };
+    assert.deepEqual(composePreview([next], [old]).map(r => r.text), [before, wordText(next.words)], before);
+    assert.deepEqual(words[0], { text: before, startMs: 17500, endMs: 18000 });
+    assert.equal(next.words.map(w => w.text).join(''), after.join(''));
+  }
+});
+
+test('bilingual: discard weak right-edge leakage but not an aligned word or negation', () => {
+  const zh = [t('请看', 0, 500), t(' project', 500, 1200), t('的', 1200, 1500)];
+  const merge = (tail: SpeechToken) => text(bilingualTokens(zh, [t('project', 500, 1000), tail]));
+  assert.equal(merge(t('the', 1000, 1380, 0.55)), '请看 project 的');
+  assert.equal(merge(t('plan', 1000, 1200, 0.55)), '请看 project plan 的');
+  assert.equal(merge(t('not', 1000, 1380, 0.55)), '请看 project not 的');
+});
+
+test('bilingual: a stray leading article is not kept before an agreed negation', () => {
+  const zh = [t('请说', 0, 500), t(' no', 500, 1200), t('吧', 1200, 1500)];
+  const en = [t('the', 450, 650), t('no', 650, 1200)];
+  assert.equal(text(bilingualTokens(zh, en)), '请说 no 吧');
+  assert.deepEqual(bilingualTokens([], en), en);
+});
 
 test('bilingual: replace the English phrase, not Mandarin on either side', () => {
   const zh = [t('请看', 0, 400), t(' useranterface', 400, 1500), t('然后更新', 1500, 2500), t(' documentation', 2500, 3300), t(' 。', 3300, 3400)];

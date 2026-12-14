@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanWindow, validateItems } from '../src/board.ts';
 import { assignsTo, CARD_SECTION, sourcesFor, validateNotes, type NotesRecord, type Snapshot } from '../src/notes.ts';
-import { overlap, proposalInput, sourcesFromNotes } from '../src/proposals.ts';
+import { lostMarks, overlap, proposalInput, sourcesFromNotes } from '../src/proposals.ts';
 import { rolesFor } from '../src/speakers.ts';
 import { buildPlanInput } from '../src/plans/input.ts';
 import { speechLength, tokens, words } from '../src/transcript-words.ts';
@@ -90,6 +90,58 @@ for (const language of ['en', 'zh', 'mixed'] as const) {
     assert.equal(notes.needsReview[0].quoteIn, null);
   });
 }
+
+test('sentence punctuation does not break a Mandarin quote or change an English number', () => {
+  for (const [line, quote] of [
+    ['我们决定周五完成这个实验', '我们决定周五完成这个实验。'],
+    ['我们比较了基线、新模型和旧版本。', '我们比较了基线，新模型和旧版本'],
+    ['我们决定周五完成实验。下周一发布模型。', '我们决定周五完成实验，下周一发布模型'],
+    ['We ordered 1,000 samples at 3.25 each.', 'We ordered 1,000 samples at 3.25 each'],
+  ]) {
+    const { board, notes } = check([line], quote);
+    assert.equal(board.kept.length, 1, quote);
+    assert.equal(notes.decisions.length, 1, quote);
+  }
+  assert.notDeepEqual(tokens('3.25 and 1,000'), tokens('3 25 and 1 000'));
+});
+
+test('full-width separators split names, terms and numbers before normalization', () => {
+  for (const mark of ['，', '；', '：', '、', '。']) {
+    const { board, notes } = check([`我们比较了API${mark}SQL和Redis的性能表现。`], 'SQL和Redis的性能表现。');
+    assert.equal(board.kept.length, 1, mark);
+    assert.equal(notes.decisions.length, 1, mark);
+    assert.equal(assignsTo(`明天${mark}Lin will send the budget.`, 'Lin'), true, mark);
+    assert.equal(speechLength(`API${mark}SQL`), 2, mark);
+  }
+  assert.deepEqual(tokens('第3，4周'), ['第', '3', '4', '周']);
+  assert.deepEqual(tokens('第3,4周'), ['第', '3,4', '周']);
+  assert.deepEqual(tokens("don't change 1,000.25"), ["don't", 'change', '1,000.25']);
+});
+
+const markers = { negation: ['不', '别', '別', '没', '沒', '无', '無'], condition: ['如果', '要是', '只要', '万一', '萬一', '否则', '否則', '除非'] };
+test('a Mandarin condition or negation cannot be elided from a decision', () => {
+  const a = '在本周五之前我们决定', b = '发布这次改进之后的模型';
+  for (const gap of Object.values(markers).flat()) {
+    assert.equal(check([a + gap + b], `${a}…${b}`).notes.decisions.length, 0, gap);
+  }
+  assert.equal(check([a + '今天' + b], `${a}…${b}`).notes.decisions.length, 1);
+});
+
+test('a mixed owner sentence cannot certify a negated or conditional assignment', () => {
+  for (const gap of [...Object.values(markers).flat(), '如果下雨', '我没说']) {
+    assert.equal(assignsTo(`${gap} Lin will send the budget.`, 'Lin'), false, gap);
+  }
+  assert.equal(assignsTo('Lin will send the budget.', 'Lin'), true);
+  assert.equal(assignsTo('If approved, Lin will send the budget.', 'Lin'), false);
+});
+
+test('memory proposals flag lost Mandarin negations and conditions, including spaced Han runs', () => {
+  for (const [kind, terms] of Object.entries(markers)) for (const term of terms) {
+    assert.deepEqual(lostMarks(`我们${[...term].join(' ')}发布模型`, '我们发布模型'), [`<${kind}>`], term);
+  }
+  assert.deepEqual(lostMarks('如果错误率超过5%，我们就重新测试。', '错误率超过5%，我们就重新测试。'), ['<condition>']);
+  assert.deepEqual(lostMarks('Do not send it if late', 'Send it'), ['<negation>', '<condition>']);
+});
 
 test('word-level owner and memory comparisons keep Han names and phrases intact', () => {
   assert.equal(assignsTo('王小林 will review the results.', '小林'), false);

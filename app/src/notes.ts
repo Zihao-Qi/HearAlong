@@ -15,7 +15,7 @@ import { ROLE_LABEL, compareSegments, speakerPrefix } from './speakers.ts';
 import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
-import { lexicalTokens, tokens, words } from './transcript-words.ts';
+import { lexicalTokens, mandarinMarks, tokens, words } from './transcript-words.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
 export { tokens };
 
@@ -236,7 +236,8 @@ export function assignsTo(text: string, name: string): boolean {
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
   const line = ` ${lexicalTokens(text).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence.
-  if (/ (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
+  const { negation, condition } = mandarinMarks(line);
+  if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
   if (/n't /.test(line)) return false;
   const person = who.map(escapeRegExp).join(' ');
   const modal = "(?:'ll|(?: (?:also|then|now|just|probably|definitely))? (?:will|is going to|is gonna|should|has to|needs to|must|is to))";
@@ -261,7 +262,10 @@ type QuoteLine = SnapshotSegment & { index: number; corrected: QuoteReading; ori
 type QuoteLocation = { lines: QuoteLine[]; quoteIn: 'corrected' | 'original' };
 type QuoteMatch = (run: QuoteLine[]) => QuoteLocation['quoteIn'] | null;
 // Han characters are separate tokens: a gap must not swallow a negation or condition.
-const unsafeElision = /[不没无未非]|如 果|除 非|假 如|若|(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u;
+function unsafeElision(gap: string) {
+  const { negation, condition } = mandarinMarks(gap);
+  return negation || condition || /(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u.test(gap);
+}
 
 function elidedIn(line: string[], pieces: string[][]): boolean {
   const counts = [0];
@@ -276,7 +280,7 @@ function elidedIn(line: string[], pieces: string[][]): boolean {
       let reachable = !part;
       for (let i = earliest; !reachable && i < ends.length && ends[i] <= start; i++) {
         const gap = ` ${line.slice(ends[i], start).join(' ')} `;
-        reachable = !unsafeElision.test(gap);
+        reachable = !unsafeElision(gap);
       }
       if (reachable) next.push(start + piece.length);
     }
@@ -299,7 +303,7 @@ function joinedQuote(location: QuoteLocation, parts: string[], pieces: string[][
     for (let start = end; start <= line.length - piece.length; start++) {
       if (part && counts[start] - counts[end] > 25) break;
       if (!piece.every((token, i) => line[start + i] === token)) continue;
-      if (part && unsafeElision.test(` ${line.slice(end, start).join(' ')} `)) continue;
+      if (part && unsafeElision(` ${line.slice(end, start).join(' ')} `)) continue;
       const rest = path(part + 1, start + piece.length);
       if (rest) return [start, ...rest];
     }

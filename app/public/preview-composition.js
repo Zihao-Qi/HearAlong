@@ -2,7 +2,11 @@ import { paragraphsOf } from './live-shared.js';
 
 /** Timed Han runs are not space-delimited words. Reassemble them the same way in previews and finals. */
 export function wordText(words) {
-  return words.map(w => w.text).join(' ').replace(/(?<=[\p{Script=Han}，。！？；：、]) (?=\p{Script=Han})/gu, '');
+  const text = words.map(w => w.text).join(' ');
+  // Curly quotes also occur in English, where spaces around a quotation are significant.
+  if (!/[\p{Script=Han}，。！？；：、《》（）「」]/u.test(text)) return text;
+  return text.replace(/(?<=\p{Script=Han}) (?=[\p{Script=Han}“])|(?<=”) (?=\p{Script=Han})/gu, '')
+    .replace(/(?<=[，。！？；：、“《》（）「」]) | (?=[，。！？；：、”《》（）「」])/gu, '');
 }
 
 /** Keep Latin subwords together. Apple times each Han character or phrase separately,
@@ -15,8 +19,9 @@ export function timedWords(tokens, startMs = 0) {
     for (const part of token.text.match(/\s+|\S+/g) ?? []) {
       if (/^\s+$/.test(part)) { if (words.length) words.at(-1).complete = true; continue; }
       let word = words.at(-1);
+      // A sign or opening mark belongs on the new side of a replay cut, not the previous Han word.
       if (!word || word.complete || /^\p{Script=Han}/u.test(part)
-        || (/[\p{Script=Han}，。！？；：、]$/u.test(word.text) && /^[\p{L}\p{N}]/u.test(part))) {
+        || (/(?:[\p{Script=Han}，。！？；：、》）」]|\p{Script=Han}”)$/u.test(word.text) && /^[\p{L}\p{N}“《（「+−±-]/u.test(part))) {
         word = { text: '', startMs: startMs + token.t0Ms, endMs: startMs + token.t1Ms, complete: false };
         words.push(word);
       }
