@@ -227,6 +227,8 @@ export class Boards {
   private boards = new Map<string, Board>();
   private loading = new Map<string, Promise<Board>>();
   private locks = new Map<string, Promise<unknown>>();
+  /** Board changes queued or saving: deleting the meeting waits for them, so none writes its board back afterwards. */
+  private mutating = new Map<string, number>();
   private scanning = new Map<string, Promise<void>>();
   private pendingScan = new Map<string, 'tick' | 'end'>();
   private errors = new Map<string, string>();
@@ -259,7 +261,11 @@ export class Boards {
     if (cached) return Promise.resolve(cached);
     let pending = this.loading.get(meetingId);
     if (!pending) {
-      pending = this.read(meetingId).then(board => { if (!this.boards.has(meetingId)) this.boards.set(meetingId, board); return this.boards.get(meetingId)!; })
+      pending = this.read(meetingId).then(board => {
+        if (!this.exists(meetingId)) return board; // deleted while reading: shown once, never kept
+        if (!this.boards.has(meetingId)) this.boards.set(meetingId, board);
+        return this.boards.get(meetingId)!;
+      })
         .finally(() => this.loading.delete(meetingId));
       this.loading.set(meetingId, pending);
     }
@@ -281,7 +287,11 @@ export class Boards {
     }
     return board;
   }
+  private exists(meetingId: string) { return Boolean(this.options.store.db.prepare('SELECT 1 FROM meetings WHERE id=?').get(meetingId)); }
+  /** Only inside mutate(), which keeps the meeting busy, so it cannot be deleted between this check and the rename. */
   private async save(board: Board) {
+    // A change that began before the meeting was deleted (a request still reading its body, a scan loading) never writes it back.
+    if (!this.exists(board.meetingId)) throw Object.assign(new Error('Meeting not found.'), { status: 404 });
     await mkdir(join(this.options.directory, 'board'), { recursive: true });
     const tmp = `${this.path(board.meetingId)}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(board), { mode: 0o600 });
@@ -289,13 +299,17 @@ export class Boards {
   }
   /** Runs a change on a copy of the latest board, one at a time per meeting; the copy is shown only once saved. */
   private mutate<T>(meetingId: string, change: (board: Board) => T | Promise<T>): Promise<T> {
+    this.mutating.set(meetingId, (this.mutating.get(meetingId) ?? 0) + 1);
     const run = (this.locks.get(meetingId) ?? Promise.resolve()).catch(() => {}).then(async () => {
       const draft: Board = structuredClone(await this.load(meetingId));
       const result = await change(draft);
       draft.version++;
       await this.save(draft);
-      this.boards.set(meetingId, draft);
+      if (this.exists(meetingId)) this.boards.set(meetingId, draft);
       return result;
+    }).finally(() => {
+      const left = (this.mutating.get(meetingId) ?? 1) - 1;
+      if (left) this.mutating.set(meetingId, left); else this.mutating.delete(meetingId);
     });
     this.locks.set(meetingId, run);
     return run;
@@ -339,7 +353,9 @@ export class Boards {
     return run;
   }
   /** A scan running or waiting for this meeting (moves, §8.2). */
-  busy(meetingId: string) { return this.scanning.has(meetingId) || this.pendingScan.has(meetingId); }
+  busy(meetingId: string) { return this.scanning.has(meetingId) || this.pendingScan.has(meetingId) || this.mutating.has(meetingId); }
+  /** A deleted meeting: drop what is held in memory for it. */
+  forget(meetingId: string) { for (const state of [this.boards, this.loading, this.locks, this.errors, this.warnings]) state.delete(meetingId); }
   /** "Scan this meeting": retries skipped stretches too. Refused (409) during a rate-limit pause. */
   async scanAll(meetingId: string) {
     if (this.paused()) throw Object.assign(new Error(`Scanning is paused after a rate-limit error until ${new Date(this.pausedUntil).toLocaleTimeString()}.`), { status: 409 });

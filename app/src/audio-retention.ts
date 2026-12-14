@@ -12,6 +12,7 @@ type Notice = { count: number; bytes: number };
 export class AudioRetention {
   private stopped = false;
   private running: Promise<void> | null = null;
+  private again = false;
   private timer?: NodeJS.Timeout;
   notice: Notice | null = null;
   private store: MeetingStore;
@@ -75,8 +76,10 @@ export class AudioRetention {
   run(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     return this.running ??= this.sweep().catch(error => this.options.log?.(`Audio retention: ${(error as Error).message}`))
-      .finally(() => { this.running = null; });
+      .finally(() => { this.running = null; if (this.again) { this.again = false; this.runInBackground(); } });
   }
+  /** A meeting was deleted: sweep again, also when a sweep is running (it may have counted that meeting already). */
+  meetingDeleted() { if (this.running) this.again = true; else this.runInBackground(); }
   private async folder(id: string): Promise<string | null> {
     if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(id)) return null;
     const root = join(this.store.directory, 'audio'), path = join(root, id);
@@ -94,7 +97,7 @@ export class AudioRetention {
     const path = await this.folder(id);
     if (!path) return { count: 0, bytes: 0, newest: 0 };
     let count = 0, bytes = 0, newest = 0;
-    for (const name of await readdir(path)) {
+    for (const name of await this.names(path)) {
       const s = await lstat(join(path, name)).catch(() => null);
       if ((generation === undefined ? name.endsWith('.f32') : this.inGeneration(name, generation)) && s?.isFile()) {
         count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs);
@@ -102,10 +105,15 @@ export class AudioRetention {
     }
     return { count, bytes, newest };
   }
+  /** A folder's names; none once the meeting was deleted meanwhile (its folder goes with it). */
+  private async names(path: string) {
+    try { return await readdir(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  }
   private async erase(id: string, generation: number) {
     const path = await this.folder(id);
     if (!path || this.stopped) return;
-    const names = (await readdir(path)).filter(name => this.inGeneration(name, generation));
+    const names = (await this.names(path)).filter(name => this.inGeneration(name, generation));
     if (this.options.removeFiles) { await this.options.removeFiles(path, names); return; }
     // Only this removed generation's top-level raw audio. New recordings and unexpected files stay untouched.
     for (const name of names) {
@@ -134,15 +142,19 @@ export class AudioRetention {
       await this.erase(removal.meetingId, removal.generation);
     }
     if (this.stopped) return;
-    for (const meeting of this.store.meetings()) {
-      let m: Meeting = meeting;
+    for (const listed of this.store.meetings()) {
       if (this.stopped) return;
+      const meeting = this.current(listed.id); // the list was taken before earlier meetings' awaits
+      if (!meeting) continue;
+      let m: Meeting = meeting;
       // Committed removals above are finished even if the setting is now Always or a new generation records.
       if (m.audioRemovedAt !== null || m.audioEmpty || m.audioKept || !this.ready(m)) continue;
       const generation = m.audioGeneration, rows = this.audioRowCount(m.id);
       const owned = await this.files(m.id); // Ownership is independent of transcript rows and covers every generation, never imports.
       if (this.stopped) return;
-      m = this.store.meeting(m.id);
+      const current = this.current(m.id);
+      if (!current) continue; // deleted meanwhile
+      m = current;
       if (!this.ready(m) || m.audioGeneration !== generation || this.audioRowCount(m.id) !== rows) continue;
       if (!owned.count) {
         this.store.db.prepare('UPDATE meetings SET audioEmpty=1 WHERE id=?').run(m.id);
@@ -153,7 +165,8 @@ export class AudioRetention {
         // Legacy startMs is a position within the audio, not a wall-clock timestamp (meetings can be resumed days later).
         if (!done) done = (await this.files(m.id, m.audioGeneration)).newest;
         if (this.stopped) return;
-        if (!this.ready(this.store.meeting(m.id))) continue;
+        const again = this.current(m.id);
+        if (!again || !this.ready(again)) continue;
         if (!done) continue;
         done = Math.max(done, this.latestTime(m.id)); // capture/transcription may have finished during the file scan
         // A new meeting interrupted without an explicit Stop starts conservatively at recovery.
@@ -165,12 +178,14 @@ export class AudioRetention {
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
       if (m.audioLegacy && !this.decision()) {
         const size = await this.files(m.id, m.audioGeneration);
-        if (size.bytes) { count++; bytes += size.bytes; }
+        if (size.bytes && this.current(m.id)) { count++; bytes += size.bytes; } // not one deleted during the scan
         continue;
       }
       // Revalidate after any async work; the mark and path clearing are one synchronous durable transaction.
       if (this.stopped) return;
-      m = this.store.meeting(m.id);
+      const latest = this.current(m.id);
+      if (!latest) continue;
+      m = latest;
       if (!this.ready(m) || m.audioKept || m.audioDoneAt === null || this.now() < m.audioDoneAt + AUDIO_RETENTION[this.options.setting()]) continue;
       this.store.db.exec('BEGIN IMMEDIATE');
       try {
@@ -186,6 +201,8 @@ export class AudioRetention {
     }
     if (!this.stopped) { this.notice = !this.decision() && count ? { count, bytes } : null; this.observe(); }
   }
+  /** The meeting as saved now, or undefined once it has been deleted (the sweep awaits file scans in between). */
+  private current(id: string): Meeting | undefined { try { return this.store.meeting(id); } catch { return undefined; } }
   /** Does not await filesystem work. In-flight deletions never access the closed store. */
   close() { this.stopped = true; clearTimeout(this.timer); }
 }

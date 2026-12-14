@@ -149,6 +149,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'sidebar-fixes': 20, // added later: about 15 s locally, not yet a CI mean
   'item-links': 50, // added later: about 25 s locally (cards, checklist), not yet a CI mean
   'ai-picks': 15, // added later: about 8 s locally, not yet a CI mean
+  'delete-meeting': 30, // added later: about 18 s locally (two held 6 s deletions), not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
 export const expectedSeconds = (name: string) => Object.hasOwn(EXPECTED_SECONDS, name) ? EXPECTED_SECONDS[name] : DEFAULT_SECONDS;
@@ -205,6 +206,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['listen', check('listen-check', join(out, 'listen'))],
     ['transcript-resize', check('transcript-resize-check', join(out, 'transcript-resize'))],
     ['sidebar-fixes', check('sidebar-fixes-check', join(out, 'sidebar-fixes'))],
+    ['delete-meeting', check('delete-meeting-check', join(out, 'delete-meeting'))],
     ['echo-page', check('echo-page-check', join(out, 'echo-page'))],
     ['browser-smoke', check('browser-smoke', join(out, 'browser-smoke'))],
     ['mini-check', check('mini-check', audio, audio, join(out, 'mini'))],

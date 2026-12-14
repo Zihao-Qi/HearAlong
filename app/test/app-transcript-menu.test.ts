@@ -46,7 +46,7 @@ test('meeting transcript downloads have current hrefs, exact order, download sem
   const key = (key: string) => f.$('meeting-menu').listeners.keydown(event(key));
   for (const id of ['rename-meeting', 'open-replay', ...ids]) { key('ArrowDown'); assert.equal(f.doc.activeElement, f.$(id)); }
   key('Home'); assert.equal(f.doc.activeElement, f.$('new-meeting'));
-  key('End'); assert.equal(f.doc.activeElement, f.$('move-meeting'));
+  key('End'); assert.equal(f.doc.activeElement, f.$('delete-meeting'));
   f.update('renamed-meeting');
   assert.equal(f.$('meeting-export-plain').href, '/api/meetings/renamed-meeting/transcript.txt');
   f.update(null);

@@ -206,7 +206,8 @@ export function inspectMeetingDeletion(store: DeletionStore, id: string, now = D
     const replay = JSON.parse(meeting.replay);
     if (Math.max(0, (now - replay.startedAt) * replay.speed) < replay.durationMs) throw fail(409, `Cannot delete meeting ${id}: replay is still playing.`);
   }
-  if (store.db.prepare("SELECT 1 FROM chunks WHERE meetingId=? AND status <> 'completed'").get(id)) throw fail(409, `Cannot delete meeting ${id}: chunks are not completed.`);
+  // Failed and cancelled pieces are final (a meeting whose transcription failed must stay deletable); queued or running ones wait.
+  if (store.db.prepare("SELECT 1 FROM chunks WHERE meetingId=? AND status IN ('queued','running')").get(id)) throw fail(409, `Cannot delete meeting ${id}: transcription is still running.`);
   const paths = new Set(['audio', 'plans', 'actions', 'explorations', 'sessions'].map(p => `${p}/${id}`));
   for (const p of [`board/${id}.json`, `board/${id}.job.json`, `notes/${id}.json`, `notes/${id}.job.json`, `glossaries/${id}.json`, `glossaries.migrated/${id}.json`,
     `scratch/${id}`, `scratch/board/${id}`, `scratch/notes/${id}`, `scratch/explore/${id}`, `scratch/memory/${id}`, `scratch/memory-snapshots/${id}`,

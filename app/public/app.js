@@ -18,6 +18,7 @@ const store = {
 let meetingId = store.get('meeting-id') || null;
 let status;
 let detail;
+let deletingMeeting = null; // the meeting "Delete meeting" is deleting right now
 let capture;
 let captureEndedAt = 0; // when this page's last recording ended (performance.now(), immune to clock changes): an older snapshot predates its last audio
 let lastSnapshot;
@@ -416,7 +417,8 @@ async function refreshStatus() {
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
     // Only a snapshot requested after the current selection may say that meeting no longer exists.
-    if (generation === selectionGeneration && !capture && !requestingMic && !status.meetings.some(m => m.id === meetingId)) selectMeeting(status.meetings[0]?.id ?? null);
+    // While "Delete meeting" runs, that click picks the next meeting itself (its neighbour, not the newest overall).
+    if (generation === selectionGeneration && !capture && !requestingMic && !deletingMeeting && !status.meetings.some(m => m.id === meetingId)) selectMeeting(status.meetings[0]?.id ?? null);
     renderMeetingMenu();
     const ai = fresh.ai;
     $('settings-ai-change').hidden = !!ai?.forcedOff;
@@ -435,7 +437,7 @@ async function refreshStatus() {
 }
 
 async function refreshDetail() {
-  if (!meetingId) { detail = undefined; return; }
+  if (!meetingId) { clearDetail(); return; }
   const requested = meetingId;
   try {
     const data = await api(`/api/meetings/${requested}`);
@@ -455,6 +457,7 @@ async function refreshDetail() {
       if (plansView?.data) void plansView.refresh();
     }
     renderMeetingChip();
+    renderSettingsHeader();
     renderStatusDot();
     renderChecklist();
     $('query').closest('.row').hidden = !data.materials.length;
@@ -479,6 +482,20 @@ async function refreshDetail() {
       return row;
     }));
   } catch { /* status polling reports connection problems */ }
+}
+
+/** No meeting is shown (the last one was deleted, here or elsewhere): nothing of the previous meeting stays in the panels. */
+function clearDetail() {
+  detail = undefined;
+  setProject(null);
+  renderMeetingChip();
+  renderLive(null); // no replay chip, no glossary status of the previous meeting
+  $('materials').replaceChildren();
+  $('query').closest('.row').hidden = true;
+  $('search-results').hidden = true;
+  $('material-scope').hidden = true;
+  $('jobs').replaceChildren();
+  renderSettingsHeader();
 }
 
 function updateTranscriptDownloads(id) {
@@ -616,6 +633,9 @@ function controls() {
   $('new-meeting').disabled = locked;
   $('open-replay').disabled = locked;
   $('rename-meeting').disabled = busy || !meetingId;
+  // Deleting waits for this page's recording to stop; the server refuses while other work for the meeting runs.
+  $('delete-meeting').disabled = locked || !meetingId;
+  $('delete-meeting-note').hidden = !capture;
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
   for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
@@ -2352,14 +2372,20 @@ function showSettingsSection(name) {
     button.tabIndex = button.dataset.section === name ? 0 : -1; // Tab goes to the section; arrows move between sections
   }
   store.set('settings-section', name);
-  // Which scope the section is about: the project (project, and its materials and glossary), this meeting, or this Mac.
-  const title = status?.meetings.find(m => m.id === meetingId)?.title;
-  const project = projectView.project;
-  $('settings-meeting').textContent = name === 'project' ? (project ? `This project: ${project.name}` : `This meeting: ${title ?? ''}`)
-    : ['materials', 'glossary'].includes(name) && project ? `This project: ${project.name}`
-    : ['materials', 'glossary', 'export'].includes(name) && title ? `This meeting: ${title}` : 'This Mac';
+  settingsSection = name;
+  renderSettingsHeader();
   if (name === 'microphone') void listMicrophones();
   if (name === 'project') renderPlanSetting();
+}
+/** Which scope the section is about: the project (project, and its materials and glossary), this meeting, or this Mac. Also
+ * after the shown meeting changes under an open Settings (deleted in another window). */
+let settingsSection = null; // the section this window shows (the saved one is shared by every window)
+function renderSettingsHeader(name = settingsSection) {
+  const title = status?.meetings.find(m => m.id === meetingId)?.title;
+  const project = projectView.project;
+  $('settings-meeting').textContent = name === 'project' ? (project ? `This project: ${project.name}` : title ? `This meeting: ${title}` : 'This Mac')
+    : ['materials', 'glossary'].includes(name) && project ? `This project: ${project.name}`
+    : ['materials', 'glossary', 'export'].includes(name) && title ? `This meeting: ${title}` : 'This Mac';
 }
 let settingsReturnFocus = null;
 function openSettings(name, returnFocus = null) {
@@ -4789,6 +4815,86 @@ $('project-dialog-go').onclick = async () => {
     await refreshStatus();
     await refreshDetail();
   } catch (e) { error.textContent = e.message; error.hidden = false; }
+};
+// "Delete this meeting…": a confirmation naming the meeting; after deleting, its neighbour in the same list opens.
+function deletionFacts(meeting, info) {
+  const when = meetingWhen(meeting);
+  const parts = [when === 'today' ? 'Today' : when];
+  if (info?.durationMs) parts.push(`${Math.max(1, Math.round(info.durationMs / 60_000))} min`);
+  const held = [...(info?.notes ? ['notes'] : []), ...(info?.cards ? [`${info.cards} board card${info.cards === 1 ? '' : 's'}`] : [])];
+  if (held.length) parts.push(held.join(' and '));
+  return parts.join(' · ');
+}
+async function openDeleteDialog() {
+  const owner = meetingId;
+  const meeting = status?.meetings.find(m => m.id === owner);
+  if (!owner || !meeting || deletingMeeting) return;
+  closeMeetingMenu();
+  closePanel();
+  const dialog = $('delete-dialog');
+  dialog.dataset.owner = owner;
+  $('delete-meeting-name').textContent = meeting.title;
+  $('delete-meeting-facts').textContent = deletionFacts(meeting);
+  $('delete-copies').hidden = true;
+  $('delete-dialog-error').hidden = true;
+  for (const id of ['delete-keep', 'close-delete-dialog']) $(id).disabled = false;
+  $('delete-go').disabled = true; // until the server has checked that nothing must finish first
+  dialog.showModal();
+  $('delete-keep').focus(); // the safe choice has the focus
+  let refusal = null;
+  try {
+    const info = await api(`/api/meetings/${owner}/deletion`);
+    if (dialog.dataset.owner !== owner || !dialog.open) return;
+    $('delete-meeting-facts').textContent = deletionFacts(meeting, info);
+    refusal = info.refusal;
+    if (info.copies) {
+      $('delete-copies').textContent = `${info.copies === 1 ? 'A copy' : `${info.copies} copies`} of its notes stay${info.copies === 1 ? 's' : ''} in other meetings’ AI work.`;
+      $('delete-copies').hidden = false;
+    }
+  } catch { /* The deletion itself checks again. */ }
+  if (dialog.dataset.owner !== owner || !dialog.open) return;
+  $('delete-dialog-error').textContent = refusal ?? '';
+  $('delete-dialog-error').hidden = !refusal;
+  $('delete-go').disabled = Boolean(refusal);
+}
+$('delete-meeting').onclick = guarded(openDeleteDialog);
+$('close-delete-dialog').onclick = () => $('delete-dialog').close();
+$('delete-keep').onclick = () => $('delete-dialog').close();
+// Escape cannot close it while the deletion is under way: its result belongs in this dialog.
+$('delete-dialog').addEventListener('cancel', event => { if (deletingMeeting) event.preventDefault(); });
+$('delete-dialog').addEventListener('close', () => { delete $('delete-dialog').dataset.owner; $('meeting-button').focus(); });
+$('delete-go').onclick = async () => {
+  const dialog = $('delete-dialog');
+  const owner = dialog.dataset.owner;
+  const meeting = status?.meetings.find(m => m.id === owner);
+  if (deletingMeeting) return;
+  if (!owner || !meeting) { dialog.close(); return; }
+  // Chosen before the request, from the list as shown: the next older meeting in the same list, else the newer one before it,
+  // else any other meeting.
+  const list = status.meetings.filter(m => (m.projectId ?? null) === (meeting.projectId ?? null));
+  const at = list.findIndex(m => m.id === owner);
+  const next = list[at + 1] ?? list[at - 1] ?? status.meetings.find(m => m.id !== owner);
+  const error = $('delete-dialog-error');
+  error.hidden = true;
+  deletingMeeting = owner;
+  for (const id of ['delete-go', 'delete-keep', 'close-delete-dialog']) $(id).disabled = true;
+  try {
+    await send(`/api/meetings/${owner}`, 'DELETE');
+    status = { ...status, meetings: status.meetings.filter(m => m.id !== owner) };
+    deletingMeeting = null;
+    dialog.close();
+    if (meetingId === owner || !status.meetings.some(m => m.id === meetingId)) selectMeeting(next?.id ?? null);
+    log(`Deleted “${meeting.title}”.`);
+    await refreshStatus();
+    await loadProjects(); // project meeting counts
+    // Re-rendering after the last meeting can drop focus to the page; keyboard users continue from the meeting button.
+    if (!document.activeElement || document.activeElement === document.body) $('meeting-button').focus();
+  } catch (e) {
+    deletingMeeting = null;
+    log(e.message, true);
+    error.textContent = e.message; error.hidden = false;
+    for (const id of ['delete-go', 'delete-keep', 'close-delete-dialog']) $(id).disabled = false;
+  }
 };
 $('switch-project').onclick = guarded(() => openProjectDialog('switch'));
 $('move-meeting').onclick = guarded(() => openProjectDialog('move'));

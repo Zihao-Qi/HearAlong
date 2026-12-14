@@ -169,3 +169,104 @@ test('verified owned-audio absence covers every generation even when transcript 
     assert.match(store.markdown(m.id), /Historical transcript stays/);
   } finally { retention?.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('a meeting deleted while the sweep scans its files is skipped; the sweep finishes the other meetings', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-deleted-'));
+  const store = new MeetingStore(directory);
+  const logged: string[] = [];
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false, log: (line: string) => logged.push(line) });
+  try {
+    const meetings = [store.createMeeting(), store.createMeeting()];
+    for (const m of meetings) {
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    // "Delete this meeting…" lands while the sweep awaits the first meeting's file scan.
+    let deleted: string | undefined;
+    const scan = (retention as any).files.bind(retention);
+    (retention as any).files = async (id: string, generation?: number) => {
+      const found = await scan(id, generation);
+      if (!deleted) { deleted = id; store.deleteMeeting(id); }
+      return found;
+    };
+    await retention.run();
+    assert.deepEqual(logged, [], 'the sweep did not stop on the deleted meeting');
+    const kept = meetings.find(m => m.id !== deleted)!;
+    assert.equal(store.meetings().some(m => m.id === deleted), false);
+    assert.ok(store.meeting(kept.id).audioRemovedAt, 'the other meeting is still swept');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a meeting deleted before the sweep reaches it is skipped; the meetings after it are still swept', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-deleted-later-'));
+  const store = new MeetingStore(directory);
+  const logged: string[] = [];
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false, log: (line: string) => logged.push(line) });
+  try {
+    for (let i = 0; i < 3; i++) {
+      const m = store.createMeeting();
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    const order = store.meetings().map(m => m.id);
+    // While the first meeting's files are scanned, the second one (not reached yet) is deleted.
+    const scan = (retention as any).files.bind(retention);
+    let done = false;
+    (retention as any).files = async (id: string, generation?: number) => {
+      const found = await scan(id, generation);
+      if (!done) { done = true; store.deleteMeeting(order[1]); }
+      return found;
+    };
+    await retention.run();
+    assert.deepEqual(logged, []);
+    for (const id of [order[0], order[2]]) assert.ok(store.meeting(id).audioRemovedAt, 'swept');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a meeting deleted between finding its audio folder and reading it is skipped; the others are swept', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-deleted-folder-'));
+  const store = new MeetingStore(directory);
+  const logged: string[] = [];
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false, log: (line: string) => logged.push(line) });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const m = store.createMeeting();
+      await store.addPcm(m.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      for (const chunk of store.chunks(m.id)) store.completeChunk(chunk.id, result);
+      store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(Date.now() - 2 * AUDIO_RETENTION.day, m.id);
+    }
+    const [first, second] = store.meetings().map(m => m.id);
+    const folder = (retention as any).folder.bind(retention);
+    (retention as any).folder = async (id: string) => {
+      const path = await folder(id);
+      if (id === first && store.meetings().some(m => m.id === first)) store.deleteMeeting(first); // its folder goes with it
+      return path;
+    };
+    await retention.run();
+    assert.deepEqual(logged, []);
+    assert.ok(store.meeting(second).audioRemovedAt, 'the other meeting is still swept');
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a meeting deleted during a sweep gets one more sweep afterwards (the running one may have counted it)', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-rerun-'));
+  const store = new MeetingStore(directory);
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false });
+  try {
+    let sweeps = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sweep = (retention as any).sweep.bind(retention);
+    (retention as any).sweep = async () => { sweeps++; if (sweeps === 1) await gate; return sweep(); };
+    const first = retention.run();
+    retention.meetingDeleted(); // lands while the first sweep runs
+    release();
+    await first;
+    for (let i = 0; i < 50 && sweeps < 2; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(sweeps, 2, 'swept again after the running sweep');
+    retention.meetingDeleted(); // nothing running: sweeps at once
+    for (let i = 0; i < 50 && sweeps < 3; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(sweeps, 3);
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});

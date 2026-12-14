@@ -383,3 +383,32 @@ test('a quote made only of earlier lines does not count, even with an unrelated 
     assert.deepEqual([kept.length, dropped[0]?.reason], [0, 'quote is only in earlier lines']);
   } finally { await f.close(); }
 });
+
+test('a board change in progress keeps the meeting busy, so deleting it waits; forget drops the cached board', async () => {
+  const f = await fixture();
+  try {
+    const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: stubActions().api, glossaryFor: async () => null, hasMaterials: () => true,
+      ask: async () => { throw new Error('no scan in this test'); } });
+    const saving = boards.setPreset(f.meeting.id, 'lecture');
+    assert.equal(boards.busy(f.meeting.id), true, 'queued or saving counts');
+    assert.equal(await saving, 'lecture');
+    assert.equal(boards.busy(f.meeting.id), false);
+    assert.equal((await boards.load(f.meeting.id)).preset, 'lecture');
+    boards.forget(f.meeting.id);
+    await rm(join(f.directory, 'board', `${f.meeting.id}.json`), { force: true });
+    assert.equal((await boards.load(f.meeting.id)).preset, 'discussion', 'nothing cached survives forget');
+  } finally { await f.close(); }
+});
+
+test('a board change that lands after its meeting was deleted writes nothing', async () => {
+  const f = await fixture();
+  try {
+    const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: stubActions().api, glossaryFor: async () => null, hasMaterials: () => true,
+      ask: async () => { throw new Error('no scan in this test'); } });
+    f.store.deleteMeeting(f.meeting.id);
+    await assert.rejects(boards.setPreset(f.meeting.id, 'lecture'), (e: Error & { status?: number }) => e.status === 404);
+    const { existsSync } = await import('node:fs');
+    assert.equal(existsSync(join(f.directory, 'board', `${f.meeting.id}.json`)), false, 'no board file came back');
+    assert.equal((boards as any).boards.has(f.meeting.id), false, 'nothing cached for it');
+  } finally { await f.close(); }
+});

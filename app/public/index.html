@@ -36,6 +36,7 @@
         <div class="menu-sep" role="separator"></div>
         <button id="switch-project" role="menuitem" class="menu-item">Show another project’s meetings…</button>
         <button id="move-meeting" role="menuitem" class="menu-item">Move this meeting to…</button>
+        <button id="delete-meeting" role="menuitem" class="menu-item delete-item">Delete this meeting…<span id="delete-meeting-note" class="muted small" hidden>Available after you stop recording</span></button>
       </div>
     </div>
     <span id="live-chip" class="chip" role="status" hidden></span>
@@ -353,6 +354,18 @@
     </section>
     </div>
   </div>
+</dialog>
+<dialog id="delete-dialog" class="replay-dialog delete-dialog" aria-labelledby="delete-dialog-title">
+  <div class="panel-head">
+    <h2 id="delete-dialog-title">Delete this meeting?</h2>
+    <button id="close-delete-dialog" class="button" type="button">Close</button>
+  </div>
+  <div class="delete-summary"><div id="delete-meeting-name" class="delete-name"></div><div id="delete-meeting-facts" class="muted small"></div></div>
+  <p class="delete-text">Its transcript, audio, notes, board and plans are deleted from this Mac. Your own files added as materials stay where they are, and project memory keeps what it already learned.</p>
+  <p id="delete-copies" class="delete-text muted" hidden></p>
+  <p class="delete-text muted">Deleting is permanent.</p>
+  <p id="delete-dialog-error" class="error small" role="alert" hidden></p>
+  <div class="row delete-actions"><button id="delete-keep" class="button" type="button">Keep it</button><button id="delete-go" class="button danger" type="button">Delete meeting</button></div>
 </dialog>
 <dialog id="project-dialog" class="replay-dialog project-dialog" aria-labelledby="project-dialog-title">
   <div class="panel-head">
