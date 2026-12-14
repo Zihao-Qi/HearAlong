@@ -301,8 +301,7 @@ export async function startServer(options: {
       // so a language switch chosen during a Mandarin meeting never transcribes that meeting's last seconds in English.
       // Only first tries the current engine can run hold it: with no engine loaded nothing would ever transcribe them, and a
       // block retrying after failures is better done by the newly chosen engine.
-      recording: () => capture.recording() || capture.sealing() || (switchable.available()
-        && Boolean(store!.db.prepare("SELECT 1 FROM chunks WHERE status IN ('queued','running') AND sampleRate IS NOT NULL AND attempts = 0 AND path <> '' LIMIT 1").get())),
+      recording: () => capture.recording() || capture.sealing() || (switchable.available() && store!.firstTryLivePending()),
       cancelSwitch: () => switchable.cancelSwitch(),
       switchTo: (path, applied, canApply) => switchable.switchTo(path, applied, canApply),
       applied: next => drafts?.setModel(next.path, Boolean(next.streaming)),
