@@ -1314,6 +1314,27 @@ export async function startServer(options: {
           if (projectId) files.touch(projectId);
           send(res, 200, { project: projectId ? projects.get(projectId) : null }); return;
         }
+        // "Delete this meeting…": what the confirmation names, then the permanent deletion (delete-meeting.ts).
+        if (req.method === 'GET' && action === 'deletion') {
+          const segments = appStore.segments(meetingId);
+          const cards = (await boards.load(meetingId)).cards.filter(c => !c.dismissed).length;
+          send(res, 200, { durationMs: segments.reduce((end, s) => Math.max(end, s.endMs), 0), notes: Boolean((await notesJobs.status(meetingId)).notes),
+            cards, busy: busy(meetingId) }); return;
+        }
+        if (req.method === 'DELETE' && !action) {
+          const running = busy(meetingId);
+          if (running.length) throw new HttpError(409, `Wait for ${running.join(', ')} to finish before deleting this meeting.`);
+          try { appStore.deleteMeeting(meetingId); }
+          catch (error) {
+            const status = (error as { status?: number }).status;
+            // The store's own guard also covers capture, imports and agent processes that busy() does not name.
+            if (status === 409) throw new HttpError(409, 'Wait for this meeting’s work to finish before deleting it.');
+            throw new HttpError(status ?? 500, (error as Error).message);
+          }
+          pruneDeletedMeetingState();
+          planJobs.publications++; // "plan ›" links may have pointed at it
+          send(res, 200, { deleted: meetingId }); return;
+        }
         if (req.method === 'PATCH' && !action) {
           const value = await json(req);
           // A rename: { title } alone.

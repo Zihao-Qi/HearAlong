@@ -156,6 +156,9 @@ try {
       await page.locator('#move-meeting').scrollIntoViewIfNeeded();
       const actionBounds = (await page.locator('#move-meeting').boundingBox())!;
       assert.ok(actionBounds.y >= 0 && actionBounds.y + actionBounds.height <= height - 12);
+      await page.locator('#delete-meeting').scrollIntoViewIfNeeded();
+      const deleteBounds = (await page.locator('#delete-meeting').boundingBox())!;
+      assert.ok(deleteBounds.y >= 0 && deleteBounds.y + deleteBounds.height <= height - 12, 'the final action, Delete this meeting…, is reachable');
       await page.locator('#move-meeting').click();
       await page.locator('#project-dialog').waitFor({ state: 'visible' });
       await page.locator('#close-project-dialog').click();

@@ -525,6 +525,17 @@ a.button[aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .replay-dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line-strong); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
 .replay-dialog:not([open]) { display: none; }
 .replay-dialog::backdrop { background: rgba(24,33,47,.28); }
+/* Delete this meeting…: the menu item in a calm red; the dialog names the meeting and its one permanent button. */
+.menu-item.delete-item { color: #B42318; }
+.menu-item.delete-item[aria-disabled="true"], .menu-item.delete-item:disabled { color: var(--ink); }
+.delete-summary { padding: 10px 12px; border-radius: 8px; background: var(--ground); display: flex; flex-direction: column; gap: 2px; }
+.delete-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.delete-text { margin: 0; font-size: 14px; line-height: 1.5; }
+.delete-actions { justify-content: flex-end; margin: 0; }
+.delete-actions .button, .delete-dialog .panel-head .button { min-height: 44px; }
+.button.danger { background: #B42318; border-color: #B42318; color: #FFF; font-weight: 600; }
+.button.danger:hover { background: #8F1C13; border-color: #8F1C13; }
+.button.danger:focus-visible { outline: 2px solid #B42318; outline-offset: 2px; }
 body.layout-compact .meeting-button { flex: 0 1 auto; max-width: 100%; }
 .meeting-button > svg { flex: none; }
 body.layout-compact .chip-button { max-width: 120px; }

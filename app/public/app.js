@@ -616,6 +616,9 @@ function controls() {
   $('new-meeting').disabled = locked;
   $('open-replay').disabled = locked;
   $('rename-meeting').disabled = busy || !meetingId;
+  // Deleting waits for this page's recording to stop; the server refuses while other work for the meeting runs.
+  $('delete-meeting').disabled = locked || !meetingId;
+  $('delete-meeting-note').hidden = !capture;
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
   for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
@@ -4789,6 +4792,69 @@ $('project-dialog-go').onclick = async () => {
     await refreshStatus();
     await refreshDetail();
   } catch (e) { error.textContent = e.message; error.hidden = false; }
+};
+// "Delete this meeting…": a confirmation naming the meeting; after deleting, its neighbour in the same list opens.
+function deletionFacts(meeting, info) {
+  const when = meetingWhen(meeting);
+  const parts = [when === 'today' ? 'Today' : when];
+  if (info?.durationMs) parts.push(`${Math.max(1, Math.round(info.durationMs / 60_000))} min`);
+  const held = [...(info?.notes ? ['notes'] : []), ...(info?.cards ? [`${info.cards} board card${info.cards === 1 ? '' : 's'}`] : [])];
+  if (held.length) parts.push(held.join(' and '));
+  return parts.join(' · ');
+}
+async function openDeleteDialog() {
+  const owner = meetingId;
+  const meeting = status?.meetings.find(m => m.id === owner);
+  if (!owner || !meeting) return;
+  closeMeetingMenu();
+  closePanel();
+  const dialog = $('delete-dialog');
+  dialog.dataset.owner = owner;
+  $('delete-meeting-name').textContent = meeting.title;
+  $('delete-meeting-facts').textContent = deletionFacts(meeting);
+  $('delete-dialog-error').hidden = true;
+  $('delete-go').disabled = false;
+  dialog.showModal();
+  $('delete-keep').focus(); // the safe choice has the focus
+  try {
+    const info = await api(`/api/meetings/${owner}/deletion`);
+    if (dialog.dataset.owner !== owner || !dialog.open) return;
+    $('delete-meeting-facts').textContent = deletionFacts(meeting, info);
+    if (info.busy.length) {
+      $('delete-dialog-error').textContent = `Wait for ${info.busy.join(', ')} to finish before deleting this meeting.`;
+      $('delete-dialog-error').hidden = false;
+      $('delete-go').disabled = true;
+    }
+  } catch { /* The date alone is enough to recognize it. */ }
+}
+$('delete-meeting').onclick = guarded(openDeleteDialog);
+$('close-delete-dialog').onclick = () => $('delete-dialog').close();
+$('delete-keep').onclick = () => $('delete-dialog').close();
+$('delete-dialog').addEventListener('close', () => { delete $('delete-dialog').dataset.owner; if (meetingId) $('meeting-button').focus(); });
+$('delete-go').onclick = async () => {
+  const dialog = $('delete-dialog');
+  const owner = dialog.dataset.owner;
+  const meeting = status?.meetings.find(m => m.id === owner);
+  if (!owner || !meeting) { dialog.close(); return; }
+  const error = $('delete-dialog-error');
+  error.hidden = true;
+  $('delete-go').disabled = true;
+  try {
+    await send(`/api/meetings/${owner}`, 'DELETE');
+    // The next older meeting in the same list, else the newer one before it, else any other meeting.
+    const list = status.meetings.filter(m => (m.projectId ?? null) === (meeting.projectId ?? null));
+    const at = list.findIndex(m => m.id === owner);
+    const next = list[at + 1] ?? list[at - 1] ?? status.meetings.find(m => m.id !== owner);
+    status = { ...status, meetings: status.meetings.filter(m => m.id !== owner) };
+    dialog.close();
+    if (meetingId === owner) selectMeeting(next?.id ?? null);
+    log(`Deleted “${meeting.title}”.`);
+    await refreshStatus();
+    await loadProjects(); // project meeting counts
+  } catch (e) {
+    error.textContent = e.message; error.hidden = false;
+    $('delete-go').disabled = false;
+  }
 };
 $('switch-project').onclick = guarded(() => openProjectDialog('switch'));
 $('move-meeting').onclick = guarded(() => openProjectDialog('move'));
