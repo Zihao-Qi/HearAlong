@@ -12,6 +12,7 @@ type Notice = { count: number; bytes: number };
 export class AudioRetention {
   private stopped = false;
   private running: Promise<void> | null = null;
+  private again = false;
   private timer?: NodeJS.Timeout;
   notice: Notice | null = null;
   private store: MeetingStore;
@@ -75,8 +76,10 @@ export class AudioRetention {
   run(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     return this.running ??= this.sweep().catch(error => this.options.log?.(`Audio retention: ${(error as Error).message}`))
-      .finally(() => { this.running = null; });
+      .finally(() => { this.running = null; if (this.again) { this.again = false; this.runInBackground(); } });
   }
+  /** A meeting was deleted: sweep again, also when a sweep is running (it may have counted that meeting already). */
+  meetingDeleted() { if (this.running) this.again = true; else this.runInBackground(); }
   private async folder(id: string): Promise<string | null> {
     if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(id)) return null;
     const root = join(this.store.directory, 'audio'), path = join(root, id);

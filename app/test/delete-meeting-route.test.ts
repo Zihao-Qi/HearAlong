@@ -96,3 +96,29 @@ test('a meeting whose transcription failed stays deletable; one still transcribi
     assert.equal(f.app.store.meetings().length, 0);
   } finally { await f.close(); }
 });
+
+test('deleting waits while a material is being added, from the moment its request arrives', async () => {
+  const f = await setup();
+  try {
+    const meeting = await f.create();
+    const cookie = (await fetch(f.app.url)).headers.get('set-cookie')!.split(';')[0];
+    const body = Buffer.from(JSON.stringify({ path: f.directory, scope: 'meeting' }));
+    // The headers and half the body arrive; the rest is held back.
+    const { request } = await import('node:http');
+    const adding = new Promise<number>((resolve, reject) => {
+      const req = request(`${f.app.url}/api/meetings/${meeting.id}/materials`, { method: 'POST', headers: {
+        Cookie: cookie, Origin: f.app.url, 'Content-Type': 'application/json', 'Content-Length': body.length } }, res => { res.resume(); resolve(res.statusCode!); });
+      req.on('error', reject);
+      req.write(body.subarray(0, 5));
+      setTimeout(() => req.end(body.subarray(5)), 600);
+    });
+    await new Promise(r => setTimeout(r, 200));
+    const refused = await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' });
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).error, 'Wait for the material being added to finish before deleting this meeting.');
+    assert.equal(await adding, 201);
+    assert.equal((await f.request(`/api/meetings/${meeting.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((f.app.store.db.prepare('SELECT COUNT(*) AS n FROM material_roots WHERE scope=?').get(`meeting:${meeting.id}`) as { n: number }).n, 0,
+      'no material row is left');
+  } finally { await f.close(); }
+});

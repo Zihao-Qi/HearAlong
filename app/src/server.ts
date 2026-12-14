@@ -1356,7 +1356,7 @@ export async function startServer(options: {
           }
           boards.forget(meetingId);
           pruneDeletedMeetingState();
-          audioRetention?.runInBackground(); // its older audio may have been counted in the keep-or-remove question
+          audioRetention?.meetingDeleted(); // its older audio may have been counted in the keep-or-remove question
           planJobs.publications++; // "plan ›" links may have pointed at it
           send(res, 200, { deleted: meetingId }); return;
         }
@@ -1572,16 +1572,18 @@ export async function startServer(options: {
           send(res, 200, await searchRoots(rootsFor(meetingId), query, pdfText)); return;
         }
         if (req.method === 'POST' && action === 'materials') {
-          const value = await json(req);
-          if (typeof value.path !== 'string' || !value.path.trim()) throw new HttpError(400, 'Provide a file/folder path.');
-          // "This project" materials by default when the meeting has a project; "This meeting" adds the meeting's own.
-          const projectId = projects.projectOf(meetingId);
-          const scope = value.scope === 'meeting' || !projectId ? meetingScope(meetingId) : projectScope(projectId);
-          if (value.scope === 'project' && !projectId) throw new HttpError(400, 'This meeting is not in a project.');
-          addingMaterial.set(meetingId, (addingMaterial.get(meetingId) ?? 0) + 1); // deleting the meeting waits for it
+          // Counted from the meeting check above (no await in between) until the row is written: deleting the meeting waits.
+          addingMaterial.set(meetingId, (addingMaterial.get(meetingId) ?? 0) + 1);
           let root;
-          try { root = await projects.addRoot(scope, value.path.trim()); }
-          finally { const left = addingMaterial.get(meetingId)! - 1; if (left) addingMaterial.set(meetingId, left); else addingMaterial.delete(meetingId); }
+          try {
+            const value = await json(req);
+            if (typeof value.path !== 'string' || !value.path.trim()) throw new HttpError(400, 'Provide a file/folder path.');
+            // "This project" materials by default when the meeting has a project; "This meeting" adds the meeting's own.
+            const projectId = projects.projectOf(meetingId);
+            const scope = value.scope === 'meeting' || !projectId ? meetingScope(meetingId) : projectScope(projectId);
+            if (value.scope === 'project' && !projectId) throw new HttpError(400, 'This meeting is not in a project.');
+            root = await projects.addRoot(scope, value.path.trim());
+          } finally { const left = addingMaterial.get(meetingId)! - 1; if (left) addingMaterial.set(meetingId, left); else addingMaterial.delete(meetingId); }
           pdfText.warm([root]);
           send(res, 201, root); return;
         }

@@ -249,3 +249,24 @@ test('a meeting deleted between finding its audio folder and reading it is skipp
     assert.ok(store.meeting(second).audioRemovedAt, 'the other meeting is still swept');
   } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('a meeting deleted during a sweep gets one more sweep afterwards (the running one may have counted it)', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'audio-owned-rerun-'));
+  const store = new MeetingStore(directory);
+  const retention = new AudioRetention(store, { setting: () => 'day', active: () => false });
+  try {
+    let sweeps = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sweep = (retention as any).sweep.bind(retention);
+    (retention as any).sweep = async () => { sweeps++; if (sweeps === 1) await gate; return sweep(); };
+    const first = retention.run();
+    retention.meetingDeleted(); // lands while the first sweep runs
+    release();
+    await first;
+    for (let i = 0; i < 50 && sweeps < 2; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(sweeps, 2, 'swept again after the running sweep');
+    retention.meetingDeleted(); // nothing running: sweeps at once
+    for (let i = 0; i < 50 && sweeps < 3; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(sweeps, 3);
+  } finally { retention.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
+});
