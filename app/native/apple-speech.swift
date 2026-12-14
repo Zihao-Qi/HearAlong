@@ -81,10 +81,8 @@ struct Failure: LocalizedError {
         let (input, source) = AsyncStream<AnalyzerInput>.makeStream()
         async let results: Void = emit(transcriber)
         let reader = Task.detached { try readPCM(source) }
-        async let analyzed = analyzer.analyzeSequence(input)
-        // No audio at all: the analyzer would wait forever for input that never came. Nothing was said, so nothing is printed.
-        if try await reader.value == 0 { exit(0) }
-        _ = try await analyzed
+        _ = try await analyzer.analyzeSequence(input)
+        _ = try await reader.value
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         try await results
     }
@@ -111,6 +109,9 @@ struct Failure: LocalizedError {
             samples += n
         }
         if !bytes.isEmpty { throw Failure("Truncated audio sample.") }
+        // No audio at all: the analyzer would wait forever for input that never came. Nothing was said, so nothing is printed.
+        // (Exiting here, not after the analyzer, keeps an analyzer error during a long preview reported at once.)
+        if samples == 0 { exit(0) }
         return samples
     }
 

@@ -38,7 +38,8 @@ function start(argument: string, window?: string) {
   const fail = (error: Error) => { failure ??= error; child.kill(); };
   child.stderr.on('data', part => { stderr = (stderr + part).slice(-2048); });
   child.on('error', fail);
-  child.stdin.on('error', fail);
+  // A helper that exits before reading (an asset missing) breaks the pipe; its own message on stderr is the one to report.
+  child.stdin.on('error', () => {});
   const lines = createInterface({ input: child.stdout });
   lines.on('line', line => {
     try {
