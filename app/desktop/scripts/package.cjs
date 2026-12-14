@@ -88,6 +88,17 @@ function pruneModules(modules) {
   cpSync(join(nodeRoot, 'LICENSE'), join(resources, 'NODE-LICENSE'));
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'pdf-text'), join(source, 'native/pdf-text.swift')]);
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'footprint'), join(source, 'native/footprint.swift')]);
+  run('/usr/bin/swiftc', ['-parse-as-library', '-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'apple-speech'), join(source, 'native/apple-speech.swift')]);
+  const speech = join(cache, 'speech');
+  run('/usr/bin/swift', ['build', '--package-path', join(source, 'native'), '--scratch-path', speech,
+    '--cache-path', join(cache, 'swiftpm'), '--disable-automatic-resolution', '-c', 'release', '--product', 'parakeet-ultra']);
+  cpSync(join(speech, 'release/parakeet-ultra'), join(bin, 'parakeet-ultra'));
+  const checkouts = join(speech, 'checkouts');
+  for (const project of readdirSync(checkouts)) {
+    for (const file of readdirSync(join(checkouts, project)).filter(name => /^(LICENSE|NOTICE)(\.|$)/i.test(name))) {
+      cpSync(join(checkouts, project, file), join(resources, 'THIRD-PARTY-LICENSES', `${project}-${file}`));
+    }
+  }
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'hearalong-capture'),
     ...['AppAudio.swift', 'AudioPipeline.swift', 'AppCaptureClient.swift', 'capture-main.swift'].map(file => join(source, 'launcher', file))]);
   const iconset = join(out, 'AppIcon.iconset'); mkdirSync(iconset);

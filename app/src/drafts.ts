@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { timedWords, midpoint, type TimedWord } from '../public/preview-composition.js';
 import type { Chunk } from './store.ts';
+import { nativeWorker, speechWorker } from './apple-speech.ts';
 
 /** A live window's draft text: shown in the transcript only, never stored, never read by correction, board or notes. */
 export type Draft = {
@@ -60,7 +61,8 @@ export class LiveDrafts {
   private watchdog: NodeJS.Timeout;
   constructor(options: DraftOptions) {
     this.options = { streaming: true, workerScript: new URL('./stt-stream-worker.ts', import.meta.url), maxBacklogMs: 4000, idleCloseMs: 60_000, hangMs: 10_000,
-      loadMs: 30_000, maxQueued: 30, maxSources: 2, ...options };
+      // As long as a final model may take to load (SwitchableRecognizer): a cold Parakeet Ultra check alone may take 50 s.
+      loadMs: 60_000, maxQueued: 30, maxSources: 2, ...options };
     this.watchdog = setInterval(() => this.check(), Math.min(1000, this.options.hangMs / 2));
     this.watchdog.unref();
   }
@@ -108,6 +110,7 @@ export class LiveDrafts {
     const worker = draft && this.workers.get(draft.source);
     if (!worker) return;
     worker.queued = worker.queued.filter(q => q.window !== window);
+    if (worker.ready && nativeWorker(worker.modelPath)) this.post(worker, { kind: 'end', window });
     if (![...this.windows.values()].some(w => w.source === draft!.source)) this.scheduleIdle(worker);
   }
   drafts(meetingId: string): Draft[] {
@@ -179,7 +182,7 @@ export class LiveDrafts {
     const existing = this.workers.get(source);
     if (existing) { clearTimeout(existing.idle); existing.idle = undefined; return existing; }
     if (this.workers.size + this.retiring.size >= this.options.maxSources) return undefined;
-    const child = fork(this.options.workerScript, [this.options.modelPath], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], serialization: 'advanced' });
+    const child = fork(speechWorker(this.options.modelPath, this.options.workerScript), [this.options.modelPath], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], serialization: 'advanced' });
     const worker: Worker = { child, modelPath: this.options.modelPath, source, startedAt: Date.now(), ready: false, queued: [], sent: [] };
     let stderr = '';
     child.stderr?.on('data', part => { stderr = (stderr + part.toString()).slice(-2000); });
@@ -191,7 +194,7 @@ export class LiveDrafts {
       }
       if ((message.kind === 'draft' && !message.final) || message.kind === 'ack') worker.sent.shift();
       const draft = message.window ? this.windows.get(message.window) : undefined;
-      if (message.kind === 'draft' && draft && draft.source === source) {
+      if ((message.kind === 'draft' || message.kind === 'partial') && draft && draft.source === source) {
         draft.text = message.text;
         draft.words = timedWords(message.tokens ?? [], draft.windowStartMs);
         if (typeof message.committedMs === 'number') draft.committedUntilMs = Math.max(draft.committedUntilMs, draft.windowStartMs + message.committedMs);

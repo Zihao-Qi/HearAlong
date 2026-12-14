@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "node --experimental-strip-types src/server.ts",
+    "build:ultra": "mkdir -p artifacts/bin && swift build --package-path native --scratch-path artifacts/swift-speech --disable-automatic-resolution -c release --product parakeet-ultra && cp artifacts/swift-speech/release/parakeet-ultra artifacts/bin/",
+    "build:apple-speech": "mkdir -p artifacts/bin && swiftc -parse-as-library -O -target arm64-apple-macosx26.0 native/apple-speech.swift -o artifacts/bin/apple-speech",
     "rehearse": "node --experimental-strip-types scripts/rehearse.ts",
     "check": "tsc --noEmit",
     "lint": "eslint public/ src/ scripts/ test/ desktop/ && sh scripts/lint-shell.sh",

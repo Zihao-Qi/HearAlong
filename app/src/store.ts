@@ -500,6 +500,12 @@ export class MeetingStore {
     }
     return problems;
   }
+  /** A recorded (not imported) block waiting for or in its first transcription attempt. Starting a block counts its attempt,
+   * so a first try runs with attempts=1. */
+  firstTryLivePending(): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM chunks WHERE sampleRate IS NOT NULL AND path <> ''
+      AND ((status='queued' AND attempts=0) OR (status='running' AND attempts=1)) LIMIT 1`).get());
+  }
   queuedCount(): number {
     return Number((this.db.prepare("SELECT COUNT(*) AS count FROM chunks WHERE status IN ('queued','running')").get() as { count: number }).count);
   }

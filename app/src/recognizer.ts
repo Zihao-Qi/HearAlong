@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import type { Chunk } from './store.ts';
+import { speechWorker } from './apple-speech.ts';
 import type { Word } from './recovery.ts';
 
 export type Recognition = {
@@ -23,7 +24,7 @@ export class LocalRecognizer {
   private pending?: { resolve: (result: Recognition) => void; reject: (error: Error) => void; timer: NodeJS.Timeout; job: Chunk };
   constructor(modelPath: string, workerScript = new URL('./stt-worker.ts', import.meta.url)) {
     this.modelPath = modelPath;
-    this.workerScript = workerScript;
+    this.workerScript = speechWorker(modelPath, workerScript);
   }
   /** Shared preflight for startup and switching; a failed load is retried by the first chunk. */
   load(): Promise<void> {

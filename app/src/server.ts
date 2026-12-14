@@ -297,7 +297,12 @@ export async function startServer(options: {
     const capture = new LiveCapture(store, { drafts, echo: options.echo, clock: options.clock, onChunk: id => { liveJobs?.kick(); onLiveChunk(id); }, log: message => console.warn(message) });
     live = capture;
     if (switchable) speechSetup.attachRuntime({
-      recording: () => capture.recording(), cancelSwitch: () => switchable.cancelSwitch(),
+      // A recording keeps its speech engine until its last live blocks are sealed and transcribed (imports have no sample rate),
+      // so a language switch chosen during a Mandarin meeting never transcribes that meeting's last seconds in English.
+      // Only first tries the current engine can run hold it: with no engine loaded nothing would ever transcribe them, and a
+      // block retrying after failures is better done by the newly chosen engine.
+      recording: () => capture.recording() || capture.sealing() || (switchable.available() && store!.firstTryLivePending()),
+      cancelSwitch: () => switchable.cancelSwitch(),
       switchTo: (path, applied, canApply) => switchable.switchTo(path, applied, canApply),
       applied: next => drafts?.setModel(next.path, Boolean(next.streaming)),
       kick: () => liveJobs.kick(),
@@ -719,14 +724,14 @@ export async function startServer(options: {
     let seenPage = false;
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    const working = () => admissions > 0 || uploading || importing.size > 0 || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0) || Boolean(startup.proposals?.briefPending());
+    const working = () => admissions > 0 || uploading || importing.size > 0 || speechSetup.preparingSpeech || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0) || Boolean(startup.proposals?.briefPending());
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
         const activity = importing.has(m.id) ? 'the import' : busy(m.id)[0] ?? (stillComing(m.id) ? 'the transcription' : undefined);
         if (activity) return { activity, title: m.title };
       }
-      if (['downloading', 'checking'].includes(speechSetup.download.state.state)) return { activity: 'the speech download' };
+      if (speechSetup.preparingSpeech || ['downloading', 'checking'].includes(speechSetup.download.state.state)) return { activity: 'the speech download' };
       if (uploading || importing.size) return { activity: 'the import' };
       if (capture.recording()) return { activity: 'the recording' };
       if (appStoreRef.queuedCount() > 0) return { activity: 'the transcription' };
@@ -984,7 +989,13 @@ export async function startServer(options: {
         if (req.method === 'GET' && url.pathname === '/api/setup/speech-models') { send(res, 200, speechSetup.models()); return; }
         if (req.method === 'POST' && url.pathname.startsWith('/api/setup/')) {
           const action = url.pathname.slice('/api/setup/'.length);
-          if (action === 'speech/use') { const value = await json(req); if (!value || typeof value !== 'object') throw new HttpError(400, 'Give the id of a speech model.'); send(res, 200, await speechSetup.use(value.id)); return; }
+          if (action === 'speech/use') {
+            const value = await json(req);
+            if (!value || typeof value !== 'object') throw new HttpError(400, 'Give the id of a speech model.');
+            const disconnected = new AbortController();
+            res.once('close', () => disconnected.abort());
+            send(res, 200, await speechSetup.use(value.id, value.download === true, disconnected.signal)); return;
+          }
           if (action === 'speech/choose-file') { send(res, 200, await speechSetup.chooseFile()); return; }
           if (action === 'speech/download') {
             const raw = await body(req, 16_384);

@@ -1,7 +1,7 @@
 // Shared first-run and Settings UI. Setup state belongs to the server; microphone permission belongs to this browser.
 import { pageRequest } from '/page-session.js';
-export function setupRequest(path, method = 'GET', value) {
-  return pageRequest(path, { method, cache: 'no-store', ...(value === undefined ? {} : {
+export function setupRequest(path, method = 'GET', value, signal) {
+  return pageRequest(path, { method, cache: 'no-store', signal, ...(value === undefined ? {} : {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
   }) });
 }
@@ -250,10 +250,12 @@ export async function speechDialog(changed, speech, selected = () => {}) {
     let expanded = false;
     const filter = node('input'); filter.type = 'search'; filter.placeholder = 'Filter by name'; filter.setAttribute('aria-label', 'Filter speech models'); filter.hidden = true;
     const list = node('div', undefined, 'su-card su-model-list');
-    const use = async (action, value, name) => {
+    const preparing = new AbortController();
+    d.addEventListener('close', () => preparing.abort(), { once: true });
+    const use = async (action, value, name, signal) => {
       const buttons = [...d.querySelectorAll('button:not(.su-close)')]; buttons.forEach(b => b.disabled = true);
       try {
-        const result = await setupRequest(`/api/setup/speech/${action}`, 'POST', value);
+        const result = await setupRequest(`/api/setup/speech/${action}`, 'POST', value, signal);
         if (!result.cancelled) {
           selected(name ?? result.rows?.find(row => row.id === 'speech')?.label ?? 'the selected model');
           d.close(); await changed({ background: true });
@@ -299,6 +301,27 @@ export async function speechDialog(changed, speech, selected = () => {}) {
       current.append(icon('ok'), 'In use'); actions.append(current); download.append(actions);
     }
     body.replaceChildren(node('h3', 'On this Mac'), filter, list, toggle, file, node('h3', 'Download'), download, error);
+    for (const { name, id, inUse, bilingual, ultra, installed } of data.native ?? []) {
+      const needsDownload = ultra && !installed;
+      const label = needsDownload ? 'Download & use' : 'Use';
+      const choose = button(label, async () => {
+        choose.textContent = needsDownload ? 'Downloading…' : 'Preparing…';
+        try { await use('use', { id, download: Boolean(needsDownload) }, name, preparing.signal); }
+        finally { choose.textContent = label; }
+      });
+      choose.setAttribute('aria-label', `${label} ${name}`);
+      const detail = node('span');
+      if (inUse) detail.append('In use · ');
+      if (ultra) detail.append('632 MB · 25 European languages, no Chinese · Moondream / FluidInference · ',
+        link('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'));
+      else if (bilingual) detail.append('Beta · Combines both languages on this Mac. Uses more processing power. macOS may download language files.');
+      else detail.append(inUse ? 'On-device · managed by macOS' : 'On-device · macOS may download language files');
+      const option = row(name, detail, inUse ? 'ok' : 'todo', inUse ? [] : [choose]);
+      option.classList.add('su-card', 'su-choice');
+      if (!inUse) option.querySelector('.su-icon').remove();
+      if (needsDownload) download.before(option); else filter.before(option);
+      if (!models.length) list.hidden = true;
+    }
     if (data.truncated) body.append(node('p', 'The scan reached its limit. Choose a file to use another model.', 'su-muted'));
     renderList();
   } catch (e) { showError(e); }
@@ -751,7 +774,7 @@ export class SetupUI {
     switch (r.state) {
       case 'scanning': kind = 'busy'; detail = 'Looking on this Mac…'; break;
       case 'ready':
-        kind = 'ok'; detail = `${r.label} · ${this.details ? `${displayPath(r.path, r.source)} (${source})` : source}${r.streaming === false ? ' · no live preview' : ''} · recordings use about 230 MB an hour, ${this.audioRetention === 'always' ? 'kept until you delete them' : `kept 1 ${{ week: 'week', month: 'month' }[this.audioRetention] ?? 'day'}`}`; actions = [change('Change')]; break;
+        kind = 'ok'; detail = `${r.label} · ${this.details && !['macOS', 'Core ML'].includes(r.source) ? `${displayPath(r.path, r.source)} (${source})` : source}${r.streaming === false ? ' · no live preview' : ''} · recordings use about 230 MB an hour, ${this.audioRetention === 'always' ? 'kept until you delete them' : `kept 1 ${{ week: 'week', month: 'month' }[this.audioRetention] ?? 'day'}`}`; actions = [change('Change')]; break;
       case 'downloading': {
         kind = 'busy'; detail = `${mb(d.bytes)} of ${mb(total)} MB`;
         if (d.etaSeconds !== null) detail += ` · about ${d.etaSeconds >= 60 ? `${Math.round(d.etaSeconds / 60)} min` : `${Math.max(1, d.etaSeconds)} s`} left`;
