@@ -29,7 +29,9 @@ try {
       const make = async (title: string) => { const m = app.store.createMeeting(title); await new Promise(r => setTimeout(r, 15)); return m; };
       const oldest = await make('Fictional garden plan');
       const older = await make('Fictional lab check-in'), target = await make('Fictional budget review');
-      await make('Fictional reading group');
+      const newest = await make('Fictional reading group');
+      const piece = await app.store.addPcm(newest.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
+      app.store.completeChunk(piece.id, { text: 'Chapter four is next.', words: [], backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 2, processRssBytes: 0, timestampKind: 'none' });
       for (const [i, text] of ['The van is booked for Tuesday.', 'Poster drafts are due next week.'].entries()) {
         const c = await app.store.addPcm(target.id, 'mic:fiction', i, i * 60000, 16000, Buffer.alloc(64000));
         app.store.completeChunk(c.id, { text, words: [], backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 2, processRssBytes: 0, timestampKind: 'none' });
@@ -109,6 +111,32 @@ try {
         assert.equal(await page.evaluate(() => localStorage.getItem('meeting-id')), oldest.id, 'not the newest meeting');
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-button', 'focus returns to the meeting button');
         await page.unroute('**/api/meetings/*');
+      });
+
+      await check(`${label}: after the last meeting goes, nothing of it stays shown`, async () => {
+        const remove = async (title: string) => {
+          await page.locator('#meeting-title', { hasText: title }).waitFor();
+          await page.locator('#meeting-button').click();
+          await page.locator('#delete-meeting').click();
+          await page.locator('#delete-go:not([disabled])').waitFor();
+          await page.locator('#delete-go').click();
+          await page.locator('#delete-dialog').waitFor({ state: 'hidden' });
+        };
+        await remove('Fictional garden plan');
+        // The last meeting is in a project and has transcription pieces listed in Settings.
+        const made = await page.evaluate(async id => (await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Fictional book club', fromMeetingId: id }) })).status, newest.id);
+        assert.equal(made, 201);
+        await page.locator('#tab-project:not([hidden])').waitFor({ state: 'attached' });
+        await page.waitForFunction(() => document.querySelectorAll('#jobs .job').length > 0);
+        await remove('Fictional reading group');
+        assert.equal(app.store.meetings().length, 0);
+        await page.waitForFunction(() => !document.querySelector('#jobs .job'));
+        assert.equal(await page.locator('#tab-project').isHidden(), true, 'no project tab');
+        assert.match((await page.locator('#open-meeting').textContent())!, /Add materials|Materials/);
+        assert.equal(await page.locator('#material-scope').isHidden(), true);
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-button');
+        await page.screenshot({ path: join(out, `${label}-empty.png`) });
       });
 
       await check(`${label}: no page errors`, async () => { assert.deepEqual(errors, []); });

@@ -437,7 +437,7 @@ async function refreshStatus() {
 }
 
 async function refreshDetail() {
-  if (!meetingId) { detail = undefined; return; }
+  if (!meetingId) { clearDetail(); return; }
   const requested = meetingId;
   try {
     const data = await api(`/api/meetings/${requested}`);
@@ -481,6 +481,21 @@ async function refreshDetail() {
       return row;
     }));
   } catch { /* status polling reports connection problems */ }
+}
+
+/** No meeting is shown (the last one was deleted, here or elsewhere): nothing of the previous meeting stays in the panels. */
+function clearDetail() {
+  if (detail === undefined && !projectView.project) return;
+  detail = undefined;
+  setProject(null);
+  renderMeetingChip();
+  $('materials').replaceChildren();
+  $('query').closest('.row').hidden = true;
+  $('search-results').hidden = true;
+  $('material-scope').hidden = true;
+  $('jobs').replaceChildren();
+  $('glossary-status').textContent = '';
+  $('build-glossary-note').textContent = '';
 }
 
 function updateTranscriptDownloads(id) {
@@ -4863,7 +4878,6 @@ $('delete-go').onclick = async () => {
     deletingMeeting = null;
     dialog.close();
     if (meetingId === owner || !status.meetings.some(m => m.id === meetingId)) selectMeeting(next?.id ?? null);
-    if (!meetingId) { setProject(null); renderMeetingChip(); } // the last meeting: nothing of its project or materials stays shown
     log(`Deleted “${meeting.title}”.`);
     await refreshStatus();
     await loadProjects(); // project meeting counts

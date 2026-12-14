@@ -261,7 +261,11 @@ export class Boards {
     if (cached) return Promise.resolve(cached);
     let pending = this.loading.get(meetingId);
     if (!pending) {
-      pending = this.read(meetingId).then(board => { if (!this.boards.has(meetingId)) this.boards.set(meetingId, board); return this.boards.get(meetingId)!; })
+      pending = this.read(meetingId).then(board => {
+        if (!this.exists(meetingId)) return board; // deleted while reading: shown once, never kept
+        if (!this.boards.has(meetingId)) this.boards.set(meetingId, board);
+        return this.boards.get(meetingId)!;
+      })
         .finally(() => this.loading.delete(meetingId));
       this.loading.set(meetingId, pending);
     }
@@ -283,7 +287,11 @@ export class Boards {
     }
     return board;
   }
+  private exists(meetingId: string) { return Boolean(this.options.store.db.prepare('SELECT 1 FROM meetings WHERE id=?').get(meetingId)); }
+  /** Only inside mutate(), which keeps the meeting busy, so it cannot be deleted between this check and the rename. */
   private async save(board: Board) {
+    // A change that began before the meeting was deleted (a request still reading its body, a scan loading) never writes it back.
+    if (!this.exists(board.meetingId)) throw Object.assign(new Error('Meeting not found.'), { status: 404 });
     await mkdir(join(this.options.directory, 'board'), { recursive: true });
     const tmp = `${this.path(board.meetingId)}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(board), { mode: 0o600 });
@@ -297,7 +305,7 @@ export class Boards {
       const result = await change(draft);
       draft.version++;
       await this.save(draft);
-      this.boards.set(meetingId, draft);
+      if (this.exists(meetingId)) this.boards.set(meetingId, draft);
       return result;
     }).finally(() => {
       const left = (this.mutating.get(meetingId) ?? 1) - 1;

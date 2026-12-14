@@ -604,7 +604,9 @@ export async function startServer(options: {
     store.registerDeletionGuard('server activity', id => busy(id).length > 0 || capture.active(id) || importing.has(id) || addingMaterial.has(id));
     /** Why "Delete this meeting…" must wait, in the words Move uses; null when nothing named is running. */
     const deletionWait = (meetingId: string) => {
-      const running = [...busy(meetingId), ...(addingMaterial.has(meetingId) ? ['the material being added'] : [])];
+      const running = [...busy(meetingId), ...(importing.has(meetingId) ? ['the import'] : []),
+        ...(capture.active(meetingId) && !busy(meetingId).includes('the recording') ? ['the recording'] : []),
+        ...(addingMaterial.has(meetingId) ? ['the material being added'] : [])];
       return running.length ? `Wait for ${running.join(', ')} to finish before deleting this meeting.` : null;
     };
     /** The deletion engine's own refusals (409), in words; null for any other error. */
@@ -614,7 +616,7 @@ export async function startServer(options: {
       if (/recording has not ended/.test(message)) return 'Wait for the recording to finish before deleting this meeting.';
       if (/replay is still playing/.test(message)) return 'Wait for the replay to finish before deleting this meeting.';
       if (/transcription is still running/.test(message)) return 'Wait for the transcription to finish before deleting this meeting.';
-      if (/references planned path/.test(message)) return 'Another meeting uses this meeting’s saved audio, so it stays while that meeting exists.';
+      if (/references planned path/.test(message)) return 'Another meeting still uses some of this meeting’s files, so it stays while that meeting exists.';
       return 'Wait for this meeting’s AI work to finish before deleting it.';
     };
     // Drain the tail once nothing more is coming: replay finished, or no audio for a minute and nothing queued.

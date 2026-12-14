@@ -134,9 +134,11 @@ export class AudioRetention {
       await this.erase(removal.meetingId, removal.generation);
     }
     if (this.stopped) return;
-    for (const meeting of this.store.meetings()) {
-      let m: Meeting = meeting;
+    for (const listed of this.store.meetings()) {
       if (this.stopped) return;
+      const meeting = this.current(listed.id); // the list was taken before earlier meetings' awaits
+      if (!meeting) continue;
+      let m: Meeting = meeting;
       // Committed removals above are finished even if the setting is now Always or a new generation records.
       if (m.audioRemovedAt !== null || m.audioEmpty || m.audioKept || !this.ready(m)) continue;
       const generation = m.audioGeneration, rows = this.audioRowCount(m.id);
