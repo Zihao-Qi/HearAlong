@@ -351,3 +351,11 @@ test('owner sentences: English marks are held only in quotes after a condition o
     '他说：“We will not delay. Lin will send the budget.”', 'He said：“We will not delay. Lin will send the budget.”',
     '他说“we won\'t ship it today. Lin will send the budget.', '好的。‘Cause we didn\'t finish it. Lin will send the budget.']) assert.equal(owner(line), 'Lin', line);
 });
+
+test('owner sentences: no contractions in Chinese lines; glued English conditions are seen like glued names', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说 ‘30s 超时。好的。’，Lin will send the budget.', '我们不改 ‘30s。好的。’，Lin will send the budget.', '如果 timer 显示 ‘30s 超时。好的。’，Lin will send the budget.'])
+    assert.equal(owner(line), null, line);
+  for (const line of ['Yes,if it is ready,Lin will send the budget.', 'OK,not today,Lin will send the budget.', 'He won\'t,actually,Lin will send the budget.'])
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+});

@@ -240,7 +240,7 @@ export function assignsTo(text: string, name: string): boolean {
   const spaced = scriptSpaced(text).replace(/(?<=\p{Script=Han})[,;:.]|[,;:.](?=\p{Script=Han})|(?<=\p{L}),(?=\p{L})/gu, ' ');
   const line = ` ${lexicalTokens(spaced).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
-  const split = ` ${tokens(text).join(' ')} `;
+  const split = ` ${tokens(spaced).join(' ')} `;
   const { negation, condition } = mandarinMarks(split);
   if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(split)) return false;
   if (/n't /.test(split)) return false;
@@ -256,7 +256,7 @@ export function assignsTo(text: string, name: string): boolean {
  * by a space also split, except inside a quote or bracket whose sentence already has a condition or negation before it:
  * there a split would drop it (如果老板说“OK. Fine.”，Lin will… keeps its 如果; 他说：“We will not delay. Lin will…” is two
  * sentences). A ’ that closes no ‘ is an apostrophe (Lin’s, reviewers’), and so is a ‘ that starts an English contraction
- * (‘90s, ‘Cause), but never one after Chinese text (说‘30s超时。…’). */
+ * (‘90s, ‘Cause), but only in lines without Chinese (说 ‘30s 超时。…’ is a quote). */
 function chineseSentences(line: string): string[] {
   const closes: Record<string, string> = { '“': '”', '‘': '’', '（': '）', '「': '」', '『': '』', '【': '】', '《': '》', '(': ')' };
   const closers = new Set(Object.values(closes));
@@ -269,7 +269,7 @@ function chineseSentences(line: string): string[] {
     if (c === '"') ascii = !ascii;
     else if (closes[c]) {
       if (c === '‘' && /^(?:\d\ds|cause|em|til|bout)(?![\p{L}\p{N}])/iu.test(rest)
-        && !/[\p{Script=Han}，。：；、！？]$/u.test(line.slice(0, i))) continue;
+        && !/\p{Script=Han}/u.test(line)) continue;
       stack.push({ mark: c, hold: unsafeElision(line.slice(from, i).toLowerCase()) });
     } else if (closers.has(c)) {
       const top = stack.at(-1);
