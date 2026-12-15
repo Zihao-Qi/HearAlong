@@ -253,13 +253,14 @@ export function assignsTo(text: string, name: string): boolean {
 }
 /** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
  * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. English . ! ? ; followed
- * by a space also split, except inside a quote or bracket opened right after Chinese text (如果老板说“OK. Fine.”，Lin will…
- * keeps its 如果; He said, “We will not delay. Lin will…” is two sentences). A ’ that closes no ‘ is an apostrophe (Lin’s,
- * reviewers’), and so is a ‘ that starts a contraction (‘90s, ‘cause, ‘em). */
+ * by a space also split, except inside a quote or bracket whose sentence already has a condition or negation before it:
+ * there a split would drop it (如果老板说“OK. Fine.”，Lin will… keeps its 如果; 他说：“We will not delay. Lin will…” is two
+ * sentences). A ’ that closes no ‘ is an apostrophe (Lin’s, reviewers’), and so is a ‘ that starts an English contraction
+ * (‘90s, ‘Cause), but never one after Chinese text (说‘30s超时。…’). */
 function chineseSentences(line: string): string[] {
   const closes: Record<string, string> = { '“': '”', '‘': '’', '（': '）', '「': '」', '『': '』', '【': '】', '《': '》', '(': ')' };
   const closers = new Set(Object.values(closes));
-  const stack: { mark: string; han: boolean }[] = [];
+  const stack: { mark: string; hold: boolean }[] = [];
   const out: string[] = [];
   let ascii = false, from = 0;
   for (let i = 0; i < line.length; i++) {
@@ -267,15 +268,16 @@ function chineseSentences(line: string): string[] {
     const rest = line.slice(i + 1);
     if (c === '"') ascii = !ascii;
     else if (closes[c]) {
-      if (c === '‘' && /^(?:\d\ds|cause|em|til|bout|n)\b/u.test(rest)) continue;
-      stack.push({ mark: c, han: /[\p{Script=Han}，。：；、！？]\s*$/u.test(line.slice(0, i)) });
+      if (c === '‘' && /^(?:\d\ds|cause|em|til|bout)(?![\p{L}\p{N}])/iu.test(rest)
+        && !/[\p{Script=Han}，。：；、！？]$/u.test(line.slice(0, i))) continue;
+      stack.push({ mark: c, hold: unsafeElision(line.slice(from, i).toLowerCase()) });
     } else if (closers.has(c)) {
       const top = stack.at(-1);
       if (c === '’' && top?.mark !== '‘') continue; // an apostrophe
       // A closer pops its own opener; ）and ) close either bracket (（draft)); another stray closer pops the innermost.
       if (top) stack.pop();
     } else if ('。？！；'.includes(c) ? !stack.length && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(rest)
-      : '.!?;'.includes(c) && /^\s/u.test(rest) && !stack.some(s => s.han)) {
+      : '.!?;'.includes(c) && /^\s/u.test(rest) && !stack.some(s => s.hold)) {
       out.push(line.slice(from, i + 1)); from = i + 1;
     }
   }
