@@ -5,7 +5,7 @@ import { hasHan, markCounts, tokens } from './transcript-words.ts';
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 // One comparison-only lexicon. Missing positive words are conservative; never
 // delete them or glue their neighbors. Memory's character policy stays unchanged.
-const POSITIVE = new Set('不同 不断 不斷 不少 不过 不過 不得不 不仅 不僅 不但 不光 不管 不错 不錯 差不多 非常 未来 未來 无论 無論 无线 無線 别人 別人 别的 別的 个别 個別 组别 組別 辨别 辨別 类别 類別 区别 區別 特别 特別 级别 級別 差别 差別 分别 分別 识别 識別 不久 不论 不論 不妨 无缝 無縫 无损 無損 无监督 無監督 无人机 無人機 无障碍 無障礙 非洲'.split(' '));
+const POSITIVE = new Set('不同 不断 不斷 不少 不过 不過 不得不 不仅 不僅 不但 不光 不管 不错 不錯 差不多 非常 未来 未來 无论 無論 无线 無線 别人 別人 别的 別的 类别 類別 区别 區別 特别 特別 级别 級別 差别 差別 分别 分別 识别 識別 不久 不论 不論 不妨 无缝 無縫 无损 無損 无监督 無監督 无人机 無人機 无障碍 無障礙 非洲'.split(' '));
 const POSITIVE_LENGTH = Math.max(...[...POSITIVE].map(word => word.length));
 const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有没有 有沒有 可不可以 行不行 好不好 对不对 對不對'.split(' '));
 const CONDITIONS = new Set('如果 除非 假如 若 要是 只要 万一 萬一 否则 否則 不然 要不然 的话 的話 一旦 假设 假設 前提是'.split(' '));
@@ -34,7 +34,6 @@ function comparisonMarks(text: string, quote = false) {
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
     if (/^要?不然/u.test(word)) { conditions++; continue; } // otherwise (不然就), not a negative
-    if (word === '要不' && !nextIs(i, '要')) continue; // 要不我们周五发布吧: a suggestion, not a negative
     // An A-not-A (能不能, 方便|不|方便, 通过了没有？) is a question, or a real negative after a split noun (董事会|不会
     // read as 董事|会不会, 许可|不可以) — the segmenter cannot tell which. Decisions and actions rarely quote a
     // question, so every A-not-A is unclear and the item goes to review.
@@ -51,7 +50,7 @@ function comparisonMarks(text: string, quote = false) {
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
     // 评审不过。 (fails review) and 不过关 deny; 不过 elsewhere is “but”.
-    if (/^不[过過]$/u.test(word) && (nextIs(i, '关') || nextIs(i, '關') || /^\s*了?\s*(?:[。.!！?？;；]|$)/u.test(plain.slice(words[i].index + 2)))) { negations++; continue; }
+    if (/^不[过過]$/u.test(word) && (nextIs(i, '关') || nextIs(i, '關') || /^\s*(?:[。.!！?？;；]|$)/u.test(plain.slice(words[i].index + 2)))) { negations++; continue; }
     // ICU may split a positive lexeme (无|监督, 无人|机). Match only whole,
     // adjacent word segments from the ONE lexicon, never a substring of a word.
     let positiveEnd = -1, lexeme = '';
@@ -66,7 +65,7 @@ function comparisonMarks(text: string, quote = false) {
   // Reuse memory's English counters without feeding them Han characters.
   const english = plain.replace(/\p{Script=Han}+/gu, ' ');
   const base = markCounts(english.replace(/\bprovided\b/giu, 'supplied')
-    .replace(/\b(?:nothing|nobody|neither|unchanged|unfinished|unable|unavailable|unsupported|unapproved|unresolved|unsuccessful|unstable)\b/giu, 'not'));
+    .replace(/\b(?:nothing|nobody|neither|unchanged|unfinished|unable)\b/giu, 'not'));
   negations += base.negations + (english.match(/\bunless\b/giu)?.length ?? 0);
   conditions += base.conditions + (english.match(/\b(?:assuming|in\s+case|as\s+long\s+as|only\s+(?:after|when)|subject\s+to|otherwise|(?:provided|providing)\s+that)\b/giu)?.length ?? 0);
   conditions += english.match(/\bonce\s+(?!(?:a|an|every|per|more|again|or|on|in|at|for|with|to|from|during|by|daily|weekly|monthly|yet|already|only)\b)(?=[a-z])/giu)?.length ?? 0;
@@ -190,8 +189,11 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     numbers.add((value === '0' ? '' : sign) + value);
   }
   // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written.
-  // A label has a capital letter and no other lowercase run than a short suffix (Q2, P0, TLS1.3, IPv4; not Use40).
-  for (const m of text.normalize('NFKC').matchAll(/(?<![A-Za-z\d§-])((?:[A-Z]{2,5}|[A-Z]{2}[a-z]|[A-Z])\d+(?:\.\d+)?)(?![A-Za-z\d])/gu)) numbers.add(m[1].toLowerCase());
+  // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written, also right after Han text (在Q2发布).
+  for (const m of plain.matchAll(/(?<![a-z\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) {
+    // Not a word glued to a number in speech-to-text output (Use40个, at3点).
+    if (!/^(?:e|use|need|run|set|add|get|is|are|at|in|on|to|by|for|of|and|or|the|an|we|top|take|have)\d/u.test(m[1])) numbers.add(m[1]);
+  }
   if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part.replace(/±/gu, ' plusminus ')))) numbers.add(number);
   return numbers;
 }

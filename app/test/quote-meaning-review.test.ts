@@ -162,12 +162,18 @@ test('review 13: labels after Han, un- negators, 要不 suggestions, 個別, Tra
   const caught: [string, string][] = [
     ['我们在Q3发布。', '我们在Q2发布。'], ['这是一个P2的bug。', '这是一个P0的bug。'], ['升级到TLS1.2。', '升级到TLS1.3。'],
     ['We will launch in Q3.', 'We need 3 engineers to launch in Q2.'], ['We can release on Friday.', 'We are unable to release on Friday.'],
-    ['The staging server is available.', 'The staging server is unavailable.'], ['We will not release on Friday.', '要不我们周五发布吧。'],
-    ['No users encountered login timeouts.', '个别用户遇到登录超时。'], ['The tests passed.', '測試不過。'], ['The tests passed.', '测试不过了。'],
+    ['The tests passed.', '測試不過。'],
   ];
   for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
-  const faithful: [string, string][] = [
-    ['A few users hit login timeouts.', '个别用户遇到登录超时。'], ['We cannot release on Friday.', 'We are unable to release on Friday.'],
+  const faithful: [string, string][] = [ ['We cannot release on Friday.', 'We are unable to release on Friday.'],
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});
+
+test('review 14: regressions of the previous commit stay fixed', () => {
+  for (const [item, quote] of [['Ship v2.', 'Ship V2-rc1.'], ['This is a p2 bug.', 'This is a p0 bug.'], ['Upgrade to iOS18.', 'Upgrade to iOS17.'],
+    ['第二组上线。', '第二组别上线。'], ['通过就延期。', '要不通过就延期。'], ['Do not fix the build.', 'Fix the unstable build.']])
+    assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  for (const [item, quote] of [['Upgrade to V2.1.3.', 'Upgrade to v2.1.3.'], ['This is a P0 bug.', 'this is a p0 bug.'], ['这个方案非常合适。', '这个方案再合适不过了。']])
+    assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
