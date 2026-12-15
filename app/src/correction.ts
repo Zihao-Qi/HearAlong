@@ -49,14 +49,16 @@ function findWord(text: string, needle: string, from = 0): number {
 const STOP = new Set(['the', 'a', 'an', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'is', 'are', 'this', 'that', 'it', 'we', 'with', 'as', 'be', 'by',
   'your', 'my', 'our', 'their', 'his', 'her', 'its', 'these', 'those']);
 /** Words that cannot be a misheard project term: a line made only of these is checked without a model call. */
-const FILLER = new Set([...STOP, 'so', 'uh', 'um', 'uhm', 'hmm', 'mm', 'okay', 'ok', 'yeah', 'yes', 'yep', 'no', 'not', 'right', 'well', 'then', 'now',
+const FILLER = new Set([...STOP, 'so', 'uh', 'huh', 'um', 'uhm', 'hmm', 'mm', 'okay', 'ok', 'yeah', 'yes', 'yep', 'no', 'not', 'right', 'well', 'then', 'now',
   'i', 'you', 'he', 'she', 'they', 'me', 'him', 'them', 'us', 'just', 'like', 'mean', 'know', 'think', 'but', 'if', 'oh', 'ah', 'actually', 'also',
   'here', 'there', 'what', 'how', 'why', 'when', 'do', 'did', 'does', 'was', 'were', 'have', 'has', 'had', 'will', 'can', 'could', 'would', 'should',
   'all', 'some', 'one', 'two', 'thing', 'things', 'very', 'really', 'good', 'great', 'thanks', 'thank', 'sure', 'exactly', 'maybe', 'because']);
 /** A line of filler words only, holding no glossary term or known variant (a variant could itself be common words). */
 export function fillerOnly(text: string, terms: GlossaryTerm[] = [], learned: Record<string, string[]> = {}): boolean {
   const lower = text.toLowerCase();
-  if (!lower.split(/[^a-z']+/).filter(Boolean).every(w => FILLER.has(w.replace(/'/g, '')) || FILLER.has(w))) return false;
+  if (/[\p{Script=Han}\p{N}]/u.test(lower)) return false;
+  const words = lower.match(/[\p{L}\p{M}']+/gu) ?? [];
+  if (!words.length || !words.every(w => FILLER.has(w.replace(/'/g, '')) || FILLER.has(w))) return false;
   const phrases = [...terms.flatMap(t => [t.term, ...t.spokenVariants, ...(t.heard ?? [])]), ...Object.values(learned).flat()];
   return !phrases.some(p => p.trim() && findWord(lower, p.toLowerCase()) >= 0);
 }

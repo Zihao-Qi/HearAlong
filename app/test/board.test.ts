@@ -263,6 +263,68 @@ test('the Investigate matrix and the user path keep every attempt', async () => 
   } finally { await f.close(); }
 });
 
+for (const rejection of ['citation', 'quote', 'contradiction'] as const) test(`all-dropped ${rejection} scans skip silently, let automatic scans advance, and retry manually`, async t => {
+  const lines = ['We will not release the model before Friday.', 'Keep the painted lanterns on the lower workshop rack.'];
+  const f = await fixture(lines, BOARD.windowMs + 10_000);
+  let now = 1_000_000;
+  const good = { type: 'claim', text: lines[0], quote: lines[0], cites: ['S1'], confidence: 'medium', materials: false, nonProject: false };
+  const bad = rejection === 'citation' ? { ...good, cites: ['S99'] }
+    : rejection === 'quote' ? { ...good, quote: 'We will not release a different prototype next Monday.' }
+    : { ...good, text: 'We will release the model before Friday.' };
+  const replies = [answer([bad]), answer([]), answer([good])];
+  const messages: string[] = [];
+  const boards = new Boards({ store: f.store, directory: f.directory, clock: () => now, actions: null,
+    glossaryFor: async () => null, hasMaterials: () => false, ask: async message => { messages.push(message); return replies.shift()!; } });
+  t.after(async () => { await boards.close(); await f.close(); });
+  const [first, second] = f.segments();
+  await boards.requestScan(f.meeting.id);
+  let saved = await boards.load(f.meeting.id);
+  assert.deepEqual(saved.covered, {});
+  assert.deepEqual(saved.skipped, { [first.id]: first.revision });
+  assert.equal(saved.scans[0].raw, 1);
+  assert.equal(saved.scans[0].dropped.length, 1);
+  assert.equal(saved.scans[0].error, undefined);
+  assert.deepEqual((await boards.status(f.meeting.id)).gaps, [], 'rejected items do not create a user-actionable gap');
+  now += BOARD.maxWaitMs;
+  await boards.tick(f.meeting.id, false);
+  assert.equal(messages.length, 2, 'the next automatic scan advances to the later window');
+  assert.ok(messages[1].includes(lines[1]));
+  assert.ok(!messages[1].includes(lines[0]), 'the rejected window is outside the later context');
+  saved = await boards.load(f.meeting.id);
+  assert.deepEqual(saved.covered, { [second.id]: second.revision }, 'a genuinely empty response still covers');
+  assert.equal(await boards.hasBacklog(f.meeting.id), false);
+  await boards.scanAll(f.meeting.id);
+  await boards.close(); // waits for the admitted manual scan, no arbitrary timeout
+  saved = await boards.load(f.meeting.id);
+  assert.equal(messages.length, 3);
+  assert.ok(messages[2].includes(lines[0]));
+  assert.equal(saved.cards.length, 1);
+  assert.deepEqual(saved.covered, { [second.id]: second.revision, [first.id]: first.revision });
+  assert.deepEqual(saved.skipped, {});
+  assert.deepEqual(saved.gaps, []);
+});
+
+test('partially kept and entirely merged responses cover their windows normally', async t => {
+  const f = await fixture(['Keep the painted lanterns on the lower workshop rack.']);
+  const [first] = f.segments();
+  const good = { type: 'decision', text: first.text, quote: first.text, cites: ['S1'], confidence: 'medium', materials: false, nonProject: false };
+  const replies = [answer([good, { ...good, cites: ['S99'] }]), answer([good])];
+  const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: null,
+    glossaryFor: async () => null, hasMaterials: () => false, ask: async () => replies.shift()! });
+  t.after(async () => { await boards.close(); await f.close(); });
+  await boards.requestScan(f.meeting.id);
+  assert.deepEqual((await boards.load(f.meeting.id)).covered, { [first.id]: first.revision });
+  f.store.applyEdits(first.id, first.revision, `${first.text} Again.`, []);
+  const [changed] = f.segments();
+  await boards.requestScan(f.meeting.id);
+  const saved = await boards.load(f.meeting.id);
+  assert.deepEqual(saved.covered, { [first.id]: changed.revision });
+  assert.deepEqual(saved.skipped ?? {}, {});
+  assert.equal(saved.cards.length, 1);
+  assert.equal(saved.scans.at(-1)?.merged, 1);
+  assert.equal(saved.scans.at(-1)?.kept, 0, 'no fresh card is not the same as no accepted item');
+});
+
 test('failed scans skip a window without covering it; a manual scan retries it', async () => {
   const f = await fixture();
   try {

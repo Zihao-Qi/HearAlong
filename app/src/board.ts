@@ -37,7 +37,7 @@ export type Board = {
   scans: ScanLog[]; lastScanAt: number | null; preset: 'discussion' | 'lecture';
   /** Consecutive failed scans of the window starting at `start`; after 3 the window is skipped and recorded as a gap. */
   failures?: { start: number; count: number };
-  /** Revisions skipped after repeated failed scans: kept apart from covered ones and retried by "Scan this meeting". */
+  /** Revisions skipped after repeated failures or all-rejected items; retried by "Scan this meeting", not automatic scans. */
   skipped?: Record<string, number>;
   gaps?: { startMs: number; endMs: number; reason: string }[];
 };
@@ -425,6 +425,13 @@ export class Boards {
         return [] as Card[];
       }
       latest.failures = undefined;
+      if (log.raw > 0 && !items.length) {
+        // Rejected proposals are not evidence that the window had nothing worth a card.
+        // Move on automatically, but let a manual scan retry; no user-actionable gap.
+        latest.skipped = { ...(latest.skipped ?? {}) };
+        for (const s of window.target) latest.skipped[s.id] = s.revision;
+        return [] as Card[];
+      }
       for (const s of window.target) { latest.covered[s.id] = s.revision; if (latest.skipped) delete latest.skipped[s.id]; }
       const fresh: Card[] = [];
       for (const item of items) {
