@@ -335,3 +335,10 @@ test('owner sentences: single quotes and apostrophes are counted apart, English 
     assert.equal(owner(line), 'Lin', line);
   assert.equal(assignsTo('We need 1,000 lanterns. Lin will send the budget.'.split('. ')[1], 'Lin'), true);
 });
+
+test('owner sentences: quotes opened after Chinese text hold English sentence marks; English quotes and contractions do not', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说‘10点开会。好的。’，Lin will send the budget.', '我们不改‘10点开会。好的。’，Lin will send the budget.']) assert.equal(owner(line), null, line);
+  for (const line of ['We didn\'t ship it ‘cause it failed. Lin will send the budget.', 'He said, “We will not delay. Lin will send the budget.”',
+    'He said “we won\'t ship it today. Lin will send the budget.', 'We will not ship it （draft). Lin will send the budget.']) assert.equal(owner(line), 'Lin', line);
+});

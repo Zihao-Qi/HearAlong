@@ -253,22 +253,29 @@ export function assignsTo(text: string, name: string): boolean {
 }
 /** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
  * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. English . ! ? ; followed
- * by a space also split, but never inside Chinese quotes or brackets (如果老板说“OK. Fine.”，Lin will… keeps its 如果).
- * ‘ ’ are counted apart: a ’ with no open ‘ is an apostrophe (Lin’s, reviewers’), and ‘ before a digit too (‘90s). */
+ * by a space also split, except inside a quote or bracket opened right after Chinese text (如果老板说“OK. Fine.”，Lin will…
+ * keeps its 如果; He said, “We will not delay. Lin will…” is two sentences). A ’ that closes no ‘ is an apostrophe (Lin’s,
+ * reviewers’), and so is a ‘ that starts a contraction (‘90s, ‘cause, ‘em). */
 function chineseSentences(line: string): string[] {
-  const open = '“（「『【《(', close = '”）」』】》)', wideOpen = '“（「『【《', wideClose = '”）」』】》';
+  const closes: Record<string, string> = { '“': '”', '‘': '’', '（': '）', '「': '」', '『': '』', '【': '】', '《': '》', '(': ')' };
+  const closers = new Set(Object.values(closes));
+  const stack: { mark: string; han: boolean }[] = [];
   const out: string[] = [];
-  let depth = 0, wide = 0, single = 0, ascii = false, from = 0;
+  let ascii = false, from = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     const rest = line.slice(i + 1);
     if (c === '"') ascii = !ascii;
-    else if (c === '‘') { if (!/^\d/u.test(rest)) single++; }
-    else if (c === '’') { if (single) single--; }
-    else if (open.includes(c)) { depth++; if (wideOpen.includes(c)) wide++; }
-    else if (close.includes(c)) { depth = Math.max(0, depth - 1); if (wideClose.includes(c)) wide = Math.max(0, wide - 1); }
-    else if ('。？！；'.includes(c) ? !depth && !single && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(rest)
-      : '.!?;'.includes(c) && /^\s/u.test(rest) && !wide && !single) {
+    else if (closes[c]) {
+      if (c === '‘' && /^(?:\d\ds|cause|em|til|bout|n)\b/u.test(rest)) continue;
+      stack.push({ mark: c, han: /[\p{Script=Han}，。：；、！？]\s*$/u.test(line.slice(0, i)) });
+    } else if (closers.has(c)) {
+      const top = stack.at(-1);
+      if (c === '’' && top?.mark !== '‘') continue; // an apostrophe
+      // A closer pops its own opener; ）and ) close either bracket (（draft)); another stray closer pops the innermost.
+      if (top) stack.pop();
+    } else if ('。？！；'.includes(c) ? !stack.length && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(rest)
+      : '.!?;'.includes(c) && /^\s/u.test(rest) && !stack.some(s => s.han)) {
       out.push(line.slice(from, i + 1)); from = i + 1;
     }
   }
