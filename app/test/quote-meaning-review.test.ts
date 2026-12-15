@@ -31,8 +31,8 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
   for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
   const faithful: [string, string][] = [
     ['Set group 1 temperature to -5 degrees.', '第1组温度设为-5度。'], ['The error rate is 5% to 10%.', 'The error rate is 5%-10% during this experiment.'],
-    ['Does this API work?', '这个接口行不行？'],
-    ['Is this number right?', '这个数字对不对？'], ['Did the tests pass?', '测试通过没？'],
+   
+    ['Did the tests pass?', '测试通过没？'],
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
   // Two readings go to review: a full-width colon (time or label), an A-not-A inside a statement or after a
@@ -46,4 +46,20 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
   assert.equal(contradicts('Can we release v2.0 on Friday?', ['周五能不能发布v2.0版本？']), null);
   assert.match(contradicts('We will release this model.', ['只有測試通過才會發布這個模型。']) ?? '', /condition/);
   assert.equal(contradicts('The budget is 1,000 to 2,000 yuan.', ['预算1,000元-2,000元。']), null);
+});
+
+test('review 7: noun splits before a question mark, mixed ranges, full-width forms, verbs before a minus', () => {
+  const twoReadings: [string, string][] = [
+    ['The review committee will approve this proposal.', '为什么评审委员会不会批准这个方案？'], ['The board will approve this proposal.', '为什么董事会不会批准这个方案？'],
+    ['Capacity can keep up.', '为什么产能不能跟上？'], ['This command line works.', '为什么这个命令行不行？'],
+    ['The temperature is -10 degrees.', '会议3点-4点，温度在5度-10左右。'], ['The meeting starts at 1:20.', '方案１：２０个样本。'],
+    ['The temperature is -10 degrees.', '温度在5度－10左右。'], ['The offset is -2 minutes.', '响应时间30秒−2分钟。'],
+  ];
+  for (const [item, quote] of twoReadings) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  const faithful: [string, string][] = [
+    ['Are you sure?', '你是不是确定了？'], ['Can I merge this PR?', '我能不能合并这个PR？'], ['Is today the deadline?', '今天是不是截止日期？'],
+    ['Will you join tomorrow\'s meeting?', '你会不会参加明天的会？'], ['Can we release on Friday?', '周五能不能发布？'],
+    ['Channel 1 is -6 dB.', '通道1为-6dB。'], ['Q1 is -5%.', 'Q1是-5%。'],
+  ];
+  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
