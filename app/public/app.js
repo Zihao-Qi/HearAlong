@@ -209,16 +209,18 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
     }
     if (action === 'lookUp' && actionsView.web !== true) return;
     if (action === 'other') { $('selection-other').hidden = false; $('selection-prompt').focus(); return; }
+    const owner = meetingId;
     await startAction(action, menuSelection);
-    if (layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
+    if (meetingId === owner && layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
   });
 }
 $('selection-other').onsubmit = guarded(async event => {
   event.preventDefault();
   if (!menuSelection) return;
+  const owner = meetingId;
   await startAction('other', menuSelection, $('selection-prompt').value);
   $('selection-prompt').value = '';
-  if (layoutView.folded && !layoutView.compact) openPane('board');
+  if (meetingId === owner && layoutView.folded && !layoutView.compact) openPane('board');
 });
 
 
@@ -726,19 +728,27 @@ function openPane(tab, jumping = false) {
   if (layoutView.folded) setFolded(false, true, tab, !jumping); else showTab(tab);
 }
 /** Fold or open the right pane (wide layout). The width is kept, so opening restores it. */
+let foldScrollPending = false; // a restore waits for the next frame: the pane's scrollTop still reads 0 until then
 function setFolded(folded, save = true, tab = notesView.tab, restore = true) {
   if (save) store.set('pane-folded', folded ? '1' : '0');
   if (folded === layoutView.folded) return;
+  closeSelectionMenu(); // it is placed for the old transcript width
   if (folded) {
-    saveScroll(); // display:none drops the pane's scroll position
+    if (!foldScrollPending) saveScroll(); // display:none drops the pane's scroll position
+    const active = document.activeElement;
+    const hadFocus = active && ($('board-pane').contains(active) || $('memory-popover').contains(active));
     closeNotesMenu(); plansView?.closeMenu(); $('memory-popover').hidden = true;
-    if ($('board-pane').contains(document.activeElement)) $('divider').focus(); // focus never falls to the page
+    if (hadFocus) $('divider').focus(); // focus never falls to the page
   }
   layoutView.folded = folded;
   markFolded();
   if (folded) return;
   showTab(tab); // what a pane coming on screen does (badge, refresh), for the tab it opens on
-  if (restore) restoreScroll();
+  if (restore) {
+    restoreScroll();
+    foldScrollPending = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { foldScrollPending = false; }));
+  }
 }
 function markFolded() {
   const folded = layoutView.folded;
@@ -805,6 +815,10 @@ function applyLayout() {
       activeBefore.focus({ preventScroll: true });
       requestAnimationFrame(() => { if (document.activeElement === activeBefore) activeBefore.scrollIntoView({ block: 'nearest' }); });
     } else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
+  }
+  if (changed && !compact && layoutView.folded && activeBefore && ($('board-pane').contains(activeBefore) || $('memory-popover').contains(activeBefore))) {
+    $('memory-popover').hidden = true;
+    $('divider').focus(); // the pane is folded in the wide layout: focus never falls to the page
   }
   fitStartMenu();
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
