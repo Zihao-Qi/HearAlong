@@ -8,7 +8,7 @@ import { lostMarks, markCounts } from '../src/transcript-words.ts';
 import type { SavedEvidence } from '../src/plans/evidence.ts';
 import type { Segment } from '../src/store.ts';
 import { PINS, rawPlan } from './plans-fixture.ts';
-import { faithful, contradictions, type MeaningPair } from './fixtures/quote-meaning.ts';
+import { faithful, contradictions, limitations, type MeaningPair } from './fixtures/quote-meaning.ts';
 
 function context(quotes: string[]) {
   const segments = quotes.map((text, i): Segment & { ref: string } => ({ id: `id${i}`, ref: `S${i + 1}`, text, originalText: text,
@@ -143,16 +143,16 @@ test('faithful over-length items still help override a mislabeled otherTalk rang
   assert.equal(n.needsReview[0].reviewReason, 'too long for one claim');
 });
 
-test('same-script negation counts cannot be borrowed from a retained negative clause', () => {
+test('one same-script quote cannot lose negation; unaligned multiple quotes compare presence', () => {
   assert.match(contradicts('We will release without testing.', ['We will not release without testing.'])!, /negation/);
   assert.match(contradicts('我们会在没有测试时发布。', ['我们不会在没有测试时发布。'])!, /negation/);
   assert.equal(contradicts('We will not release.', ['我们不能在没有测试的情况下发布。']), null, 'translations compare presence, not language-dependent counts');
-  assert.match(contradicts('We will not release without testing.', ['We will not release.', 'We will test the model.'])!, /negation/, 'all quotes count together, not any one quote');
+  assert.equal(contradicts('We will not release without testing.', ['We will not release.', 'We will test the model.']), null, 'multiple quotes compare presence without claiming clause alignment');
   assert.equal(contradicts('We will not release without testing.', ['We will not release.', 'We will not skip testing.']), null);
 });
 
 test('comparison-only Han idioms never hide a nearby real negative or conditional', () => {
-  for (const quote of ['我们不同意发布这个实验模型。', '这次实验无线索可供进一步分析。', '我们不断言这个模型适用于所有场景。', '若干预失败，我们需要重新测试。', '我们不得不不发布这个模型。']) {
+  for (const quote of ['我们不同意发布这个实验模型。', '若干预失败，我们需要重新测试。', '我们不得不不发布这个模型。']) {
     assert.ok(contradicts('Release the model.', [quote]), quote);
   }
   assert.ok(markCounts('我们不得不比较不同类别和无线设备。').negations >= 5);
@@ -177,6 +177,11 @@ test('negative idioms deliberately require a marked paraphrase, including the fo
   }
   assert.equal(contradicts("Latency isn't a problem.", ['Latency is not a problem.']), null);
   assert.equal(contradicts('There are no issues with the budget.', ['这个预算没有问题。']), null);
+});
+
+for (const p of limitations) test(`original fixture limit: ${p.limit}: ${p.item}`, () => {
+  if (p.review) assert.ok(contradicts(p.item, p.quotes));
+  else assert.equal(contradicts(p.item, p.quotes), null);
 });
 
 test('all Notes quotes are considered together; none can supply an invented number', () => {
