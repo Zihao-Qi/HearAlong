@@ -34,7 +34,7 @@ test('fixture size and shared checker contract: faithful paraphrases pass and mi
   assert.ok(faithful.length >= 30);
   assert.ok(contradictions.length >= 15);
   for (const p of faithful) assert.equal(contradicts(p.item, p.quotes), null, JSON.stringify(p));
-  for (const p of contradictions) assert.match(contradicts(p.item, p.quotes) ?? '', /contradicts.*quote/i, JSON.stringify(p));
+  for (const p of contradictions) assert.match(contradicts(p.item, p.quotes) ?? '', /contradict.*quote/i, JSON.stringify(p));
 });
 
 test('signed numbers stay exact without numeric precision loss or phrase-boundary borrowing', () => {
@@ -66,18 +66,18 @@ for (const [i, p] of contradictions.entries()) {
   test(`Board contradiction ${i + 1}: ${p.item}`, () => {
     const b = board(p);
     assert.equal(b.kept.length, 0, 'Board must not publish the opposite meaning with a real quote');
-    assert.match(b.dropped[0].reason, /contradicts.*quote/i);
+    assert.match(b.dropped[0].reason, /contradict.*quote/i);
   });
   test(`Notes contradiction ${i + 1}: ${p.item}`, () => {
     const n = notes(p);
     assert.equal(n.decisions.length, 0);
-    assert.match(n.needsReview[0].reviewReason!, /contradicts.*quote/i);
+    assert.match(n.needsReview[0].reviewReason!, /contradict.*quote/i);
     assert.deepEqual(n.needsReview[0].quotes?.map(q => q.quoteIn), p.quotes.map(() => 'corrected'), 'the quote evidence itself is still valid');
   });
   test(`Plans contradiction ${i + 1}: ${p.item}`, () => {
     const r = plans(p);
     assert.equal(r.evidence['r:k1'].result.ok, false);
-    assert.match(r.evidence['r:k1'].result.reason!, /contradicts.*quote/i);
+    assert.match(r.evidence['r:k1'].result.reason!, /contradict.*quote/i);
     assert.ok(r.plans[0].review.some(row => row.item === 'r:k1'));
     assert.equal(r.plans[0].answer?.check, 'unchecked', 'a contradictory source cannot verify an answer that uses it');
   });
@@ -105,7 +105,7 @@ test('Plans apply the same meaning rule to read files and fetched pages, preserv
     const checked = checkPlans({ plans: [rawPlan({ from: ['S1'], stateNow: [{ id: 'k1', text: item, source }] })] }, { ...c, refs });
     const entry = checked.evidence['r:k1'];
     assert.equal(entry.result.ok, false);
-    assert.match(entry.result.reason!, /contradicts.*quote/);
+    assert.match(entry.result.reason!, /contradict.*quote/);
     assert.equal(entry.source?.quote, quote);
     assert.equal(entry.result.excerpt, quote);
     assert.equal(entry.evidence, 'e1');

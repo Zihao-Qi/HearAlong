@@ -11,34 +11,41 @@ const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有
 const CONDITIONS = new Set('如果 除非 假如 若 要是 只要 万一 萬一 否则 否則 不然 要不然 的话 的話 一旦 假设 假設 前提是'.split(' '));
 const numeral = /^[\d零一二三四五六七八九十百千万萬亿億两兩]+$/u;
 function comparisonMarks(text: string, quote = false) {
-  // “No. 2” keeps its no here: “Did they approve? No. 2 people objected” must not lose it. A faithful “option 2”
-  // for “option No. 2” goes to review, which is the safe side.
   let plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'");
+  // Where a phrase has two readings that differ in meaning, the check does not guess: the item goes to review.
+  // “No. 2” (an ordinal, or “No.” then “2 people objected”) is such a phrase.
+  let unclear = /\bno\.\s*\d/u.test(plain);
+  plain = plain.replace(/\bno\.\s*(?=\d)/gu, ' ');
   // Only a quote's leading discourse marker, not every no/not in an idiom.
   if (quote) plain = plain.replace(/^\s*(?:no|不|没有|沒有|不是)\s*,\s*/iu, '');
   const words = [...segmenter.segment(plain)].filter(s => s.isWordLike);
   const adjacent = (i: number) => i > 0 && i < words.length && !plain.slice(words[i - 1].index + words[i - 1].segment.length, words[i].index).trim();
   const nextIs = (i: number, next: string) => words[i + 1]?.segment === next && adjacent(i + 1);
-  const question = (i: number) => !/^[^。.!?！？;；]*[。.!！;；]/u.test(plain.slice(words[i].index + words[i].segment.length));
+  // A direct question: a question mark ends the clause (a decimal point or file name does not end it).
+  const question = (i: number) => /^(?:[^。!?！？;；.]|\.(?=\S))*[?？]/u.test(plain.slice(words[i].index + words[i].segment.length));
+  // ICU may have split a noun ending in the A-not-A's first character (董事会|不会 → 董事|会不会, 产能|不能).
+  const glued = (i: number) => adjacent(i) && [...segmenter.segment(words[i - 1].segment + words[i].segment[0])]
+    .filter(s => s.isWordLike).length === 1;
   let negations = 0, conditions = 0;
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
     if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
-    if (word === '只有' && words.slice(i + 1).some(next => /^才(?:能|可以|行|能够|能夠|算)?$/u.test(next.segment)
+    if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
     if (word === '不然' || word === '要不然') continue; // otherwise, not a negative
-    // A-not-A is a question only before a question mark or in unpunctuated speech. Before 。 ICU may have split
-    // 董事会|不会 as 董事|会不会, and the negative is real; an indirect question then goes to review (safe side).
-    if (question(i)) {
-      if (QUESTIONS.has(word)) continue;
+    // A-not-A asks only in a direct question with no glued noun before it. Inside a statement (确认能不能…) or
+    // after a possible noun split (董事|会不会), it is either a question or a real negative: unclear.
+    {
       const previous = words[i - 1]?.segment;
-      // Repeated predicates, not noun suffixes or numerals (方案一|不一定).
-      if (adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word)) {
-        if (word.length > 1 && word.slice(1).startsWith(previous)) continue;
-        if (word.length === 1 && adjacent(i + 1) && words[i + 1].segment.startsWith(previous)) continue;
+      const repeated = adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word) && (
+        word.length > 1 && word.slice(1).startsWith(previous) ||
+        word.length === 1 && adjacent(i + 1) && words[i + 1].segment.startsWith(previous));
+      if (QUESTIONS.has(word) || repeated) {
+        if (!question(i) || QUESTIONS.has(word) && glued(i)) unclear = true;
+        continue;
       }
       // 通过了没有？ / 做完没？ ask; they do not deny.
       if (/^(?:了)?[没沒]有?$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) continue;
@@ -63,7 +70,10 @@ function comparisonMarks(text: string, quote = false) {
   negations += base.negations + (english.match(/\bunless\b/giu)?.length ?? 0);
   conditions += base.conditions + (english.match(/\b(?:assuming|in\s+case|as\s+long\s+as|only\s+(?:after|when)|subject\s+to|otherwise|(?:provided|providing)\s+that)\b/giu)?.length ?? 0);
   conditions += english.match(/(?:^|[.!?,])\s*once\s+(?!(?:a|an|every|per|more|again)\b|in\s+a\s+while\b)/giu)?.length ?? 0;
-  return { negations, conditions };
+  // Numbers whose reading is open: 方案1：20 (a label or the time 1:20) and a range with a Han unit that does not
+  // repeat (5度-10, 30秒-2分钟: a range or a negative bound).
+  if (/\d：\d/u.test(text) || /\d\p{Script=Han}{1,2}-\d/u.test(text) && !/(\d(\p{Script=Han}{1,2}))-[\d,.]+\2/u.test(text)) unclear = true;
+  return { negations, conditions, unclear };
 }
 
 const SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
@@ -128,7 +138,7 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     // minus (通道1为-6dB) keeps the sign.
     .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}))-(?=[$£€¥]?\d)/gu, '$1 ')
     // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟).
-    .replace(/(\d+(\p{Script=Han}{1,2}))-(?=\d+(?:\.\d+)?\2)/gu, '$1 ')
+    .replace(/(\d+(\p{Script=Han}{1,2}))-(?=[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
   const numbers = new Set<string>();
   for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
@@ -159,6 +169,7 @@ export function contradicts(itemText: string, quotes: readonly string[]): string
   const item = comparisonMarks(itemText), sources = quotes.map(quote => comparisonMarks(quote, true));
   const negative = sources.some(source => source.negations > 0);
   const reason = (detail: string) => `item contradicts its quote(s): ${detail}`;
+  if (item.unclear || sources.some(source => source.unclear)) return 'item may contradict its quote(s): a phrase there reads two ways';
   if (Boolean(item.negations) !== negative || quotes.length === 1 && hasHan(itemText) === hasHan(quotes[0]) && item.negations !== sources[0].negations) return reason('negation differs');
   if (sources.some(source => source.conditions > 0) && !item.conditions) return reason('condition omitted');
   const quotedNumbers = new Set(quotes.flatMap(quote => [...numberLiterals(quote, true)]));

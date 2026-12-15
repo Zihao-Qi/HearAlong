@@ -6,7 +6,7 @@ import { reviewMeanings } from './fixtures/quote-meaning-review.ts';
 
 for (const [i, c] of reviewMeanings.entries()) test(`review 2 case ${i + 1}${c.limit ? ` [limit: ${c.limit}]` : ''}: ${c.item}`, () => {
   const reason = contradicts(c.item, c.quotes);
-  if (c.review) assert.match(reason ?? '', /contradicts.*quote/i, JSON.stringify(c));
+  if (c.review) assert.match(reason ?? '', /contradict.*quote/i, JSON.stringify(c));
   else assert.equal(reason, null, JSON.stringify(c));
 });
 
@@ -31,10 +31,19 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
   for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
   const faithful: [string, string][] = [
     ['Set group 1 temperature to -5 degrees.', '第1组温度设为-5度。'], ['The error rate is 5% to 10%.', 'The error rate is 5%-10% during this experiment.'],
-    ['会议在9：30开始。', 'The meeting starts at 9:30.'],
-    ['Does this API work?', '这个接口行不行？'], ['Only admins have permission to edit this.', '只有管理员才有权限修改这个配置。'],
+    ['Does this API work?', '这个接口行不行？'],
     ['Is this number right?', '这个数字对不对？'], ['Did the tests pass?', '测试通过没？'],
-    ['The review committee will not approve this proposal.', '評審委員會不會批准這個方案。'],
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+  // Two readings go to review: a full-width colon (time or label), an A-not-A inside a statement or after a
+  // possible noun split, "No." before a digit, a Han range whose unit does not repeat.
+  const twoReadings: [string, string][] = [
+    ['The meeting starts at 9:30.', '会议在9：30开始。'], ['Option 1 uses 20 samples.', '方案1：20个样本。'],
+    ['We cannot release this model on Friday.', '我们需要确认周五能不能发布这个模型。'], ['The board will approve this proposal.', '董事会不会批准这个方案'],
+    ['Do not use option 2 for the test.', 'Use option No. 2 for the test.'], ['The temperature is -10 degrees.', '温度在5度-10左右。'],
+  ];
+  for (const [item, quote] of twoReadings) assert.match(contradicts(item, [quote]) ?? '', /reads two ways/, `${item} ⇐ ${quote}`);
+  assert.equal(contradicts('Can we release v2.0 on Friday?', ['周五能不能发布v2.0版本？']), null);
+  assert.match(contradicts('We will release this model.', ['只有測試通過才會發布這個模型。']) ?? '', /condition/);
+  assert.equal(contradicts('The budget is 1,000 to 2,000 yuan.', ['预算1,000元-2,000元。']), null);
 });

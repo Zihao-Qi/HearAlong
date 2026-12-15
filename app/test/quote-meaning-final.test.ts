@@ -6,7 +6,7 @@ import { finalMeanings } from './fixtures/quote-meaning-final.ts';
 
 for (const [i, c] of finalMeanings.entries()) test(`final review ${i + 1}${c.limit ? ` [limit: ${c.limit}]` : ''}: ${c.item}`, () => {
   const reason = contradicts(c.item, c.quotes);
-  if (c.review) assert.match(reason ?? '', /contradicts.*quote/i, JSON.stringify(c));
+  if (c.review) assert.match(reason ?? '', /contradict.*quote/i, JSON.stringify(c));
   else assert.equal(reason, null, JSON.stringify(c));
 });
 
