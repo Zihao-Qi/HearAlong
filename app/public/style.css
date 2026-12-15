@@ -98,6 +98,15 @@ body:not(.layout-compact) .topbar-left > .meeting-wrap { flex: 0 1 auto; min-wid
 .divider:hover::after, .divider:focus-visible::after, body.resizing .divider::after { background: var(--accent); }
 .divider:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+.divider.on-grip { cursor: pointer; }
+/* Folded (wide layout): the pane is gone; only the short grip stays at the right edge, and the full bar shows on hover. */
+body.pane-folded:not(.layout-compact) .board-pane { display: none; }
+body.pane-folded:not(.layout-compact) .divider { flex-basis: 12px; cursor: pointer; background: var(--panel); border-left-color: transparent; }
+body.pane-folded:not(.layout-compact) .divider::after { left: 4px; }
+body.pane-folded:not(.layout-compact) .divider:hover, body.pane-folded:not(.layout-compact) .divider:focus-visible,
+body.pane-folded.resizing:not(.layout-compact) .divider { background: var(--board); border-left-color: #D5DBE4; }
+/* Full width, the transcript keeps a readable line length. */
+body.pane-folded:not(.layout-compact) .transcript { padding-right: max(28px, calc(100% - 900px)); }
 .wide-only { display: inline; }
 .compact-only { display: none; }
 .segmented.layout-switch { margin-left: 0; }
