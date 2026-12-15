@@ -15,7 +15,7 @@ import { ROLE_LABEL, compareSegments, speakerPrefix } from './speakers.ts';
 import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
-import { hasHan, lexicalTokens, mandarinMarks, tokens, words } from './transcript-words.ts';
+import { hasHan, lexicalTokens, mandarinMarks, scriptSpaced, tokens, words } from './transcript-words.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
 export { tokens };
 
@@ -234,7 +234,7 @@ export function assignsTo(text: string, name: string): boolean {
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  const line = ` ${lexicalTokens(text).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
+  const line = ` ${lexicalTokens(scriptSpaced(text)).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence.
   const { negation, condition } = mandarinMarks(line);
   if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
@@ -249,7 +249,8 @@ export function assignsTo(text: string, name: string): boolean {
 /** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
 function ownerSentence(lines: string[], quote: string[]): string | null {
   for (const line of lines) {
-    for (const sentence of line.split(/(?<=[.!?;])\s+|(?<=[。？！；])\s*/u)) if (contains(tokens(sentence), quote)) return sentence;
+    // A Chinese sentence ends after its marks and closing quotes, unless a comma follows (“行！”，Lin…).
+    for (const sentence of line.split(/(?<=[.!?;])\s+|(?<=[。？！；][”’）」』】]*)(?![。？！；…”’）」』】，、,])\s*/u)) if (contains(tokens(sentence), quote)) return sentence;
   }
   return null;
 }
@@ -267,6 +268,15 @@ function unsafeElision(gap: string) {
   return negation || condition || /(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u.test(gap);
 }
 
+/** The gap line[end..start) as a quote skips it. A two-character condition may also straddle its edge (…的 | 话…). */
+function unsafeGap(line: string[], end: number, start: number) {
+  if (start <= end) return false;
+  const gap = line.slice(end, start).join(' ');
+  if (unsafeElision(` ${gap} `)) return true;
+  const before = line[end - 1] ?? '', after = line[start] ?? '';
+  return mandarinMarks(`${before}${gap}${after}`).condition && !mandarinMarks(before).condition && !mandarinMarks(after).condition;
+}
+
 function elidedIn(line: string[], pieces: string[][]): boolean {
   const counts = [0];
   for (const token of line) counts.push(counts.at(-1)! + words([token]));
@@ -279,8 +289,7 @@ function elidedIn(line: string[], pieces: string[][]): boolean {
       if (!piece.every((token, i) => line[start + i] === token)) continue;
       let reachable = !part;
       for (let i = earliest; !reachable && i < ends.length && ends[i] <= start; i++) {
-        const gap = ` ${line.slice(ends[i], start).join(' ')} `;
-        reachable = !unsafeElision(gap);
+        reachable = !unsafeGap(line, ends[i], start);
       }
       if (reachable) next.push(start + piece.length);
     }
@@ -303,7 +312,7 @@ function joinedQuote(location: QuoteLocation, parts: string[], pieces: string[][
     for (let start = end; start <= line.length - piece.length; start++) {
       if (part && counts[start] - counts[end] > 25) break;
       if (!piece.every((token, i) => line[start + i] === token)) continue;
-      if (part && unsafeElision(` ${line.slice(end, start).join(' ')} `)) continue;
+      if (part && unsafeGap(line, end, start)) continue;
       const rest = path(part + 1, start + piece.length);
       if (rest) return [start, ...rest];
     }

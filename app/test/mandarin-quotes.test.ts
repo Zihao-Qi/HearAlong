@@ -148,19 +148,37 @@ test('joined Mandarin sentences keep closing quotes, brackets and repeated end m
   assert.equal(check([`${first}马上${last}`], `${first}……${last}`).notes.decisions[0]?.quoteCheck, 'elided');
 });
 
-test('common positive Mandarin words are not negations, but nearby actual negations remain protected', () => {
+test('words that contain a negation character count as negations, so no clause boundary can hide one', () => {
   const first = '我们决定在这个', last = '节点发布这个改进之后的模型';
-  for (const phrase of ['非常重要的', '特别重要的', '识别模型的', '区别明显的', '未来规划的', '特別重要的', '識別模型的', '區別明顯的', '未來規劃的']) {
-    assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions[0]?.quoteCheck, 'elided', phrase);
-    assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), true, phrase);
-    assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), [], phrase);
-  }
-  // 分别 and 别人 keep counting: with punctuation gone, 这部分。别… and 别人工… would hide a real 别.
-  for (const phrase of ['不', '没', '别', '未完成', '并非', '並非', '并非常规', '不特别', '没识别', '未来不发布', '这部分，别', '别人工']) {
+  // 非常, 特别, 未来… are positive, but with punctuation gone 测试区。别… reads as 区别 and 尚未来得及 contains 未来.
+  for (const phrase of ['不', '没', '别', '未完成', '并非', '並非', '非常规', '绝非常规', '不特别', '没识别', '尚未来得及', '非常重要的', '特别重要的', '未来规划的', '这部分，别', '测试区，别', '达成共识，别', '很独特，别', '别人工']) {
     assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions.length, 0, phrase);
     assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), false, phrase);
     assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), ['<negation>'], phrase);
   }
+  for (const gap of ['先看测试区。别急着发布。', '先达成共识。别急着发布。', '这部分尚未来得及测试。', '这绝非常规波动。']) {
+    assert.equal(check([`我们决定周五完成实验。${gap}下周一正式发布模型。`], '我们决定周五完成实验。下周一正式发布模型。').notes.decisions.length, 0, gap);
+  }
+  // 删除非 keeps its 非 even beside a real condition.
+  assert.deepEqual(lostMarks('如果通过审核，删除非公开数据', '如果通过审核，删除公开数据'), ['<negation>']);
+});
+
+test('owner checks see English beside Han, and a Chinese sentence ends after its closing quote', () => {
+  for (const line of ['Lin will not发这个预算。', 'if通过，Lin will send the budget.', 'Lin will send the budget unless延期。', 'Lin will send the budget, 他won\'t同意。']) {
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+  }
+  assert.equal(assignsTo('测试通过了。Lin will send the budget.', 'Lin'), true);
+  for (const line of ['如果老板说“行！”，Lin will send the budget.', '除非客户回复“好的。”，Lin will send the budget.']) {
+    const { notes } = validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot);
+    assert.equal(notes.actions[0]?.owner ?? null, null, line);
+    assert.equal(notes.actions[0]?.ownerProposed, 'Lin', line);
+  }
+});
+
+test('an elision cannot split 的话', () => {
+  const line = '我们决定周五完成实验的话，下周一再正式发布改进之后的模型。';
+  assert.equal(check([line], '我们决定周五完成实验的…下周一再正式发布改进之后的模型。').notes.decisions.length, 0);
+  assert.equal(check([line.replace('的话', '以后')], '我们决定周五完成实验…下周一再正式发布改进之后的模型。').notes.decisions.length, 1, 'control');
 });
 
 test('joined Mandarin sentences preserve the visible gap and reject unsafe omissions', () => {
@@ -214,7 +232,8 @@ test('a mixed owner sentence cannot certify a negated or conditional assignment'
 
 test('memory proposals flag lost Mandarin negations and conditions, including spaced Han runs', () => {
   for (const [kind, terms] of Object.entries(markers)) for (const term of terms) {
-    assert.deepEqual(lostMarks(`我们${[...term].join(' ')}发布模型`, '我们发布模型'), [`<${kind}>`], term);
+    // 除非 also counts as a negation, so 删除非… keeps its 非.
+    assert.deepEqual(lostMarks(`我们${[...term].join(' ')}发布模型`, '我们发布模型'), term === '除非' ? ['<negation>', '<condition>'] : [`<${kind}>`], term);
   }
   assert.deepEqual(lostMarks('如果错误率超过5%，我们就重新测试。', '错误率超过5%，我们就重新测试。'), ['<condition>']);
   assert.deepEqual(lostMarks('Do not send it if late', 'Send it'), ['<negation>', '<condition>']);
@@ -261,8 +280,3 @@ test('50 Han characters (25 words) fit, 51 are over the limit; 5 are under the B
   }
 });
 
-test('a 别 after a clause ending in 分 still blocks a joined quote', () => {
-  const { notes } = check(['我们决定周五完成实验。先看这部分。别急着发布。下周一正式发布模型。'], '我们决定周五完成实验。下周一正式发布模型。');
-  assert.equal(notes.decisions.length, 0);
-  assert.equal(lostMarks('我们决定别人工标注这批数据', '我们决定人工标注这批数据').includes('<negation>'), true);
-});

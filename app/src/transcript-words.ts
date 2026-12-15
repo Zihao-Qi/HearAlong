@@ -10,6 +10,11 @@ const weight = (part: string) => !word.test(part) ? 0 : han.test(part) ? 1 / HAN
 export const hasHan = (text: string) => /\p{Script=Han}/u.test(text);
 
 /** Keep runs intact for lexical similarity (e.g. memory's minimum term length). */
+/** A space where Latin letters or digits meet Han, so “not发” or “if通过” are separate words. Han names stay whole. */
+export function scriptSpaced(text: string): string {
+  return text.replace(/(?<=[\p{Script=Latin}\p{N}'])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[\p{Script=Latin}\p{N}])/gu, ' ');
+}
+
 export function lexicalTokens(text: string): string[] {
   // Separate before NFKC: a list like 3，4 is not a comma-formatted number like 3,400.
   const plain = text.replace(/[。，、；：？！]/gu, ' ').normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/g, "'").replace(/[‐‑‒–—−]/g, '-');
@@ -22,16 +27,14 @@ export function tokens(text: string): string[] {
   return lexicalTokens(hasHan(text) ? (text.match(units) ?? []).join(' ') : text);
 }
 
-// These positive words contain a character also used for negation. Do not erase a preceding 不/没 or 并非.
-// Punctuation is gone by now, so a word must not end on a common clause ending: 分别 (这部分。别…) and
-// 别人 (别人工…) could hide a real 别 (“don't”), so they still count, which only rejects a quote.
-const positiveWords = /(?<![并並])非常|特[别別]|[识識][别別]|[区區][别別]|未[来來]/gu;
-
-/** Conservative checks shared by owners, elided quotes and memory. Quote tokens may have spaces between Han characters. */
+/** Conservative checks shared by owners, elided quotes and memory. Quote tokens may have spaces between Han characters.
+ * There are no exceptions for positive words (非常, 特别, 未来…): punctuation is gone by now, so 测试区。别… reads as
+ * 区别 and 尚未来得及 contains 未来. Counting them only rejects a quote or leaves an owner as proposed. 除非 counts
+ * as both a condition and a negation, so 删除非公开数据 keeps its 非. */
 export function mandarinMarks(text: string) {
   const compact = text.replace(/\s+/g, '');
   return {
-    negation: /[不没沒无無未别別]|(?<!除)非/u.test(compact.replace(positiveWords, ' ')),
+    negation: /[不没沒无無未别別非]/u.test(compact),
     condition: /如果|除非|假如|若|要是|只要|[万萬]一|否[则則]|的[话話]|一旦|只有|假[设設]|前提/u.test(compact),
   };
 }
