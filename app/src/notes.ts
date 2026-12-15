@@ -15,7 +15,7 @@ import { ROLE_LABEL, compareSegments, speakerPrefix } from './speakers.ts';
 import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
-import { lexicalTokens, mandarinMarks, tokens, words } from './transcript-words.ts';
+import { hasHan, lexicalTokens, mandarinMarks, tokens, words } from './transcript-words.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
 export { tokens };
 
@@ -249,7 +249,7 @@ export function assignsTo(text: string, name: string): boolean {
 /** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
 function ownerSentence(lines: string[], quote: string[]): string | null {
   for (const line of lines) {
-    for (const sentence of line.split(/(?<=[.!?;])\s+/)) if (contains(tokens(sentence), quote)) return sentence;
+    for (const sentence of line.split(/(?<=[.!?;])\s+|(?<=[。？！；])\s*/u)) if (contains(tokens(sentence), quote)) return sentence;
   }
   return null;
 }
@@ -311,6 +311,11 @@ function joinedQuote(location: QuoteLocation, parts: string[], pieces: string[][
   };
   const starts = path(0, 0)!;
   return parts.map((text, i) => (i ? starts[i] > starts[i - 1] + pieces[i - 1].length ? ' … ' : ' ' : '') + text).join('');
+}
+
+/** Two weighted words per piece (four Han characters). Keep the English ten-character fragment guard. */
+function substantialParts(parts: string[], pieces: string[][]) {
+  return parts.length >= 2 && parts.every((part, i) => words(pieces[i]) >= 2 && (hasHan(part) || part.length >= 10));
 }
 
 function quoteMatcher(pieces: string[][], elided: boolean): QuoteMatch {
@@ -403,10 +408,11 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
       const ownerLines = modelCited.flatMap(s => [s.text, s.originalText]);
       const checked = quoteTexts.map(quote => {
         let storedQuote = quote;
-        const elided = /…|\.{3}/.test(quote), parts = elided ? quote.split(/…|\.{3}/).map(p => p.trim()) : [quote];
+        const parts = quote.split(hasHan(quote) ? /…{1,2}|\.{3}/ : /…|\.{3}/).map(p => p.trim());
+        const elided = parts.length > 1;
         const pieces = parts.map(tokens), count = words(pieces.flat());
         const usable = count >= 5 && count <= 25 && quote.length <= 400
-          && (!elided || (parts.length >= 2 && parts.every((p, i) => p.length >= 10 && words(pieces[i]) >= 2)));
+          && (!elided || substantialParts(parts, pieces));
         const match = quoteMatcher(pieces, elided);
         const direct = usable ? citedQuote(modelCited, match) : undefined;
         const locations = usable && !direct ? quoteLocations(lines, match) : [];
@@ -416,8 +422,8 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
         let matched = direct ?? located, ambiguous = !matched && locations.length > 1;
         let joined = false;
         if (usable && !elided && !matched) {
-          const sentences = quote.split(/(?<=[.?!])\s+/), sentencePieces = sentences.map(tokens);
-          if (sentences.length >= 2 && sentences.every((p, i) => p.length >= 10 && words(sentencePieces[i]) >= 2)) {
+          const sentences = quote.split(/(?<=[.?!])\s+|(?<=[。？！])\s*/u), sentencePieces = sentences.map(tokens);
+          if (substantialParts(sentences, sentencePieces)) {
             const sentenceMatch = quoteMatcher(sentencePieces, true);
             const sentenceDirect = citedQuote(modelCited, sentenceMatch);
             const sentenceLocations = !sentenceDirect ? quoteLocations(lines, sentenceMatch) : [];

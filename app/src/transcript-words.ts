@@ -1,6 +1,6 @@
 // One Han code point is one unit, including beside Latin words or digits. Splitting
 // on script boundaries needs neither a dictionary nor spaces inserted by the ASR.
-const units = /\p{Script=Han}|[^\s\p{Script=Han}。，、；：？]+/gu;
+const units = /\p{Script=Han}|[^\s\p{Script=Han}。，、；：？！]+/gu;
 const word = /[\p{L}\p{N}]/u;
 const han = /^\p{Script=Han}$/u;
 /** Lengths are in English words. One English word carries about as much as 1.5–2 Han characters, so a Han character
@@ -12,7 +12,7 @@ export const hasHan = (text: string) => /\p{Script=Han}/u.test(text);
 /** Keep runs intact for lexical similarity (e.g. memory's minimum term length). */
 export function lexicalTokens(text: string): string[] {
   // Separate before NFKC: a list like 3，4 is not a comma-formatted number like 3,400.
-  const plain = text.replace(/[。，、；：？]/gu, ' ').normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/g, "'").replace(/[‐‑‒–—−]/g, '-');
+  const plain = text.replace(/[。，、；：？！]/gu, ' ').normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/g, "'").replace(/[‐‑‒–—−]/g, '-');
   return plain.match(/[\p{L}\p{N}]+(?:['.,][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}.,;:?"'…]/gu) ?? [];
 }
 
@@ -27,7 +27,7 @@ export function mandarinMarks(text: string) {
   const compact = text.replace(/\s+/g, '');
   return {
     negation: /[不没沒无無未别別]|(?<!除)非/u.test(compact),
-    condition: /如果|除非|假如|若|要是|只要|[万萬]一|否[则則]/u.test(compact),
+    condition: /如果|除非|假如|若|要是|只要|[万萬]一|否[则則]|的[话話]|一旦|只有|假[设設]|前提/u.test(compact),
   };
 }
 

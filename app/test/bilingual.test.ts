@@ -34,6 +34,47 @@ test('a replay starting on an opening mark or signed number neither repeats the 
   }
 });
 
+test('mixed preview cuts preserve Latin and numeric labels before marks and signs', () => {
+  for (const label of ['A', '12']) for (const after of [['（测试）'], ['（', '测试', '）'], ['【', '公告', '】'], ['-5'], ['+2']]) {
+    const suffix = after.length === 1 ? [t(after[0], 0, 600)] : [t(after[0], 0, 100), t(after[1], 100, 500), t(after[2], 500, 600)];
+    const words = timedWords([t('模型', 17000, 17500), t(label, 17500, 18000), ...suffix.map(s => t(s.text, s.t0Ms + 18000, s.t1Ms + 18000))]);
+    const old = pending('c', 0, 18, words), next = { ...active(18, 19), words: timedWords(suffix, 18000) };
+    assert.deepEqual(composePreview([next], [old]).map(r => r.text), [`模型 ${label}`, after.join('')]);
+    assert.deepEqual(words[1], { text: label, startMs: 17500, endMs: 18000 });
+  }
+});
+
+test('Han quotes and brackets stay tight and start at their own time, unlike English subwords', () => {
+  const timed = (parts: string[]) => timedWords(parts.map((p, i) => t(p, i * 100, i * 100 + 100)));
+  for (const [open, close] of ['‘’', '『』', '【】', '()']) {
+    const words = timed(['今天', '看', open, '公告', close, '吧']);
+    assert.equal(wordText(words), `今天看${open}公告${close}吧`);
+    assert.deepEqual(words[1], { text: '看', startMs: 100, endMs: 200 });
+  }
+  assert.equal(wordText(timed(['Check', ' (', 'x', ')', ' and', ' ‘yes’', ' at', ' -5'])), 'Check (x) and ‘yes’ at -5');
+  assert.deepEqual(timed(['A', '(', 'x', ')', '-', '5']), [{ text: 'A(x)-5', startMs: 0, endMs: 600 }]);
+});
+
+test('bilingual: modest right-edge drift does not truncate an English phrase', () => {
+  const single = [t('请看', 0, 400), t(' useranterface', 400, 1500), t('然后更新', 1500, 2500)];
+  const pair = [t('请看', 0, 500), t(' user', 500, 800), t(' interfaze', 800, 1200), t('的', 1200, 1500)];
+  for (const score of [0.45, 0.55, 0.59]) {
+    const merged = bilingualTokens(single, [t('user', 450, 700), t('interface,', 700, 1570, score)]);
+    assert.equal(text(merged), '请看 user interface 然后更新');
+    assert.equal(merged[2].t1Ms, 1500);
+    assert.equal(text(bilingualTokens(pair, [t('user', 500, 800), t('interface', 800, 1230, score)])), '请看 user interface 的');
+  }
+});
+
+test('bilingual: discard an article straddling either edge of an agreed loanword, not an in-span article', () => {
+  const zh = [t('请看', 0, 500), t(' project', 500, 1200), t('的', 1200, 1500)];
+  for (const article of ['the', 'a', 'an']) {
+    assert.equal(text(bilingualTokens(zh, [t('project', 500, 1000), t(article, 1000, 1380, 0.85)])), '请看 project 的');
+    assert.equal(text(bilingualTokens(zh, [t(article, 450, 700, 0.85), t('project', 700, 1200)])), '请看 project 的');
+    assert.equal(text(bilingualTokens(zh, [t(article, 500, 700, 0.85), t('project', 700, 1200)])), `请看 ${article} project 的`);
+  }
+});
+
 test('bilingual: discard weak right-edge leakage but not an aligned word or negation', () => {
   const zh = [t('请看', 0, 500), t(' project', 500, 1200), t('的', 1200, 1500)];
   const merge = (tail: SpeechToken) => text(bilingualTokens(zh, [t('project', 500, 1000), tail]));

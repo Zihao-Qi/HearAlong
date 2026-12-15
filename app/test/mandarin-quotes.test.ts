@@ -118,7 +118,57 @@ test('full-width separators split names, terms and numbers before normalization'
   assert.deepEqual(tokens("don't change 1,000.25"), ["don't", 'change', '1,000.25']);
 });
 
-const markers = { negation: ['不', '别', '別', '没', '沒', '无', '無'], condition: ['如果', '要是', '只要', '万一', '萬一', '否则', '否則', '除非'] };
+test('Mandarin ellipses accept substantial pieces and cannot hide a negation', () => {
+  const a = '在本周五之前我们决定', b = '发布这次改进之后的模型';
+  for (const gap of ['马上', '不']) {
+    const { notes } = check([a + gap + b], `${a}……${b}`);
+    assert.equal(notes.decisions[0]?.quoteCheck, gap === '马上' ? 'elided' : undefined);
+    assert.equal(notes.needsReview.length, gap === '马上' ? 0 : 1);
+  }
+});
+
+test('elisions use weighted words for Han and mixed pieces, retaining the English fragment guard', () => {
+  for (const [first, last] of [['我们决定周五完成', '下周一发布新模型'], ['周五完成', '下周一发布新模型'], ['测试API', '下周一发布新模型']]) {
+    const { notes } = check([`${first}今天安排的所有实验并且${last}`], `${first}…${last}`);
+    assert.equal(notes.decisions[0]?.quoteCheck, 'elided', first);
+  }
+  assert.equal(check(['周五做所有实验并且下周一发布新模型'], '周五做…下周一发布新模型').notes.decisions.length, 0);
+  assert.equal(check(['Keep the painted lanterns on the rack'], 'Keep the painted lanterns … the rack').notes.decisions.length, 0);
+});
+
+test('joined Mandarin sentences preserve the visible gap and reject unsafe omissions', () => {
+  for (const mark of ['。', '？', '！']) {
+    const a = `我们决定周五完成实验${mark}`, b = '下周一正式发布模型。';
+    const { notes } = check([`${a}中途先整理数据。${b}`], a + b);
+    assert.equal(notes.decisions[0]?.quoteCheck, 'joined', mark);
+    assert.equal(notes.decisions[0]?.quote, `${a} … ${b}`);
+    assert.equal(check([`${a}我们不发布。${b}`], a + b).notes.decisions.length, 0);
+    assert.equal(check([`周五做${mark}整理数据。${b}`], `周五做${mark}${b}`).notes.decisions.length, 0);
+  }
+});
+
+test('mixed owners are checked against their sentence, not an unrelated previous sentence', () => {
+  const quote = 'Lin will send the revised budget on Friday.';
+  const owner = (prefix: string) => validateNotes({ actions: [{ text: quote, quote, owner: 'Lin', ownerQuote: quote, cites: ['S1'] }] },
+    fixture([prefix + quote]).snapshot).notes.actions[0];
+  for (const prefix of ['没问题。', '没问题？', '没问题！ ', '没问题；', 'No problem. ']) {
+    assert.equal(owner(prefix).owner, 'Lin', prefix);
+    assert.equal(owner(prefix).ownerQuote, quote);
+  }
+  for (const prefix of ['如果通过，', '测试通过的话，', 'If approved, ']) assert.equal(owner(prefix).owner, null, prefix);
+});
+
+test('full-width exclamation is punctuation but ASCII factorial remains mathematical evidence', () => {
+  const { board, notes } = check(['太好了！我们明天就发布这个新模型。'], '太好了，我们明天就发布这个新模型');
+  assert.equal(board.kept.length, 1);
+  assert.equal(notes.decisions.length, 1);
+  assert.deepEqual(tokens('A！B n!'), ['a', 'b', 'n', '!']);
+  assert.equal(speechLength('A！B'), 2);
+  assert.notDeepEqual(tokens('calculate n! for this case'), tokens('calculate n for this case'));
+});
+
+const markers = { negation: ['不', '别', '別', '没', '沒', '无', '無'],
+  condition: ['如果', '要是', '只要', '万一', '萬一', '否则', '否則', '除非', '的话', '的話', '一旦', '只有', '假设', '假設', '前提'] };
 test('a Mandarin condition or negation cannot be elided from a decision', () => {
   const a = '在本周五之前我们决定', b = '发布这次改进之后的模型';
   for (const gap of Object.values(markers).flat()) {

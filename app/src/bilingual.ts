@@ -13,17 +13,24 @@ const spelling = (word: Word) => word.text.toLowerCase().replace(/[^a-z0-9]/g, '
 function englishSpan(original: SpeechToken[], candidates: SpeechToken[]): SpeechToken[] {
   const first = original[0], last = original.at(-1)!;
   const negation = (t: SpeechToken) => /\b(?:not|no|never)\b|n['’]t\b/i.test(t.text);
-  const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45 || (score(t) < 0.6 && (t.t0Ms < first.t0Ms || t.t1Ms > last.t1Ms)))
+  // Small timing differences are normal. Only apply the stricter cutoff to an
+  // article crossing the boundary, not a substantive word such as “interface”.
+  const article = (t: SpeechToken) => /^(?:a|an|the)$/.test(spelling(t));
+  const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45
+    || (score(t) < 0.6 && article(t) && (t.t0Ms < first.t0Ms || t.t1Ms > last.t1Ms)))
     && !negation(t) && spelling(t) !== spelling(anchor);
   while (candidates.length && weakEdge(candidates[0], first)) candidates.shift();
   while (candidates.length && weakEdge(candidates.at(-1)!, last)) candidates.pop();
   if (!candidates.length || candidates.reduce((n, t) => n + score(t), 0) < candidates.length * 0.55) return original;
-  // A Mandarin syllable straddling the start can sound like an article before a loanword.
-  // Agreement on just one word of a longer phrase (e.g. user interface) is not enough.
-  const tail = candidates.at(-1)!;
-  const strayArticle = candidates.length === 2 && candidates[0].t0Ms < first.t0Ms && /^(?:a|an|the)$/.test(spelling(candidates[0]));
-  if (original.length === 1 && (candidates.length === 1 || strayArticle) && spelling(tail) === spelling(first)
-    && negation(tail) === negation(first)) return original;
+  // An adjacent Mandarin particle can sound like an article on either side of
+  // an agreed loanword. Never collapse a longer phrase on a partial match.
+  const head = candidates[0], tail = candidates.at(-1)!;
+  if (original.length === 1) {
+    const agrees = (t: SpeechToken) => spelling(t) === spelling(first) && negation(t) === negation(first);
+    if (candidates.length === 1 && agrees(head)) return original;
+    if (candidates.length === 2 && ((head.t0Ms < first.t0Ms && article(head) && agrees(tail))
+      || (tail.t1Ms > last.t1Ms && article(tail) && agrees(head)))) return original;
+  }
   // Do not replace a long phrase with a fragment, or silently alter numeric literals.
   const digits = (words: Word[]) => words.map(w => w.text).join('').replace(/\D/g, '');
   if ((original.some(negation) && !candidates.some(negation))
