@@ -7,39 +7,42 @@ const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 // delete them or glue their neighbors. Memory's character policy stays unchanged.
 const POSITIVE = new Set('不同 不断 不斷 不少 不过 不過 不得不 不仅 不僅 不但 不光 不管 不错 不錯 差不多 非常 未来 未來 无论 無論 无线 無線 别人 別人 别的 別的 类别 類別 区别 區別 特别 特別 级别 級別 差别 差別 分别 分別 识别 識別 不久 不论 不論 不妨 无缝 無縫 无损 無損 无监督 無監督 无人机 無人機 无障碍 無障礙 非洲'.split(' '));
 const POSITIVE_LENGTH = Math.max(...[...POSITIVE].map(word => word.length));
-const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有没有 有沒有 可不可以'.split(' '));
+const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有没有 有沒有 可不可以 行不行 好不好 对不对 對不對'.split(' '));
 const CONDITIONS = new Set('如果 除非 假如 若 要是 只要 万一 萬一 否则 否則 不然 要不然 的话 的話 一旦 假设 假設 前提是'.split(' '));
 const numeral = /^[\d零一二三四五六七八九十百千万萬亿億两兩]+$/u;
 function comparisonMarks(text: string, quote = false) {
-  let plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'")
-    .replace(/\bno\.\s*(?=\d)/giu, ''); // ordinal No., not negative no
+  // Only a capitalised ordinal “No. 2”; “They voted no. 3 abstained” keeps its no.
+  let plain = text.replace(/\bNo\.\s*(?=\d)/gu, '').normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'");
   // Only a quote's leading discourse marker, not every no/not in an idiom.
   if (quote) plain = plain.replace(/^\s*(?:no|不|没有|沒有|不是)\s*,\s*/iu, '');
   const words = [...segmenter.segment(plain)].filter(s => s.isWordLike);
   const adjacent = (i: number) => i > 0 && i < words.length && !plain.slice(words[i - 1].index + words[i - 1].segment.length, words[i].index).trim();
   const nextIs = (i: number, next: string) => words[i + 1]?.segment === next && adjacent(i + 1);
-  // A question mark (or unpunctuated speech) supports the interrogative reading.
-  // A declarative period does not: 委員|會不會 must retain its negative.
-  const question = (i: number) => !/^[^。.!?！？;；]*[。.!！;；]/u.test(plain.slice(words[i].index + words[i].segment.length));
   let negations = 0, conditions = 0;
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
     if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
-    if (word === '只有' && words.slice(i + 1).some(next => /^(?:才|才能)$/u.test(next.segment)
+    if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
     if (word === '不然' || word === '要不然') continue; // otherwise, not a negative
-    if (question(i)) {
-      if (QUESTIONS.has(word)) continue;
+    // A-not-A asks a question, also inside a statement (确认周五能不能发布。). The one exception is ICU's
+    // 委员|会不会 split of 委员会|不会, where the negative is real.
+    if (QUESTIONS.has(word)) {
+      if (/^[会會]不[会會]$/u.test(word) && adjacent(i) && /[委員员]$/u.test(words[i - 1].segment)) negations++;
+      continue;
+    }
+    {
       const previous = words[i - 1]?.segment;
       // Repeated predicates, not noun suffixes or numerals (方案一|不一定).
       if (adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word)) {
         if (word.length > 1 && word.slice(1).startsWith(previous)) continue;
         if (word.length === 1 && adjacent(i + 1) && words[i + 1].segment.startsWith(previous)) continue;
       }
-      if (/^(?:了)?[没沒]有$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) continue;
+      // 通过了没有？ / 做完没？ ask; they do not deny.
+      if (/^(?:了)?[没沒]有?$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) continue;
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
     if (word === '不过' && nextIs(i, '关')) { negations++; continue; }
@@ -116,16 +119,17 @@ function quotedNumbers(parts: string[]): Set<string> {
 /** Only digit membership and attached signs, not quantities, relations or units.
  * Never convert digit strings via Number: large integers must remain distinct. */
 function numberLiterals(text: string, quoted = false): Set<string> {
-  const plain = text.replace(/[。，、；？！]/gu, ' ; ').normalize('NFKC')
+  const plain = text.replace(/[。，、；？！：]/gu, ' ; ').normalize('NFKC')
     .replace(/\b[TDQ]-\d+\b/gu, ' ')
     // An item's ordinal label creates no quantity obligation. A quoted ordinal
     // can still support its plain spelling ("option No. 2" → "option 2").
-    .replace(/\bno\.\s*(\d+)\b/giu, quoted ? '$1' : ' ')
+    .replace(/\bNo\.\s*(\d+)\b/gu, '$1') // option No. 2 is the number 2 on both sides
     .toLowerCase().replace(/−/gu, '-') // Only a minus, not prose en/em dashes.
-    .replace(/(\d+(?:\.\d+)?(?:%|\p{L}+))\s*-\s*(?=\d)/gu, '$1 ')
+    // A range after a unit written right against the number (5%-10%, 5s-10s, 3点-4点), not a Han clause (第1组温度设为-5).
+    .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}|\p{Script=Han}))-(?=\d)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
   const numbers = new Set<string>();
-  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
+  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
     const [whole, fraction] = m[0].replace(/,/gu, '').split('.');
     const decimals = fraction?.replace(/0+$/u, '');
     let value = (whole || '0').replace(/^0+(?=\d)/u, '') + (decimals ? `.${decimals}` : '');
