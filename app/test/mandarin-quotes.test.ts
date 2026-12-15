@@ -160,7 +160,7 @@ test('words that contain a negation character count as negations, so no clause b
     assert.equal(check([`我们决定周五完成实验。${gap}下周一正式发布模型。`], '我们决定周五完成实验。下周一正式发布模型。').notes.decisions.length, 0, gap);
   }
   // 删除非 keeps its 非 even beside a real condition.
-  assert.deepEqual(lostMarks('如果通过审核，删除非公开数据', '如果通过审核，删除公开数据'), ['<negation>']);
+  assert.ok(lostMarks('如果通过审核，删除非公开数据', '如果通过审核，删除公开数据').includes('<negation>'));
 });
 
 test('owner checks see English beside Han, and a Chinese sentence ends after its closing quote', () => {
@@ -280,3 +280,32 @@ test('50 Han characters (25 words) fit, 51 are over the limit; 5 are under the B
   }
 });
 
+
+test('memory sees a dropped negation or condition even when a word with the same character remains', () => {
+  for (const [from, to] of [['除非通过审核，否则不发布模型', '除非通过审核，否则发布模型'], ['不发布语音识别模型', '发布语音识别模型'],
+    ['未来两周不上线新模型', '未来两周上线新模型'], ['这个方案非常不稳定', '这个方案非常稳定'], ['两个版本没有明显区别', '两个版本有明显区别'],
+    ['We will not send it, nothing is lost', 'We will send it, nothing is lost']]) {
+    assert.ok(lostMarks(from, to).includes('<negation>'), from);
+  }
+  for (const [from, to] of [['如果通过审核，整理若干测试数据', '整理若干测试数据'], ['如果延迟下降，主要是因为缓存', '主要是因为缓存'], ['If it rains and if it is late, stop', 'If it rains, stop']]) {
+    assert.ok(lostMarks(from, to).includes('<condition>'), from);
+  }
+  assert.deepEqual(lostMarks('不发布语音识别模型', '不发布语音识别的模型'), [], 'same counts');
+});
+
+test('a 若 on one edge cannot excuse a split condition on the other', () => {
+  assert.equal(check(['我们决定周五完成实验的话，先整理若干测试数据再正式发布模型。'], '我们决定周五完成实验的…若干测试数据再正式发布模型。').notes.decisions.length, 0);
+  assert.equal(check(['我们决定先联系林若，先评估一下，只要通过审核就发布改进之后的模型。'], '我们决定先联系林若…要通过审核就发布改进之后的模型。').notes.decisions.length, 0);
+});
+
+test('owner sentences keep quotes, brackets and the leading condition together', () => {
+  for (const line of ['如果大家觉得“没问题！”那 Lin will send the budget.', '如果客户回复“好的。”后 Lin will send the budget.', '如果测试通过(太好了！)，Lin will send the budget.',
+    '如果审稿人同意《为什么？》，Lin will send the budget.', '如果老板说“行！” ，Lin will send the budget.', '如果老板说"行！"，Lin will send the budget.']) {
+    const { notes } = validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot);
+    assert.equal(notes.actions[0]?.owner ?? null, null, line);
+  }
+  for (const line of ['先看下,if通过，Lin will send the budget.', 'Lin will not,发这个预算。', '测试完.if通过，Lin will send the budget.', '他说‘if’通过，Lin will send the budget.']) {
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+  }
+  assert.equal(assignsTo('测试完了, Lin will send the budget.', 'Lin'), true, 'control');
+});

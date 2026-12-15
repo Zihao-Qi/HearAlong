@@ -33,10 +33,10 @@ export function tokens(text: string): string[] {
  * as both a condition and a negation, so 删除非公开数据 keeps its 非. */
 export function mandarinMarks(text: string) {
   const compact = text.replace(/\s+/g, '');
-  return {
-    negation: /[不没沒无無未别別非]/u.test(compact),
-    condition: /如果|除非|假如|若|要是|只要|[万萬]一|否[则則]|的[话話]|一旦|只有|假[设設]|前提/u.test(compact),
-  };
+  // Counts too: memory compares two wordings, and a kept 识别 must not stand in for a dropped 不.
+  const negations = compact.match(/[不没沒无無未别別非]/gu)?.length ?? 0;
+  const conditions = compact.match(/如果|除非|假如|若|要是|只要|[万萬]一|否[则則]|的[话話]|一旦|只有|假[设設]|前提/gu)?.length ?? 0;
+  return { negation: negations > 0, condition: conditions > 0, negations, conditions };
 }
 
 export function words(parts: readonly string[]): number {

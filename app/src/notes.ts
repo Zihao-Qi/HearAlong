@@ -235,10 +235,11 @@ export function assignsTo(text: string, name: string): boolean {
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
   const line = ` ${lexicalTokens(scriptSpaced(text)).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
-  // Conditions and negations anywhere in the sentence.
-  const { negation, condition } = mandarinMarks(line);
-  if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
-  if (/n't /.test(line)) return false;
+  // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
+  const split = ` ${tokens(text).join(' ')} `;
+  const { negation, condition } = mandarinMarks(split);
+  if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(split)) return false;
+  if (/n't /.test(split)) return false;
   const person = who.map(escapeRegExp).join(' ');
   const modal = "(?:'ll|(?: (?:also|then|now|just|probably|definitely))? (?:will|is going to|is gonna|should|has to|needs to|must|is to))";
   const match = line.match(new RegExp(` (?:(so|that|if|unless|whether|when|ask|tell|email|with|for|to) (?:\\S+ )?)?${person}${modal}(?= )`));
@@ -246,11 +247,28 @@ export function assignsTo(text: string, name: string): boolean {
   // organizer Rumi will arrange the crates…", "When the labels arrive, Vela will…"); after the modal they are the task ("Rumi will check whether the lids fit…").
   return Boolean(match) && !match![1] && !/ (whether|when|once|after|before) /.test(line.slice(0, match!.index! + 1));
 }
+/** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
+ * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. */
+function chineseSentences(line: string): string[] {
+  const open = '“‘（「『【《(', close = '”’）」』】》)';
+  const out: string[] = [];
+  let depth = 0, ascii = false, from = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') ascii = !ascii;
+    else if (open.includes(c)) depth++;
+    else if (close.includes(c)) depth = Math.max(0, depth - 1);
+    else if ('。？！；'.includes(c) && !depth && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(line.slice(i + 1))) {
+      out.push(line.slice(from, i + 1)); from = i + 1;
+    }
+  }
+  return [...out, line.slice(from)].map(s => s.trim()).filter(Boolean);
+}
+
 /** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
 function ownerSentence(lines: string[], quote: string[]): string | null {
   for (const line of lines) {
-    // A Chinese sentence ends after its marks and closing quotes, unless a comma follows (“行！”，Lin…).
-    for (const sentence of line.split(/(?<=[.!?;])\s+|(?<=[。？！；][”’）」』】]*)(?![。？！；…”’）」』】，、,])\s*/u)) if (contains(tokens(sentence), quote)) return sentence;
+    for (const sentence of chineseSentences(line).flatMap(s => s.split(/(?<=[.!?;])\s+/))) if (contains(tokens(sentence), quote)) return sentence;
   }
   return null;
 }
@@ -274,7 +292,9 @@ function unsafeGap(line: string[], end: number, start: number) {
   const gap = line.slice(end, start).join(' ');
   if (unsafeElision(` ${gap} `)) return true;
   const before = line[end - 1] ?? '', after = line[start] ?? '';
-  return mandarinMarks(`${before}${gap}${after}`).condition && !mandarinMarks(before).condition && !mandarinMarks(after).condition;
+  // Each edge on its own, so a 若 on one side cannot excuse a split 的|话 on the other.
+  const straddles = (edge: string, joined: string) => mandarinMarks(joined).conditions > mandarinMarks(edge).conditions + mandarinMarks(gap).conditions;
+  return straddles(before, `${before}${gap}`) || straddles(after, `${gap}${after}`);
 }
 
 function elidedIn(line: string[], pieces: string[][]): boolean {
