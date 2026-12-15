@@ -4,7 +4,7 @@ Local speech recognition, selectable transcript text, draft notes, a live board,
 
 ## Setup and start
 
-For the one-command release installer, upgrades and uninstall instructions, see [Getting started](../README.md#getting-started). Installed releases keep the app in `~/Applications/HearAlong.app` and meetings in `~/Library/Application Support/HearAlong/data/`. The following instructions run from a source checkout.
+For the one-command release installer, upgrades and uninstall instructions, see [Install](../README.md#install). Installed releases keep the app in `~/Applications/HearAlong.app` and meetings in `~/Library/Application Support/HearAlong/data/`. The following instructions run from a source checkout.
 
 Requirements:
 - Node.js ≥ 22.19.0 and npm.
