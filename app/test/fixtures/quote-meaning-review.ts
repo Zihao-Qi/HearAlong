@@ -87,7 +87,7 @@ export const reviewMeanings: ReviewMeaning[] = [
   limit(true, 'digit scales are not converted', 'We need 1,000 samples.', 'We need 1 thousand samples.'),
   limit(true, 'digit scales are not converted', 'We need 1,000,000 samples.', 'We need 1 million samples.'),
   pass('我们需要5万个样本。', '我們需要5萬個樣本。'),
-  limit(false, 'quarters are not numeric literals', 'We will ship in Q3.', '我们在第3季度发布。'),
+  limit(true, 'a label must be quoted as written (Q3 vs 第3季度): review', 'We will ship in Q3.', '我们在第3季度发布。'),
   pass('We need 40 samples.', 'We need more clips — 40 samples should be enough.'),
   pass('40 samples are required.', '- 40 samples are required for the test.'),
   limit(true, 'a directly attached Han-label hyphen is ambiguous', 'Check Plan 2 results.', '检查方案-2的结果。'),
