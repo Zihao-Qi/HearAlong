@@ -120,7 +120,7 @@ export const faithful = [
   pair('We cannot find the experimental file.', '我们找不到这个新的实验文件。'),
   pair('Fix the bug today, otherwise release will be delayed.', '今天必须修好这个bug，不然发布会延期。'),
   pair('Already decided (D-4): use 48 kHz for forest recordings.', 'Use 48 kHz for forest recordings.'),
-  pair('Use option 2 for the test.', 'Use option No. 2 for the test.'),
+  pair('Use option No. 2 for the test.', 'Use option No. 2 for the test.'),
   pair('The meeting starts at 9:00.', 'The meeting starts at 9am in the experimental room.'),
   pair('The meeting starts at 9am.', 'The meeting starts at 9:00 in the experimental room.'),
   pair('The error rate is 5% to 10%.', 'The error rate is 5%-10% during this experiment.'),

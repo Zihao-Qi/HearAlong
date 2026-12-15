@@ -23,15 +23,16 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
   const caught: [string, string][] = [
     ['Set group 1 temperature to +5 degrees.', '第1组温度设为-5度。'], ['The 2026 growth rate is +3%.', '2026年增长率为-3%。'],
     ['We will release this model.', '只有测试通过才可以发布。'], ['We will finish this.', '只有拿到批准才行。'],
-    ['They voted yes. 3 members abstained.', 'They voted no. 3 members abstained.'], ['Use option No. 5 for the test.', 'Use option No. 2 for the test.'],
+    ['They voted yes. 3 members abstained.', 'They voted no. 3 members abstained.'], ['Use option NO.5 for the test.', 'Use option NO.2 for the test.'],
+    ['They approved the plan. 2 people objected.', 'Did they approve? No. 2 people objected.'], ['The board will approve this proposal.', '董事会不会批准这个方案。'],
+    ['Channel 1 is +6 dB.', '通道1为-6dB。'], ['The meeting starts at 9:00.', '会议在9：30开始。'],
     ['Aspect ratio is 1:1.9.', 'Aspect ratio is 1:1.5.'],
   ];
   for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
   const faithful: [string, string][] = [
     ['Set group 1 temperature to -5 degrees.', '第1组温度设为-5度。'], ['The error rate is 5% to 10%.', 'The error rate is 5%-10% during this experiment.'],
-    ['Use option 2 for the test.', 'Use option No. 2 for the test.'], ['Option 1 uses 20 samples.', '方案1：20个样本。'],
-    ['Confirm whether we can release on Friday.', '我们需要确认周五能不能发布这个模型。'], ['Check whether any data is missing.', '请检查一下有没有遗漏的数据。'],
-    ['Confirm whether everyone agrees.', '请确认大家同意不同意这个方案。'], ['Does this API work?', '这个接口行不行？'],
+    ['会议在9：30开始。', 'The meeting starts at 9:30.'],
+    ['Does this API work?', '这个接口行不行？'], ['Only admins have permission to edit this.', '只有管理员才有权限修改这个配置。'],
     ['Is this number right?', '这个数字对不对？'], ['Did the tests pass?', '测试通过没？'],
     ['The review committee will not approve this proposal.', '評審委員會不會批准這個方案。'],
   ];

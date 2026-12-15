@@ -48,7 +48,7 @@ export const finalMeanings = [
   pass('Alice gave helpful feedback for the release.', 'Alice provided feedback that will help the release.'),
   pass('The team has a weekly standup.', 'Once a week we have a standup.'),
   pass('The team runs a monthly full benchmark.', 'Once a month the team runs a full benchmark.'),
-  pass('Use option 2 for the test.', 'Use option No. 2 for the test.'),
+  limit(true, 'No. keeps its no for the negation count (Did they approve? No. 2 objected.)', 'Use option 2 for the test.', 'Use option No. 2 for the test.'),
   limit(true, 'an item number must be quoted, also after No. (so No. 5 for No. 2 is caught)', 'Use option No. 2 for the test.', 'Use the designated option for the test.'),
   pass('Already decided (D-4): use 48 kHz for forest recordings.', 'Use 48 kHz for forest recordings.'),
   pass('Follow T-2 and Q-1.', 'Follow the agreed action and open question.'),

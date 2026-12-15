@@ -11,30 +11,29 @@ const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有
 const CONDITIONS = new Set('如果 除非 假如 若 要是 只要 万一 萬一 否则 否則 不然 要不然 的话 的話 一旦 假设 假設 前提是'.split(' '));
 const numeral = /^[\d零一二三四五六七八九十百千万萬亿億两兩]+$/u;
 function comparisonMarks(text: string, quote = false) {
-  // Only a capitalised ordinal “No. 2”; “They voted no. 3 abstained” keeps its no.
-  let plain = text.replace(/\bNo\.\s*(?=\d)/gu, '').normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'");
+  // “No. 2” keeps its no here: “Did they approve? No. 2 people objected” must not lose it. A faithful “option 2”
+  // for “option No. 2” goes to review, which is the safe side.
+  let plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'");
   // Only a quote's leading discourse marker, not every no/not in an idiom.
   if (quote) plain = plain.replace(/^\s*(?:no|不|没有|沒有|不是)\s*,\s*/iu, '');
   const words = [...segmenter.segment(plain)].filter(s => s.isWordLike);
   const adjacent = (i: number) => i > 0 && i < words.length && !plain.slice(words[i - 1].index + words[i - 1].segment.length, words[i].index).trim();
   const nextIs = (i: number, next: string) => words[i + 1]?.segment === next && adjacent(i + 1);
+  const question = (i: number) => !/^[^。.!?！？;；]*[。.!！;；]/u.test(plain.slice(words[i].index + words[i].segment.length));
   let negations = 0, conditions = 0;
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
     if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
-    if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
+    if (word === '只有' && words.slice(i + 1).some(next => /^才(?:能|可以|行|能够|能夠|算)?$/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
     if (word === '不然' || word === '要不然') continue; // otherwise, not a negative
-    // A-not-A asks a question, also inside a statement (确认周五能不能发布。). The one exception is ICU's
-    // 委员|会不会 split of 委员会|不会, where the negative is real.
-    if (QUESTIONS.has(word)) {
-      if (/^[会會]不[会會]$/u.test(word) && adjacent(i) && /[委員员]$/u.test(words[i - 1].segment)) negations++;
-      continue;
-    }
-    {
+    // A-not-A is a question only before a question mark or in unpunctuated speech. Before 。 ICU may have split
+    // 董事会|不会 as 董事|会不会, and the negative is real; an indirect question then goes to review (safe side).
+    if (question(i)) {
+      if (QUESTIONS.has(word)) continue;
       const previous = words[i - 1]?.segment;
       // Repeated predicates, not noun suffixes or numerals (方案一|不一定).
       if (adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word)) {
@@ -119,14 +118,17 @@ function quotedNumbers(parts: string[]): Set<string> {
 /** Only digit membership and attached signs, not quantities, relations or units.
  * Never convert digit strings via Number: large integers must remain distinct. */
 function numberLiterals(text: string, quoted = false): Set<string> {
-  const plain = text.replace(/[。，、；？！：]/gu, ' ; ').normalize('NFKC')
+  const plain = text.replace(/[。，、；？！]/gu, ' ; ').normalize('NFKC')
     .replace(/\b[TDQ]-\d+\b/gu, ' ')
     // An item's ordinal label creates no quantity obligation. A quoted ordinal
     // can still support its plain spelling ("option No. 2" → "option 2").
-    .replace(/\bNo\.\s*(\d+)\b/gu, '$1') // option No. 2 is the number 2 on both sides
+    .replace(/\bno\.\s*(\d+)\b/giu, '$1') // option No. 2 / NO.2 is the number 2 on both sides
     .toLowerCase().replace(/−/gu, '-') // Only a minus, not prose en/em dashes.
-    // A range after a unit written right against the number (5%-10%, 5s-10s, 3点-4点), not a Han clause (第1组温度设为-5).
-    .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}|\p{Script=Han}))-(?=\d)/gu, '$1 ')
+    // A range after % or a Latin unit written against the number (5%-10%, 5s-10s, $10k-$20k). A Han clause before a
+    // minus (通道1为-6dB) keeps the sign.
+    .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}))-(?=[$£€¥]?\d)/gu, '$1 ')
+    // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟).
+    .replace(/(\d+(\p{Script=Han}{1,2}))-(?=\d+(?:\.\d+)?\2)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
   const numbers = new Set<string>();
   for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
