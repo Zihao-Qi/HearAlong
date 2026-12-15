@@ -25,7 +25,10 @@ function comparisonMarks(text: string, quote = false) {
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
-    if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是') || word === '的' && nextIs(i, '話')) conditions++;
+    // The segmenter glues conditions to neighbours (如果有, 只要能, 若是, 做的|話) or splits them (万|一是).
+    if (CONDITIONS.has(word) || /^(?:如果|只要|假如|要是|若(?!干)|万一|萬一)/u.test(word) || word === '前提' && nextIs(i, '是')
+      || word.endsWith('的') && nextIs(i, '話') || /^[万萬]$/u.test(word) && adjacent(i + 1) && words[i + 1]?.segment.startsWith('一')
+        && !numeral.test(words[i - 1]?.segment ?? '')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
     if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
@@ -36,11 +39,14 @@ function comparisonMarks(text: string, quote = false) {
     // question, so every A-not-A is unclear and the item goes to review.
     {
       const previous = words[i - 1]?.segment;
-      const repeated = adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word) && (
+      const repeated = /^(.)[不没沒]\1/u.test(word) || adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word) && (
         word.length > 1 && word.slice(1).startsWith(previous) ||
         word.length === 1 && adjacent(i + 1) && words[i + 1].segment.startsWith(previous));
-      if (QUESTIONS.has(word) || repeated ||
-        /^(?:了)?[没沒]有?$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) { unclear = true; continue; }
+      const after = plain.slice(words[i].index + word.length);
+      // …了没有(啊)？ and choice questions (发还是不发？) ask too.
+      const choice = /[不没沒]/u.test(word) && /还是|還是/u.test(plain.slice(0, words[i].index).split(/[。!?！？;；,]/u).pop() ?? '') && /^[^。!！;；]*[?？]/u.test(after);
+      if (QUESTIONS.has(word) || repeated || choice ||
+        /^(?:了)?[没沒]有?$/u.test(word) && /^\s*[啊呀呢吗嗎嘛]?\s*[?？]/u.test(after)) { unclear = true; continue; }
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
     if (word === '不过' && nextIs(i, '关')) { negations++; continue; }
@@ -68,10 +74,10 @@ function comparisonMarks(text: string, quote = false) {
   // negative. Each range is judged on its own, after full-width forms are folded (as numberLiterals folds them).
   if (/\d：\d/u.test(text.replace(/[０-９]/gu, '0'))) unclear = true;
   const folded = text.normalize('NFKC').replace(/−/gu, '-');
-  for (const m of folded.matchAll(/\d(\p{Script=Han}{1,4})-(?=[$£€¥]?\d)/gu)) {
+  for (const m of folded.matchAll(/\d\s?(\p{Script=Han}{1,4})-(?=[$£€¥]?\d)/gu)) {
     const rest = folded.slice(m.index + m[0].length);
     if (!/[为為是到至得了在约約于於成从從比按的有]$/u.test(m[1]) &&
-      !rest.match(/^[$£€¥]?[\d,.]+(\p{Script=Han}{1,4})/u)?.[1].startsWith(m[1])) unclear = true;
+      !rest.match(/^[$£€¥]?[\d,.]+\s?(\p{Script=Han}{1,4})/u)?.[1].startsWith(m[1])) unclear = true;
   }
   return { negations, conditions, unclear };
 }
@@ -118,7 +124,8 @@ function quotedNumbers(parts: string[]): Set<string> {
       while (SMALL.indexOf(parts[end]) >= 0 && SMALL.indexOf(parts[end]) < 10) fraction += SMALL.indexOf(parts[end++]);
       if (fraction) { value += '.' + fraction.replace(/0+$/u, ''); count.end = end; value = value.replace(/\.$/u, ''); }
     }
-    const sign = ['minus', 'negative'].includes(parts[start - 1]) && value !== '0' ? '-' : '';
+    const tolerance = parts[start - 1] === 'minus' && parts[start - 2] === 'or' && parts[start - 3] === 'plus';
+    const sign = ['minus', 'negative'].includes(parts[start - 1]) && !tolerance && value !== '0' ? '-' : '';
     result.add(sign + value);
     i = count.end - 1;
   }
@@ -134,16 +141,22 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     // can still support its plain spelling ("option No. 2" → "option 2").
     .replace(/\bno\.\s*(\d+)\b/giu, '$1') // option No. 2 / NO.2 is the number 2 on both sides
     .toLowerCase().replace(/−/gu, '-') // Only a minus, not prose en/em dashes.
+    // A tolerance is neither positive nor negative: +/-5, +-5, plus/minus 5, plus or minus 5, 正/负5, 正负5.
+    .replace(/(?:\+\s*\/?\s*-|\bplus\s*(?:\/|or)\s*minus\b|正\s*\/?\s*[负負]|±)\s*/gu, '±')
+    .replace(/\bv(?=\d)/gu, 'v ') // v2.1.3 is the version 2.1.3
     // A range after % or a Latin unit written against the number (5%-10%, 5s-10s, $10k-$20k). A Han clause before a
     // minus (通道1为-6dB) keeps the sign.
-    .replace(/(\d+(?:\.\d+)?(?:%|[a-z°µμ/]{1,6}))-(?=[$£€¥]?\d)/gu, '$1 ') // 5°c-10°c, 10mb/s-20mb/s, 10μs-20μs
-    // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟).
-    .replace(/(\d+(\p{Script=Han}{1,4}))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
-    .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
+    // Scientific notation is one literal (1e-5); otherwise a dash right after a Latin, Greek or symbol unit is a
+    // range (5°c-10°c, 10 mb/s-20 mb/s, 50€-100€, $10 million-$20 million).
+    .replace(/(\d\s?(?!e-\d)[\p{Script=Latin}\p{Script=Greek}°%€$£¥/µ]+(?:\s[a-z]+){0,2})-(?=[$£€¥]?\d)/gu, '$1 ')
+    .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ') // covid-19, gpt-4
+    // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟, 5 度-10 度).
+    .replace(/(\d+\s?(\p{Script=Han}{1,4}))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\s?\2)/gu, '$1 ');
   const numbers = new Set<string>();
-  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+(?:\.\d+){2,}|\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
+  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+(?:\.\d+)?e[+-]?\d+|\d+(?:\.\d+){2,}|\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
     // A date or version (2026.04.15, 2.1.3) is one literal.
     if (/^\d+(?:\.\d+){2,}$/u.test(m[0])) { numbers.add(m[0]); continue; }
+    if (/e/u.test(m[0])) { numbers.add(m[0].replace('e+', 'e')); continue; } // 1e-5, 1e+5 = 1e5
     const [whole, fraction] = m[0].replace(/,/gu, '').split('.');
     const decimals = fraction?.replace(/0+$/u, '');
     let value = (whole || '0').replace(/^0+(?=\d)/u, '') + (decimals ? `.${decimals}` : '');

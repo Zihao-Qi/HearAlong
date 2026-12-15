@@ -93,3 +93,25 @@ test('review 9: currency in Han ranges, classifier units, symbol units, 的話, 
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
+
+test('review 10: glued conditions, spaced and symbol ranges, scientific notation, versions, tolerances, questions', () => {
+  const caught: [string, string][] = [
+    ['We will release this model.', '做的話我們就發布這個模型。'], ['We will delay the launch.', '如果有问题就延期发布。'],
+    ['We will release this model.', '只要能按时完成就发布这个模型。'], ['We will release on Friday.', '若是测试通过就周五发布。'],
+    ['We will retry the job.', '万一是网络问题就重试。'], ['The budget is -$20 million.', 'The budget is $10 million-$20 million.'],
+    ['The temperature is -10 °C.', 'The temperature is 5 °C-10 °C.'], ['The temperature is -10 degrees.', '温度在 5 度-10 度之间。'],
+    ['The price is -100€.', 'The price is 50€-100€.'], ['Set the learning rate to 1e+5.', 'Set the learning rate to 1e-5.'],
+    ['Set the learning rate to 1e5.', 'Set the learning rate to 1e-5.'], ['Upgrade to v2.1.4.', 'Upgrade to v2.1.3.'],
+    ['We will release v3.0 on Friday.', 'We will release v2.0 on Friday.'], ['The error is -5%.', 'The tolerance is plus or minus five percent.'],
+    ['The error is -5%.', 'The tolerance is +/-5%.'], ['The error is -5%.', '误差是正/负5%。'],
+    ['The tests did not pass.', '测试通过了没有啊？'], ['We will not release on Friday.', '我们周五发还是不发？'],
+    ['The budget is not enough.', '預算夠不夠？'],
+  ];
+  for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  const faithful: [string, string][] = [
+    ['The budget is $10 million to $20 million.', 'The budget is $10 million-$20 million.'], ['Set the learning rate to 1e-5.', 'Set the learning rate to 1e-5.'],
+    ['Upgrade to v2.1.3.', 'Upgrade to v2.1.3.'], ['The tolerance is ±5%.', 'The tolerance is +/-5%.'],
+    ['The temperature is 5 to 10 degrees.', '温度在 5 度-10 度之间。'], ['Keep the temperature at -5 degrees.', '将实验室温度保持在零下 5 度。'],
+  ];
+  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});
