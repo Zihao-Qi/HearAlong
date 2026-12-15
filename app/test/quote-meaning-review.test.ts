@@ -170,3 +170,11 @@ test('review 14: regressions of the previous commit stay fixed', () => {
   for (const [item, quote] of [['Upgrade to V2.1.3.', 'Upgrade to v2.1.3.'], ['This is a P0 bug.', 'this is a p0 bug.'], ['这个方案非常合适。', '这个方案再合适不过了。']])
     assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
+
+test('review 16: labels after Han only, not after accented or Greek letters', () => {
+  assert.ok(contradicts('The area is 5 m².', ['The area is 5 µm².']));
+  assert.equal(contradicts('The area is 5 µm².', ['The area is 5 square micrometers.']), null);
+  assert.equal(contradicts('面积是5μm²。', ['面积是5平方微米。']), null);
+  assert.ok(contradicts('Check tape2.', ['Check étape2.']));
+  assert.ok(contradicts('我们在Q3发布。', ['我们在Q2发布。']));
+});

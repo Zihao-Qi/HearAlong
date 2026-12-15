@@ -189,7 +189,7 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     numbers.add((value === '0' ? '' : sign) + value);
   }
   // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written, also right after Han text (在Q2发布).
-  for (const m of plain.matchAll(/(?<![a-z\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) if (!/^[e]\d/u.test(m[1])) numbers.add(m[1]);
+  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{Script=Greek}\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) if (!/^[e]\d/u.test(m[1])) numbers.add(m[1]);
   if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part.replace(/±/gu, ' plusminus ')))) numbers.add(number);
   return numbers;
 }
