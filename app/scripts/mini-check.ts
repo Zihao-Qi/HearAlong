@@ -21,11 +21,11 @@ import { checkMiniRefresh } from './mini-refresh-check.ts';
 const [speech, them, out = 'artifacts/mini-view'] = process.argv.slice(2);
 if (!speech || !them) throw new Error('Usage: mini-check.ts <speech.wav> <them.wav> [outDir]');
 const outDir = resolve(out);
-// A scripted quick model for the board: one question card citing the first new line.
+// A scripted quick model for the board: an action citing its complete spoken instruction.
 const board = async (message: string) => {
   const line = message.split('\n').find(l => /^S\d+ \[[^\]]+\] NEW /.test(l))!;
   const ref = line.split(' ')[0];
-  const quote = line.replace(/^S\d+ \[[^\]]+\] NEW /, '').split(' ').slice(0, 6).join(' ');
+  const quote = line.replace(/^S\d+ \[[^\]]+\] NEW /, '').split(/(?<=[.!?])\s+/u)[0];
   return { text: JSON.stringify({ items: [{ type: 'action', text: 'Pack twelve seed-library envelopes with marigold seeds, stamp the sowing month on each flap, and place them in the blue pickup tray.', cites: [ref], quote, confidence: 'high', materials: false, nonProject: false }] }),
     ms: 1, attempts: 1, stopReason: 'stop', aborted: false, usages: [] };
 };
@@ -67,7 +67,7 @@ async function run() {
   const directory = await mkdtemp(join(tmpdir(), 'meeting-mini-'));
   removeDirectory = () => rm(directory, { recursive: true, force: true });
   const app = await startServer({ directory, port: 0, quick: null, heavy: null, board, setup: await dashboardSetup(directory, true),
-    recognizer: { async transcribe() { return { text: 'The fictional seed library will pack twelve marigold envelopes for the spring workshop. Volunteers will label each envelope and place it in the blue pickup tray.',
+    recognizer: { async transcribe() { return { text: 'Pack twelve seed-library envelopes with marigold seeds, stamp the sowing month on each flap, and place them in the blue pickup tray. Volunteers will label each envelope and place it in the blue pickup tray.',
       backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 20, processRssBytes: 0, words: [], timestampKind: 'none' as const }; }, close() {} },
     drafts: new LiveDrafts({ modelPath: 'unused', workerScript: new URL('../test/fixtures/fake-stream-worker.ts', import.meta.url) }),
   });

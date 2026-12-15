@@ -16,6 +16,7 @@ import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
 import { hasHan, lexicalTokens, mandarinMarks, scriptSpaced, tokens, words } from './transcript-words.ts';
+import { contradicts } from './quote-meaning.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
 export { tokens };
 
@@ -418,7 +419,7 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
     otherTalk.push({ fromId: from.id, toId: to.id, startMs: from.startMs, endMs: to.endMs, label: label || 'non-project talk', smallTalk: range?.smallTalk === true, from: from.index, to: to.index });
   }
   const notes: Notes = { suggestedTitle: null, summary: [], decisions: [], actions: [], openQuestions: [], otherMatters: [], needsReview: [], otherTalk: [] };
-  const candidates: { key: string; note: NoteItem; review: string | null }[] = [];
+  const candidates: { key: string; note: NoteItem; review: string | null; contradiction: boolean }[] = [];
   if (typeof source.title === 'string' && source.title.trim()) notes.suggestedTitle = source.title.trim().slice(0, 120);
   for (const section of NOTE_SECTIONS) {
     const list = Array.isArray(source[section]) ? source[section] as unknown[] : [];
@@ -509,16 +510,18 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
           kind: OTHER_KINDS.find(k => k === item.kind) ?? 'info', label: OTHER_LABELS.find(l => l === item.label) ?? 'other',
         } : {}),
       };
-      const review = text.length > 300 ? 'too long for one claim'
+      const meaning = quoteReason ? null : contradicts(text, quotes.map(q => q.text));
+      const review = meaning ?? (text.length > 300 ? 'too long for one claim'
         : quotes.length > 3 ? 'more than 3 quotes'
         : !checked.some(q => q.located) && refs.length > MAX_CITES ? `more than ${MAX_CITES} citations`
-        : quoteReason;
-      candidates.push({ key: tokens(text).join(' '), note, review });
+        : quoteReason);
+      candidates.push({ key: tokens(text).join(' '), note, review, contradiction: Boolean(meaning) });
     }
   }
   const inside = (id: string, r: (typeof otherTalk)[number]) => { const index = byId.get(id)!.index; return index >= r.from && index <= r.to; };
   const remaining = otherTalk.filter(r => {
-    const verified = new Set(candidates.filter(c => c.note.section !== 'otherMatters' && c.note.quotes!.every(q => q.quoteIn)
+    // Size/citation-count review items still count as on main; contradictory claims do not.
+    const verified = new Set(candidates.filter(c => !c.contradiction && c.note.section !== 'otherMatters' && c.note.quotes!.every(q => q.quoteIn)
       && c.note.quotes!.some(q => q.cites.some(id => inside(id, r)))).map(c => c.key)).size;
     if (verified < 3) return true;
     dropped.push({ section: 'otherTalk', text: `${snapshot.segments[r.from].ref}–${snapshot.segments[r.to].ref}`,

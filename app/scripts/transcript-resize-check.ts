@@ -16,7 +16,7 @@ const lineText = (i: number) => `Fictional line ${i + 1}: we compare the shippin
 // Scripted notes: one summary sentence citing line 5, far above where the reader is.
 const empty = { summary: [], decisions: [], actions: [], openQuestions: [], otherMatters: [], otherTalk: [] };
 const notes = async () => ({ model: 'scripted', text: JSON.stringify({ title: 'Fictional planning', ...empty,
-  summary: [{ text: 'The supplier call is on Friday.', cites: ['S5'], quote: 'Fictional line 5: we compare the shipping quotes' }] }) });
+  summary: [{ text: 'The supplier call is on Friday.', cites: ['S5'], quote: 'agree who calls the supplier on Friday' }] }) });
 const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer: null, drafts: null, quick: null, heavy: null, board: null, notes, actions: null });
 const result = (text: string) => ({ text, words: [], backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 4, processRssBytes: 0, timestampKind: 'none' as const });
 const passed: string[] = [], failures: string[] = [];

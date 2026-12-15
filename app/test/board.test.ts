@@ -348,7 +348,7 @@ test('a quote may not join lines that skip speech, nor rest only on earlier line
     const segs = f.segments();
     const window = scanWindow(segs, { [segs[3].id]: segs[3].revision })!; // the last line counts as earlier context... reorder below
     const r = (i: number) => window.lines.find(l => l.segment.text === lines[i])!.ref;
-    const item = { type: 'decision', text: 'Stack the painted miniatures beside the radiator.', confidence: 'high', materials: true, nonProject: false };
+    const item = { type: 'decision', text: 'Do not stack the painted miniatures beside the radiator.', confidence: 'high', materials: true, nonProject: false };
     const { kept, dropped } = validateItems({ items: [
       { ...item, cites: [r(0), r(2)], quote: 'Please do stack the painted miniatures' },
       { ...item, cites: [r(0), r(1), r(2)], quote: 'Please do not stack the painted miniatures' },

@@ -24,7 +24,7 @@ const lines = [
 ];
 const wanted: Record<string, object> = {
   'The paper says': { type: 'claim', text: 'The paper claims 90% recall across all sites.', confidence: 'high', materials: true, nonProject: false },
-  'Let us just report': { type: 'decision', text: 'Report recall per site, not one average.', confidence: 'high', materials: false, nonProject: false },
+  'Let us just report': { type: 'decision', text: 'Report recall per site because one average hides the forest.', confidence: 'high', materials: false, nonProject: false },
   'The forest recorder': { type: 'question', text: 'Was the forest recorder set to 22 kHz?', confidence: 'high', materials: true, nonProject: false },
   'The travel office': { type: 'other', text: 'Send the conference dates to the travel office.', confidence: 'medium', materials: false, nonProject: true },
 };
@@ -33,7 +33,7 @@ const board = async (message: string) => {
   for (const line of message.split('\n')) {
     const m = line.match(/^(S\d+) \[[^\]]+\] NEW (.*)$/); if (!m) continue;
     const key = Object.keys(wanted).find(k => m[2].includes(k)); if (!key) continue;
-    items.push({ ...wanted[key], cites: [m[1]], quote: m[2].replace(/^[^:]*: /, '').split(' ').slice(0, 10).join(' ') });
+    items.push({ ...wanted[key], cites: [m[1]], quote: m[2].replace(/^[^:]*: /, '') });
   }
   return { text: JSON.stringify({ items }), model: 'scripted', ms: 1, attempts: 1, usages: [], aborted: false, stopReason: 'stop' };
 };

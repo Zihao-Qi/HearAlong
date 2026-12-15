@@ -20,12 +20,18 @@ await mkdir(outDir, { recursive: true });
 const audio = join(directory, 'synthetic-meeting.wav');
 await checkAudio(audio);
 const screenshot = join(outDir, 'dashboard.png');
-// A scripted notes model: cites the first transcript line and quotes its first words (no cloud call).
+// A scripted notes model: each item cites its own complete supporting sentence (no cloud call).
 const notes = async ({ inputPath }: { inputPath: string }) => {
-  const first = (await readFile(inputPath, 'utf8')).split('\n').find(line => /^S1 /.test(line))!;
-  const quote = first.replace(/^S1 \[[^\]]+\] /, '').split(' ').slice(0, 8).join(' ');
-  return { text: JSON.stringify({ summary: [{ text: 'Thirty-six lanterns are ready for the evening parade.', cites: ['S1'], quote }], decisions: [], actions: [], openQuestions: [],
-    otherMatters: [{ text: 'Check the repair cafe intake limit for Saturday.', kind: 'todo', label: 'admin', cites: ['S1'], quote }], otherTalk: [] }), model: 'scripted' };
+  const lines = (await readFile(inputPath, 'utf8')).split('\n').filter(line => /^S\d+ /.test(line));
+  const evidence = (quote: string) => {
+    const line = lines.find(line => line.includes(quote));
+    assert.ok(line, `fictional transcript must contain: ${quote}`);
+    return { cites: [line.split(' ')[0]], quote };
+  };
+  return { text: JSON.stringify({ summary: [{ text: 'Thirty-six lanterns are ready for the evening parade.',
+    ...evidence('The workshop has thirty-six lanterns ready for the evening parade.') }], decisions: [], actions: [], openQuestions: [],
+  otherMatters: [{ text: 'Check the repair cafe intake limit for Saturday.', kind: 'todo', label: 'admin',
+    ...evidence('Please check the repair cafe intake limit for Saturday.') }], otherTalk: [] }), model: 'scripted' };
 };
 // A scripted action model (no cloud call): streams a status and a draft, then answers with one checkable citation.
 const actions: ActionRunner = async ({ action, inputPath, onEvent, signal }) => {
@@ -42,12 +48,12 @@ const actions: ActionRunner = async ({ action, inputPath, onEvent, signal }) => 
   return { text, ms: 1500, tools: [], aborted: false, stopReason: 'stop', exitCode: 0, exitSignal: null, settled: true, toolEvents: 1, provider: 'scripted', model: 'scripted',
     toolResults: web ? [{ id: '1', name: 'fetch_content', args: { url: 'https://example.org/repair-cafe' }, isError: false, text: 'The repair cafe accepts at most 7 items per visitor.' }] : [] };
 };
-// A scripted quick model for the board: one question card citing the first new line, quoting its first words.
+// A scripted quick model for the board: a question citing the complete relevant sentence.
 const board = async (message: string) => {
   const line = message.split('\n').find(l => /^S\d+ \[[^\]]+\] NEW /.test(l))!;
   const ref = line.split(' ')[0];
-  const quote = line.replace(/^S\d+ \[[^\]]+\] NEW /, '').split(' ').slice(0, 8).join(' ');
-  return { text: JSON.stringify({ items: [{ type: 'question', text: 'How many lanterns passed the battery check?', cites: [ref], quote, confidence: 'medium', materials: true, nonProject: false }] }),
+  const quote = line.replace(/^S\d+ \[[^\]]+\] NEW /, '').split(/(?<=[.!?])\s+/u)[0];
+  return { text: JSON.stringify({ items: [{ type: 'question', text: 'How many lanterns are ready for the evening parade?', cites: [ref], quote, confidence: 'medium', materials: true, nonProject: false }] }),
     ms: 1, attempts: 1, stopReason: 'stop', aborted: false, usages: [] };
 };
 const noModels = process.env.MEETING_TEST_NO_MODELS === '1';

@@ -39,6 +39,32 @@ export function mandarinMarks(text: string) {
   return { negation: negations > 0, condition: conditions > 0, negations, conditions };
 }
 
+/** The marks, plus how many negations and conditions the text has, so a dropped 不 is seen beside a kept 识别.
+ * Memory deliberately keeps this conservative policy, without positive-idiom exceptions. */
+export function markCounts(text: string) {
+  const words = tokens(text.replace(/\b[TDQ]-\d+\b/g, ' ')); // item ids are not numbers of the claim
+  const marks = new Set<string>(words.filter(w => /^\d+(?:[.,]\d+)?%?$/.test(w)));
+  // A sign or a comparison is part of the number: "−10" is not "+10", "< 5" is not "5".
+  for (const m of text.matchAll(/(?<![\w.])([+\-−±]|<=|>=|≤|≥|<|>)\s?(\d+(?:[.,]\d+)?)/g)) marks.add(`${m[1] === '−' ? '-' : m[1]}${m[2]}`);
+  const han = mandarinMarks(text);
+  const negations = han.negations + words.filter(w => /^(?:not|no|never|without|none|cannot)$/.test(w) || /n't$/.test(w)).length;
+  // "whether" introduces a question ("ask whether…"), not a condition.
+  const conditions = han.conditions + words.filter(w => /^(?:if|unless|except|provided)$/.test(w)).length;
+  if (negations) marks.add('<negation>');
+  if (conditions) marks.add('<condition>');
+  if (words.some(w => /^(?:maybe|might|perhaps|proposed|propose|suggest|suggested|consider|tentatively|possibly)$/.test(w))) marks.add('<hedge>');
+  return { marks, negations, conditions };
+}
+export const lostMarks = (from: string, to: string) => {
+  const f = markCounts(from), t = markCounts(to);
+  const lost = [...f.marks].filter(m => !t.marks.has(m));
+  // Fewer negations or conditions is a loss even when one remains (不发布语音识别模型 → 发布语音识别模型).
+  if (f.negations > t.negations && !lost.includes('<negation>')) lost.push('<negation>');
+  if (f.conditions > t.conditions && !lost.includes('<condition>')) lost.push('<condition>');
+  return lost.sort((a, b) => order(a) - order(b));
+};
+const order = (mark: string) => ['<negation>', '<condition>', '<hedge>'].indexOf(mark) + 1 || 0;
+
 export function words(parts: readonly string[]): number {
   return parts.reduce((n, t) => n + weight(t), 0);
 }

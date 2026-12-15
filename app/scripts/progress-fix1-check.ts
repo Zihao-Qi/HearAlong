@@ -1,5 +1,6 @@
 // Fix-round geometry and copy regressions. Real page, fictional data, explicit headless browser; all checks collect failures.
 import assert from 'node:assert/strict';
+import { checkSizes } from './check-sizes.ts';
 import { chromium } from 'playwright-core';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,7 @@ import { EXPLORE_PROMPT } from '../src/plans/index.ts';
 import type { PiTaskOptions, PiTaskResult } from '../src/pi-task.ts';
 const out = resolve(process.argv[2] ?? 'artifacts/progress-fix1'); await mkdir(out, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'progress-fix1-page-'));
-const quote = 'Keep the painted lanterns on the lower rack until the parade.';
+const quote = 'Keep every painted lantern on the lower rack until the parade finishes, with the blue crates beside the workshop door.';
 const item = (text: string) => ({ text, cites: ['S1'], quote });
 let writeExplore: () => void = () => { throw new Error('Explore has not started.'); };
 const planAnswer = { plans: [{ label: 'Lantern batteries', question: 'Which batteries need replacing?', from: ['N1'], answerLine: null, stepLine: 'Check the lantern batteries',
@@ -42,7 +43,7 @@ const saved = JSON.parse(await readFile(join(directory, 'settings.json'), 'utf8'
 await writeFile(join(directory, 'settings.json'), JSON.stringify({ ...saved, aiMode: 'cloud', cloudConsent: { providers: ['example'], time: 1 } }));
 const app = await startServer({ directory, port: 0, recognizer: null, drafts: null, quick: null, heavy: null, actions: null, board: null, plans,
   ai: { env: { ...process.env, MEETING_HEAVY_MODEL: 'example/stand-in' } },
-  notes: async () => ({ text: JSON.stringify({ summary: [item('The painted lanterns are ready for the parade and stay on the rack.'), item('Crates stay here.'), item('Check the batteries.')],
+  notes: async () => ({ text: JSON.stringify({ summary: [item('The painted lanterns stay on the lower rack until the parade finishes.'), item('Crates stay beside the workshop door.'), item('Keep every painted lantern on the rack.')],
     decisions: [item('Keep every painted lantern on the lower rack until the parade finishes, with the blue crates beside the workshop door.')], actions: [], openQuestions: [item('Which batteries need replacing?')], otherMatters: [], otherTalk: [] }) }) });
 const meeting = app.store.createMeeting('Lantern workshop');
 const chunk = await app.store.addPcm(meeting.id, 'mic:fiction', 0, 0, 16000, Buffer.alloc(64000));
@@ -54,7 +55,7 @@ const check = (name: string, ok: boolean, detail: unknown = '') => { console.log
 assert.ok(process.env.MEETING_TEST_CHROME);
 const browser = await chromium.launch({ executablePath: process.env.MEETING_TEST_CHROME, headless: true });
 try {
-  for (const width of [1280, 390]) {
+  for (const width of checkSizes([1280, 390], String)) {
     const context = await browser.newContext({ viewport: { width, height: 1000 } });
     try {
       await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'notes'); localStorage.setItem('compact-tab', 'notes'); localStorage.setItem('board-width', '400'); }, meeting.id);

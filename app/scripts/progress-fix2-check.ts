@@ -1,5 +1,6 @@
 // UI review regressions: real notes jobs and DOM geometry, with local scripted models only.
 import assert from 'node:assert/strict';
+import { checkSizes } from './check-sizes.ts';
 import { chromium } from 'playwright-core';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ const app = await startServer({ directory, port: 0, quick: null, heavy: null, re
   notes: async ({ signal }) => {
     if (held) await new Promise<void>((_, reject) => { if (signal.aborted) reject(new Error('aborted')); else signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }); });
     return { text: JSON.stringify({ summary: [note('The painted lanterns stay on the rack.')], decisions: [],
-      actions: [{ ...note('Rewrite the recall sentence in Section 4.'), owner: 'You' }], openQuestions: [],
+      actions: [{ ...note('Keep the painted lanterns on the lower rack until the parade.'), owner: 'You' }], openQuestions: [],
       otherMatters: [{ text: lines[1], cites: ['S2'], quote: lines[1], kind: 'todo', label: 'admin' }],
       otherTalk: [{ from: 'S3', to: 'S3', label: 'Conference travel', smallTalk: false }, { from: 'S4', to: 'S4', label: 'Weather', smallTalk: true }] }) };
   } });
@@ -26,7 +27,7 @@ const failures: string[] = [], shots: string[] = [], measurements: unknown[] = [
 const check = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' ' + JSON.stringify(detail) : ''}`); if (!ok) failures.push(name); };
 const cancelStyles: unknown[] = [];
 try {
-  for (const width of [1280, 390]) {
+  for (const width of checkSizes([1280, 390], String)) {
     held = true;
     const meeting = app.store.createMeeting('Lantern workshop');
     for (const [i, text] of lines.entries()) {
@@ -105,7 +106,8 @@ try {
       await page.locator('#plans .job-progress').scrollIntoViewIfNeeded(); await shot('unbroken-counts');
     } finally { await context.close(); }
   }
-  check('Cancel computed styles match across widths', JSON.stringify(cancelStyles[0]) === JSON.stringify(cancelStyles[1]), cancelStyles);
+  // A focused one-size run cannot compare widths; the default CI matrix still checks both.
+  if (cancelStyles.length > 1) check('Cancel computed styles match across widths', JSON.stringify(cancelStyles[0]) === JSON.stringify(cancelStyles[1]), cancelStyles);
   check('no page errors', errors.length === 0, errors);
   await writeFile(join(out, 'measurements.json'), JSON.stringify(measurements, null, 2));
   await writeFile(join(out, 'index.md'), shots.map(s => `- [${s}](${s})`).join('\n'));

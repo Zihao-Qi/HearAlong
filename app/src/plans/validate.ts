@@ -3,6 +3,7 @@
 // an over-long row text is flagged. The checks show that the sources exist and say what is quoted, not that a plan is right.
 import { contains } from '../notes.ts';
 import { speechLength, tokens, words } from '../transcript-words.ts';
+import { contradicts } from '../quote-meaning.ts';
 import { pageAt, pdfQuoteSpan, quoteReadings } from '../pdf-text.ts';
 import { normUrl, type EvidenceItem, type MaterialEvidence, type PythonEvidence, type CalculationEvidence, type SavedEvidence, type WebEvidence } from './evidence.ts';
 import type { InputRefs, NoteRef } from './input.ts';
@@ -316,6 +317,10 @@ export function checkPlans(raw: unknown, context: CheckContext): CheckedRun {
         const checked = checkSource(it.source, context);
         entry = { id: key, run, local, kind, plan: id, text: text(it.text) ?? '', source: checked.source, pythonRun: null, evidence: checked.evidence, result: checked.result };
         if (!entry.text) entry.result = { ...entry.result, ok: false, reason: 'no text' };
+        else if (entry.result.ok && entry.source) {
+          const contradiction = contradicts(entry.text, [entry.source.quote]);
+          if (contradiction) entry.result = { ...entry.result, ok: false, reason: contradiction };
+        }
       } else {
         const n = Number.isInteger(it.run) ? Number(it.run) : null;
         const call = n === null ? undefined : context.evidence.items.find((e): e is PythonEvidence | CalculationEvidence => (e.tool === 'python' || e.tool === 'calc') && e.run === n);

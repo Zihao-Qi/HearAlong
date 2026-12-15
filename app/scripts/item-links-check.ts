@@ -6,6 +6,7 @@
 // lines, "N to review" opening the suggestions, folding when all is done); no count on the Project tab; no console errors.
 // Usage: node --experimental-strip-types scripts/item-links-check.ts [outDir]
 import './check-env.ts';
+import { checkSizes } from './check-sizes.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -65,14 +66,14 @@ const notes = async (call: { inputPath: string }) => {
   // The same scripted runner also answers the memory run (whose input is not a transcript).
   const input = await readFile(call.inputPath, 'utf8');
   if (input.startsWith('<<<TRANSCRIPT DATA') && input.includes('Board cards')) notesInput = input; // the parts that can name a card
-  const item = (text: string, n: number, words: number, cards: string[] = []) => ({ text, cites: [`S${n}`], quote: LINES[n - 1].split(' ').slice(0, words).join(' '), cards });
+  const item = (text: string, n: number, cards: string[] = []) => ({ text, cites: [`S${n}`], quote: LINES[n - 1], cards });
   return { model: 'scripted', text: JSON.stringify({
     title: 'Greenhouse check-in',
-    summary: [{ text: 'Two greenhouse sensors stopped reporting.', cites: ['S1'], quote: LINES[0].split(' ').slice(0, 10).join(' ') }],
-    decisions: [item('Water the seedlings only in the morning.', 4, 9)],
-    actions: [item('Order two spare sensors before the end of the month.', 5, 10)],
+    summary: [{ text: 'Two greenhouse sensors stopped reporting.', cites: ['S1'], quote: LINES[0] }],
+    decisions: [item('Water the seedlings only in the morning.', 4)],
+    actions: [item('Order two spare sensors before the end of the month.', 5)],
     // Two adjacent short bullets, each with a tag: their 44 px targets must not overlap.
-    openQuestions: [item('Is the bench four humidity sensor miscalibrated?', 3, 10, ['C1']), item('Who checks bench two?', 7, 5)],
+    openQuestions: [item('Is the bench four humidity sensor miscalibrated?', 3, ['C1']), item('Who checks bench two?', 7)],
     otherMatters: [], otherTalk: [],
   }) };
 };
@@ -120,7 +121,7 @@ try {
   };
 
   browser = await chromium.launch({ executablePath: testBrowser(), headless: true });
-  for (const size of [{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }]) {
+  for (const size of checkSizes([{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }], size => size.name)) {
     const t = `@${size.name}`;
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'board'); localStorage.setItem('compact-tab', 'board'); }, meetingId);
@@ -285,7 +286,7 @@ try {
     } finally { await context.close(); }
   }
   // A plan answer from an earlier meeting of the project: "sources ›" opens that meeting on its Plans tab.
-  for (const size of [{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }]) {
+  for (const size of checkSizes([{ name: '1280', width: 1280, height: 900 }, { name: '390', width: 390, height: 844 }], size => size.name)) {
     const t = `earlier meeting @${size.name}`, compact = size.width < 900;
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
     await context.addInitScript(id => { localStorage.setItem('meeting-id', id); localStorage.setItem('right-tab', 'project'); localStorage.setItem('compact-tab', 'project'); }, laterId);
