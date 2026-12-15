@@ -18,6 +18,7 @@ HearAlong is a Mac app for people who mostly listen in meetings and lectures. It
 - **Notes and plans afterwards.** Each point links to where it came from, and the quotes are checked against the source.
 - **Project memory.** Decisions carry over to the next meeting of the same project, with history and undo.
 - **A mini window** that stays on top of full-screen calls, with the latest lines and a Stop button.
+- **Room for the transcript.** Fold the side pane away by dragging its divider to the edge or clicking the grip; click or drag the grip at the edge to bring it back.
 
 ![Plans: an answer or the next step for each open question](docs/screenshots/plans.png)
 
@@ -35,7 +36,7 @@ For a call, choose the meeting app playing sound, including a browser. On first 
 
 The AI features are optional and set up separately: a local model through Ollama or LM Studio (the suggested one is about 4 GB), or a cloud provider you approve.
 
-To uninstall, quit HearAlong and run `sh "$HOME/Applications/HearAlong.app/Contents/Resources/install.sh" --uninstall`. Your transcripts and notes stay in `~/Library/Application Support/HearAlong/data/` until you delete them. Audio is deleted one day after it's transcribed; you can keep it longer in Settings.
+To uninstall, quit HearAlong and run `sh "$HOME/Applications/HearAlong.app/Contents/Resources/install.sh" --uninstall`. Your transcripts and notes stay in `~/Library/Application Support/HearAlong/data/` until you delete them; to remove a single meeting, choose **Delete this meeting…** in its menu. Audio is deleted one day after it's transcribed; you can keep it longer in Settings.
 
 To run from source, see [app/README.md](app/README.md).
 
