@@ -146,7 +146,7 @@ test('notes: kept, Needs review and dropped items each count once; owner notes, 
         { text: 'Wrong quote.', cites: ['S1'], quote: 'Keep the plain waistcoats on rail B' },
       ],
       actions: [{ text: 'Find the spare buckles.', cites: ['S3'], quote: 'spare buckles are in the red tin', owner: 'Tamsin', ownerQuote: 'Tamsin mentioned the spare buckles' }],
-      summary: Array.from({ length: 9 }, (_, i) => ({ ...good, text: `Summary point ${i + 1}.` })),
+      summary: Array.from({ length: 9 }, (_, i) => ({ ...good, text: `Summary point ${String.fromCharCode(65 + i)}.` })),
       otherMatters: Array.from({ length: 101 }, () => ({})),
     };
     const result = validateNotes(raw, snapshot);

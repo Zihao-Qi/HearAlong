@@ -16,6 +16,7 @@ import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
 import { hasHan, lexicalTokens, mandarinMarks, scriptSpaced, tokens, words } from './transcript-words.ts';
+import { contradicts } from './quote-meaning.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
 export { tokens };
 
@@ -512,13 +513,13 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
       const review = text.length > 300 ? 'too long for one claim'
         : quotes.length > 3 ? 'more than 3 quotes'
         : !checked.some(q => q.located) && refs.length > MAX_CITES ? `more than ${MAX_CITES} citations`
-        : quoteReason;
+        : quoteReason ?? contradicts(text, quotes.map(q => q.text));
       candidates.push({ key: tokens(text).join(' '), note, review });
     }
   }
   const inside = (id: string, r: (typeof otherTalk)[number]) => { const index = byId.get(id)!.index; return index >= r.from && index <= r.to; };
   const remaining = otherTalk.filter(r => {
-    const verified = new Set(candidates.filter(c => c.note.section !== 'otherMatters' && c.note.quotes!.every(q => q.quoteIn)
+    const verified = new Set(candidates.filter(c => !c.review && c.note.section !== 'otherMatters' && c.note.quotes!.every(q => q.quoteIn)
       && c.note.quotes!.some(q => q.cites.some(id => inside(id, r)))).map(c => c.key)).size;
     if (verified < 3) return true;
     dropped.push({ section: 'otherTalk', text: `${snapshot.segments[r.from].ref}–${snapshot.segments[r.to].ref}`,

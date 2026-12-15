@@ -23,7 +23,7 @@ async function setup(config: any = {}, observe?: (options: PiTaskOptions, finish
   const configPath = join(directory, 'config.json'); await writeFile(configPath, JSON.stringify({ ...config, material }));
   const app = await startServer({ directory, port: 0, recognizer: null, drafts: null, quick: null, heavy: null, actions: null, board: null,
     ai: { env: { ...process.env, MEETING_HEAVY_MODEL: 'fiction/model' } },
-    notes: async () => ({ text: JSON.stringify({ summary: [], decisions: [], actions: [], otherMatters: [], otherTalk: [], openQuestions: [1, 2, 3].map(n => ({ text: `Where should workshop item ${n} stay?`, cites: ['S1'], quote: 'Keep the lanterns and crates in their designated workshop locations' })) }) }),
+    notes: async () => ({ text: JSON.stringify({ summary: [], decisions: [], actions: [], otherMatters: [], otherTalk: [], openQuestions: [1, 2, 3].map(n => ({ text: `Where should workshop item ${String.fromCharCode(64 + n)} stay?`, cites: ['S1'], quote: 'Keep the lanterns and crates in their designated workshop locations' })) }) }),
     plans: async (prompt, options) => {
       try {
         observe?.(options, false);

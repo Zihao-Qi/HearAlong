@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { clock, contains } from './notes.ts';
 import { hasHan, speechLength, tokens, words } from './transcript-words.ts';
+import { contradicts } from './quote-meaning.ts';
 import { extractJson } from './pi-task.ts';
 import { isAiDeferred } from './ai-deferral.ts';
 import type { PiAnswer } from './pi-rpc.ts';
@@ -173,6 +174,8 @@ export function validateItems(raw: unknown, window: NonNullable<ReturnType<typeo
       break;
     }
     if (!usesNew) { drop('quote is only in earlier lines'); continue; }
+    const contradiction = contradicts(text, [quote]);
+    if (contradiction) { drop(contradiction); continue; }
     const lines = cited.map(l => ({ id: l!.segment.id, revision: l!.segment.revision, startMs: l!.segment.startMs, endMs: l!.segment.endMs, text: l!.segment.text, originalText: l!.segment.originalText,
       ...(window.labelled ? { source: l!.segment.source, ...(l!.speaker ? { speaker: l!.speaker } : {}) } : {}) }));
     // Non-project items are always "other" cards: this only narrows what can run automatically (decision 4).

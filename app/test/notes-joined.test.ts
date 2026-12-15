@@ -16,7 +16,8 @@ function snapshot(texts: string[], sources?: string[]): Snapshot {
     segments: texts.map((text, i) => ({ ref: `S${i + 1}`, id: `id${i + 1}`, startMs: i * 1000, endMs: (i + 1) * 1000,
       revision: 1, text, originalText: text, ...(sources ? { source: sources[i] } : {}) })) };
 }
-const check = (s: Snapshot, cites = ['S1'], q = quote) => validateNotes({ summary: [{ text: 'Onboarding was left unfinished.', cites, quote: q }] }, s);
+// These tests isolate provenance tiers; use a faithful claim even when a case substitutes another quote.
+const check = (s: Snapshot, cites = ['S1'], q = quote) => validateNotes({ summary: [{ text: q, cites, quote: q }] }, s);
 const joined = (result: ReturnType<typeof check>, expected: string) => {
   assert.equal(result.notes.summary.length, 1); assert.deepEqual(result.notes.needsReview, []);
   assert.equal(result.notes.summary[0].quoteCheck, 'joined'); assert.equal(result.notes.summary[0].quote, expected);
