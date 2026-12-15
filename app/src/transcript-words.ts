@@ -23,7 +23,9 @@ export function tokens(text: string): string[] {
 }
 
 // These positive words contain a character also used for negation. Do not erase a preceding 不/没 or 并非.
-const positiveWords = /(?<![并並])非常|特[别別]|[识識][别別]|[区區][别別]|分[别別]|[别別]人|未[来來]/gu;
+// Punctuation is gone by now, so a word must not end on a common clause ending: 分别 (这部分。别…) and
+// 别人 (别人工…) could hide a real 别 (“don't”), so they still count, which only rejects a quote.
+const positiveWords = /(?<![并並])非常|特[别別]|[识識][别別]|[区區][别別]|未[来來]/gu;
 
 /** Conservative checks shared by owners, elided quotes and memory. Quote tokens may have spaces between Han characters. */
 export function mandarinMarks(text: string) {

@@ -150,12 +150,13 @@ test('joined Mandarin sentences keep closing quotes, brackets and repeated end m
 
 test('common positive Mandarin words are not negations, but nearby actual negations remain protected', () => {
   const first = '我们决定在这个', last = '节点发布这个改进之后的模型';
-  for (const phrase of ['非常重要的', '特别重要的', '识别模型的', '区别明显的', '分别讨论的', '别人提出的', '未来规划的', '特別重要的', '識別模型的', '區別明顯的', '分別討論的', '別人提出的', '未來規劃的']) {
+  for (const phrase of ['非常重要的', '特别重要的', '识别模型的', '区别明显的', '未来规划的', '特別重要的', '識別模型的', '區別明顯的', '未來規劃的']) {
     assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions[0]?.quoteCheck, 'elided', phrase);
     assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), true, phrase);
     assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), [], phrase);
   }
-  for (const phrase of ['不', '没', '别', '未完成', '并非', '並非', '并非常规', '不特别', '没识别', '未来不发布']) {
+  // 分别 and 别人 keep counting: with punctuation gone, 这部分。别… and 别人工… would hide a real 别.
+  for (const phrase of ['不', '没', '别', '未完成', '并非', '並非', '并非常规', '不特别', '没识别', '未来不发布', '这部分，别', '别人工']) {
     assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions.length, 0, phrase);
     assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), false, phrase);
     assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), ['<negation>'], phrase);
@@ -258,4 +259,10 @@ test('50 Han characters (25 words) fit, 51 are over the limit; 5 are under the B
     const { notes } = check([a + gap + b], `${a}…${b}`);
     assert.equal(notes.decisions.length, gap === '不' ? 0 : 1);
   }
+});
+
+test('a 别 after a clause ending in 分 still blocks a joined quote', () => {
+  const { notes } = check(['我们决定周五完成实验。先看这部分。别急着发布。下周一正式发布模型。'], '我们决定周五完成实验。下周一正式发布模型。');
+  assert.equal(notes.decisions.length, 0);
+  assert.equal(lostMarks('我们决定别人工标注这批数据', '我们决定人工标注这批数据').includes('<negation>'), true);
 });
