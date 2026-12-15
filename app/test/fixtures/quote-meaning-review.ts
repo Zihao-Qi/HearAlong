@@ -102,7 +102,7 @@ export const reviewMeanings: ReviewMeaning[] = [
   limit(true, 'mid-sentence once without a comma is not recognized as a condition', 'We will repeat once the tests finish.', 'Once the tests finish, we will repeat.'),
   reject('We will repeat.', 'Once the tests finish, we will repeat.'),
   reject('We will repeat.', 'We will repeat, once the tests finish.'),
-  reject('Ship the dataset.', 'Ship the dataset provided QA approves.'),
+  limit(false, 'bare provided is not a condition under the final policy', 'Ship the dataset.', 'Ship the dataset provided QA approves.'),
   reject('Ship the dataset.', 'Ship the dataset provided that QA approves.'),
   pass('The supplier provided the dataset.', 'The supplier provided the dataset.'),
   reject('Publish the data.', '删除非公开数据。'),
