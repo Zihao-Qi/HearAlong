@@ -82,14 +82,14 @@ const directory = await mkdtemp(join(tmpdir(), 'meeting-plans-'));
   }
   store.close();
 }
-const item = (text: string, n: number, words: number) => ({ text, cites: [`S${n}`], quote: LINES[n - 1].split(' ').slice(0, words).join(' ') });
+const item = (text: string, n: number) => ({ text, cites: [`S${n}`], quote: LINES[n - 1] });
 const notes = async () => ({ model: 'scripted', text: JSON.stringify({
   title: 'Detector check-in',
-  summary: [item('Recall at the new forest site is lower than at the training sites.', 1, 12)],
-  decisions: [item('Run 14 with rain and wind noise stays the baseline.', 7, 9)],
-  actions: [item('Find out how many GPU hours are left before the December deadline.', 8, 10)],
-  openQuestions: [item('Is the drop caused by the forest recorders’ lower sample rate?', 3, 9), item('Should the detector tell alarm calls from song?', 10, 12)],
-  otherMatters: [{ ...item('Book the field van for next week.', 12, 8), kind: 'todo', label: 'admin' }], otherTalk: [],
+  summary: [item('Recall at the new forest site is lower than at the training sites.', 1)],
+  decisions: [item('Run 14 with rain and wind noise stays the baseline.', 7)],
+  actions: [item('Find out how many GPU hours are left before the December deadline.', 8)],
+  openQuestions: [item('Is the drop caused by the forest recorders’ lower sample rate?', 3), item('Should the detector tell alarm calls from song?', 10)],
+  otherMatters: [{ ...item('Book the field van for next week.', 12), kind: 'todo', label: 'admin' }], otherTalk: [],
 }) });
 await dashboardSetup(directory);
 const app = await startServer({ directory, port: 0, recognizer: null, drafts: null, quick: null, heavy: null, notes: notes as never, actions: null, board: null });

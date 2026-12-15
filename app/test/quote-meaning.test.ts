@@ -131,6 +131,54 @@ test('contradicting Notes items cannot override a non-project range as verified 
   assert.equal(n.otherTalk.length, 1);
 });
 
+test('faithful over-length items still help override a mislabeled otherTalk range', () => {
+  const quotes = ['Keep the striped lanterns on the workshop rack.', 'Store the painted crates in the workshop cupboard.', 'Use the wooden labels for the next experiment.'];
+  const c = context(quotes);
+  const entries = quotes.map((quote, i) => ({ text: i === 2 ? `${quote} `.repeat(9).trim() : quote, quote, cites: [`S${i + 1}`] }));
+  assert.ok(entries[2].text.length > 300);
+  const n = validateNotes({ decisions: entries, otherTalk: [{ from: 'S1', to: 'S3', label: 'Other discussion' }] }, c.snapshot).notes;
+  assert.equal(n.otherTalk.length, 0);
+  assert.equal(n.decisions.length, 2);
+  assert.equal(n.needsReview.length, 1);
+  assert.equal(n.needsReview[0].reviewReason, 'too long for one claim');
+});
+
+test('same-script negation counts cannot be borrowed from a retained negative clause', () => {
+  assert.match(contradicts('We will release without testing.', ['We will not release without testing.'])!, /negation/);
+  assert.match(contradicts('我们会在没有测试时发布。', ['我们不会在没有测试时发布。'])!, /negation/);
+  assert.equal(contradicts('We will not release.', ['我们不能在没有测试的情况下发布。']), null, 'translations compare presence, not language-dependent counts');
+  assert.match(contradicts('We will not release without testing.', ['We will not release.', 'We will test the model.'])!, /negation/, 'all quotes count together, not any one quote');
+  assert.equal(contradicts('We will not release without testing.', ['We will not release.', 'We will not skip testing.']), null);
+});
+
+test('comparison-only Han idioms never hide a nearby real negative or conditional', () => {
+  for (const quote of ['我们不同意发布这个实验模型。', '这次实验无线索可供进一步分析。', '我们不断言这个模型适用于所有场景。', '若干预失败，我们需要重新测试。', '我们不得不不发布这个模型。']) {
+    assert.ok(contradicts('Release the model.', [quote]), quote);
+  }
+  assert.ok(markCounts('我们不得不比较不同类别和无线设备。').negations >= 5);
+  assert.deepEqual(lostMarks('我们不得不发布。', '我们发布。'), ['<negation>']);
+  assert.equal(markCounts('除非测试通过').negations, 1, 'memory still counts 非 in 除非');
+});
+
+test('negative idioms deliberately require a marked paraphrase, including the former positive fixtures', () => {
+  for (const [item, quote] of [
+    ['Release on Friday is fine.', 'No problem, we can release the prototype on Friday.'],
+    ['The budget is fine.', 'There are no issues with the proposed experimental budget.'],
+    ['The experiment is safe.', 'There is nothing to worry about in this experiment.'],
+    ['The model is fast and accurate.', 'The model is not only fast but also accurate.'],
+    ['The setup is fine.', 'There is nothing wrong with this experimental setup.'],
+    ['Release is allowed.', 'Nothing prevents us from releasing the experimental prototype on Friday.'],
+    ['The budget is fine.', '没问题，这个预算可以用于我们的实验。'],
+  ]) {
+    assert.match(contradicts(item, [quote])!, /negation/);
+    const n = notes({ item, quotes: [quote] });
+    assert.equal(n.decisions.length, 0);
+    assert.match(n.needsReview[0].reviewReason!, /negation/);
+  }
+  assert.equal(contradicts("Latency isn't a problem.", ['Latency is not a problem.']), null);
+  assert.equal(contradicts('There are no issues with the budget.', ['这个预算没有问题。']), null);
+});
+
 test('all Notes quotes are considered together; none can supply an invented number', () => {
   const p = { item: 'We need 40 samples and 2 controls.', quotes: ['We need 40 samples for this experiment.', 'We also need 2 controls for the experimental comparison.'] };
   assert.equal(notes(p).decisions.length, 1);

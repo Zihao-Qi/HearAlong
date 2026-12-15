@@ -1,6 +1,7 @@
 // Design D: real Notes interactions and all requested Notes/Plans screenshots. Temporary store, scripted notes, no model calls.
 // Usage: MEETING_TEST_CHROME=<headless shell> node --experimental-strip-types scripts/notes-ui-check.ts [outDir]
 import './check-env.ts';
+import { checkSizes } from './check-sizes.ts';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -14,12 +15,12 @@ const out = resolve(process.argv[2] ?? 'artifacts/design-D');
 await mkdir(out, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'meeting-notes-ui-'));
 const lines: [number, string][] = [
-  [90000, 'Marta said she can label the new forest clips, but only in November.'],
+  [90000, 'Marta said she can label 200 new forest clips, but only in November.'],
   [190000, 'Run fourteen had rain and wind noise, that is the baseline now.'],
   [270000, 'The ecology partners keep asking whether we can tell alarm calls from song.'],
   [300000, 'Some labels mention alarm calls in the notes field, but I never counted them.'],
   [330000, 'Book the field van for next week.'],
-  [842000, 'The forest site only gets to point eight one, so ninety percent is the training sites.'],
+  [842000, 'The forest site gets 0.81 recall, below the 90% the paper claims for the training sites.'],
   [1000000, 'Let us just report it per site, one average hides the forest.'],
   [1015000, 'Can you fix that sentence in section four?'],
   [1325000, 'I still do not get why the forest clips are so much worse.'],
@@ -30,10 +31,10 @@ const lines: [number, string][] = [
 const item = (text: string, n: number, extra = {}) => ({ text, cites: [`S${n}`], quote: lines[n - 1][1], ...extra });
 const notes = async () => ({ model: 'scripted', text: JSON.stringify({ title: 'Detector check-in',
   summary: [item('Recall at the forest site is 0.81, below the 90% the paper claims.', 6), item('Run 14, with rain and wind noise, is now the baseline.', 2), item('The ecology partners want alarm calls told apart from song.', 3)],
-  decisions: [item('Report recall per site in the paper, not one average.', 7)],
-  actions: [item('Label 200 forest clips in November.', 1, { owner: 'Marta' }), item('Rewrite the recall sentence in Section 4.', 8, { owner: 'You' }),
+  decisions: [item('Report recall per site because one average hides the forest.', 7)],
+  actions: [item('Label 200 forest clips only in November.', 1, { owner: 'Marta' }), item('Rewrite the recall sentence in Section 4.', 8, { owner: 'You' }),
     item('Confirm the uncertain assignment.', 8, { quote: 'This quote is deliberately not in the transcript.' })],
-  openQuestions: [item('Why do forest clips score lower?', 9), item('Does the forest sample rate hurt the detector?', 10), item('Can the current labels tell alarm calls from song?', 4, { cites: ['S3', 'S4'] })],
+  openQuestions: [item('I do not understand why forest clips score lower.', 9), item('Does the forest sample rate hurt the detector?', 10), item('We never counted the labels mentioning alarm calls.', 4, { cites: ['S3', 'S4'] })],
   otherMatters: [item('Book the field van for next week.', 5, { kind: 'todo', label: 'admin' })],
   otherTalk: [{ from: 'S11', to: 'S11', label: 'Conference travel', smallTalk: false }, { from: 'S12', to: 'S12', label: 'Weather', smallTalk: true }],
 }) });
@@ -84,7 +85,7 @@ try {
   const configs = [{ name: '1280-board400', width: 1280, board: 400 }, { name: '1280-board640', width: 1280, board: 640 }, { name: '390', width: 390, board: 400 }];
   for (const phase of ['fresh', 'stale']) {
     if (phase === 'stale') await addLine(lines.length, 1680000, 'We also need labels from the ecology partners.');
-    for (const config of configs) {
+    for (const config of checkSizes(configs, config => config.name)) {
       const context = await browser.newContext({ viewport: { width: config.width, height: 1180 } });
       try {
         await context.addInitScript(({ id, board }) => {

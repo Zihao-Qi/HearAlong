@@ -33,7 +33,7 @@ try {
   assert.ok((await call(`/api/meetings/${meeting.id}/notes`)).notes);
   assert.ok(process.env.MEETING_TEST_CHROME, 'Explicit bundled headless browser required');
   browser = await chromium.launch({ executablePath: process.env.MEETING_TEST_CHROME, headless: true });
-  const card = (n: number) => ({ id: `fixture-${n}`, type: 'decision', text: `Shipment decision ${n}`, confidence: 'high', materials: false,
+  const card = (n: number) => ({ id: `fixture-${n}`, type: 'decision', text: `Shipment decision ${String.fromCharCode(64 + n)}`, confidence: 'high', materials: false,
     nonProject: false, firstMs: 0, createdAt: n, dismissed: false, attempts: [], occurrences: [{ scanId: `scan-${n}`, quote,
       matched: 'corrected', publishedAt: n, glossaryVersion: null, lines: [{ id: segment.id, revision: 0, startMs: 0, endMs: 2000, text: quote }] }] });
   const shot = async (page: Page, name: string) => { const path = join(out, `${name}.png`); await page.screenshot({ path }); screenshots.push(path); };
