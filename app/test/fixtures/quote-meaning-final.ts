@@ -97,6 +97,6 @@ export const finalMeanings = [
   limit(false, 'ellipsis normalization before digits is not interpreted', '这个实验需要…99个样本。', '这个实验需要…5个样本来做测试'),
   limit(true, 'spoken decimal forms are bounded', 'Recall is 0.81.', 'Recall at the forest site is point eight one.'),
   limit(true, 'spoken decimal forms are bounded', 'Use threshold 0.15.', 'Use threshold zero point fifteen.'),
-  limit(true, 'spoken plus-or-minus is not interpreted', 'The tolerance is plus or minus 5%.', 'The tolerance is plus or minus five percent.'),
+  pass('The tolerance is plus or minus 5%.', 'The tolerance is plus or minus five percent.'),
   limit(true, 'ellipsis normalization before digits is not interpreted', 'We need 5 samples for testing.', '这个实验需要…5个样本来做测试'),
 ] satisfies ReviewMeaning[];

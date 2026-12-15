@@ -115,3 +115,24 @@ test('review 10: glued conditions, spaced and symbol ranges, scientific notation
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
+
+test('review 11: signed notation, versions, glued conditions, tolerances, question forms, slash units', () => {
+  const caught: [string, string][] = [
+    ['The loss delta is 1e-4.', 'The loss delta is -1e-4.'], ['Set the learning rate to -1e-5.', 'Set the learning rate to 1e-5.'],
+    ['We will release v0.1 on Friday.', 'We will release v0.10 on Friday.'], ['Deploy model_v2.1.4.', 'Deploy model_v2.1.3.'],
+    ['Upgrade to v2.1.3-rc2.', 'Upgrade to v2.1.3-rc1.'],
+    ['We will release on Friday.', '我们周五发布模型，前提是有足够预算。'], ['We will not release on Friday.', '除非是测试失败，我们周五发布模型。'],
+    ['The error is -5%.', 'The tolerance is plus-or-minus 5%.'], ['The error is -5%.', '误差在正、负5%以内。'],
+    ['The error is +5%.', 'The tolerance is plus or minus five percent.'], ['The error is +5%.', 'The tolerance is 100±5%.'],
+    ['This plan is not feasible.', '这个方案可行不可行？'], ['We will not roll back.', '我们回滚不回滚？'],
+    ['We will not release on Friday.', '我们周五不发还是发？'], ['The tests did not pass.', '确认一下测试通过了没有。'],
+    ['The price is -100 yuan/month.', '价格是50元/月-100元/月。'], ['The budget is -$20.', 'Pricing is $10 per seat/month-$20 per seat/month.'],
+    ['We will not release on Friday.', 'Are we releasing on Friday or not?'],
+  ];
+  for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  const faithful: [string, string][] = [
+    ['We will release v0.10 on Friday.', 'We will release v0.10 on Friday.'], ['The loss delta is -1e-4.', 'The loss delta is -1e-4.'],
+    ['The tolerance is ±5%.', 'The tolerance is plus or minus five percent.'], ['The price is 50 to 100 yuan per month.', '价格是50元/月-100元/月。'],
+  ];
+  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});

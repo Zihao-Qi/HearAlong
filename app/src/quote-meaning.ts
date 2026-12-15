@@ -26,7 +26,8 @@ function comparisonMarks(text: string, quote = false) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
     // The segmenter glues conditions to neighbours (如果有, 只要能, 若是, 做的|話) or splits them (万|一是).
-    if (CONDITIONS.has(word) || /^(?:如果|只要|假如|要是|若(?!干)|万一|萬一)/u.test(word) || word === '前提' && nextIs(i, '是')
+    if (CONDITIONS.has(word) || /^(?:如果|只要|假如|要是|若(?!干)|万一|萬一|除非)/u.test(word)
+      || word === '前提' && adjacent(i + 1) && words[i + 1]?.segment.startsWith('是')
       || word.endsWith('的') && nextIs(i, '話') || /^[万萬]$/u.test(word) && adjacent(i + 1) && words[i + 1]?.segment.startsWith('一')
         && !numeral.test(words[i - 1]?.segment ?? '')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
@@ -73,11 +74,16 @@ function comparisonMarks(text: string, quote = false) {
   // A Han word ending in a verb or preposition (为, 是, 低于, 改成, 从, 的) introduces a value: 通道1为-6dB is
   // negative. Each range is judged on its own, after full-width forms are folded (as numberLiterals folds them).
   if (/\d：\d/u.test(text.replace(/[０-９]/gu, '0'))) unclear = true;
+  // Questions by their surface form, whatever the segmenter made of them: A不A (可行不可行, 回滚不回滚), a clause
+  // with 还是 and a negator (发还是不发, 不发还是发), …了没有 at a clause end, and English "or not".
+  if (/(\p{Script=Han}{2})[不没沒]\1/u.test(plain) || /\bor\s+not\b/u.test(plain)
+    || /了[没沒]有?\s*[啊呀呢吗嗎嘛]?\s*(?:[。.!！?？;；,，]|$)/u.test(plain)
+    || plain.split(/[。!?！？;；,，]/u).some(clause => /还是|還是/u.test(clause) && /[不没沒]/u.test(clause))) unclear = true;
   const folded = text.normalize('NFKC').replace(/−/gu, '-');
-  for (const m of folded.matchAll(/\d\s?(\p{Script=Han}{1,4})-(?=[$£€¥]?\d)/gu)) {
+  for (const m of folded.matchAll(/\d\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?)-(?=[$£€¥]?\d)/gu)) {
     const rest = folded.slice(m.index + m[0].length);
     if (!/[为為是到至得了在约約于於成从從比按的有]$/u.test(m[1]) &&
-      !rest.match(/^[$£€¥]?[\d,.]+\s?(\p{Script=Han}{1,4})/u)?.[1].startsWith(m[1])) unclear = true;
+      !rest.match(/^[$£€¥]?[\d,.]+\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?)/u)?.[1].startsWith(m[1])) unclear = true;
   }
   return { negations, conditions, unclear };
 }
@@ -124,8 +130,8 @@ function quotedNumbers(parts: string[]): Set<string> {
       while (SMALL.indexOf(parts[end]) >= 0 && SMALL.indexOf(parts[end]) < 10) fraction += SMALL.indexOf(parts[end++]);
       if (fraction) { value += '.' + fraction.replace(/0+$/u, ''); count.end = end; value = value.replace(/\.$/u, ''); }
     }
-    const tolerance = parts[start - 1] === 'minus' && parts[start - 2] === 'or' && parts[start - 3] === 'plus';
-    const sign = ['minus', 'negative'].includes(parts[start - 1]) && !tolerance && value !== '0' ? '-' : '';
+    const tolerance = parts[start - 1] === 'plusminus' || parts[start - 1] === 'minus' && parts[start - 2] === 'or' && parts[start - 3] === 'plus';
+    const sign = value === '0' ? '' : tolerance ? '±' : ['minus', 'negative'].includes(parts[start - 1]) ? '-' : '';
     result.add(sign + value);
     i = count.end - 1;
   }
@@ -142,21 +148,29 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     .replace(/\bno\.\s*(\d+)\b/giu, '$1') // option No. 2 / NO.2 is the number 2 on both sides
     .toLowerCase().replace(/−/gu, '-') // Only a minus, not prose en/em dashes.
     // A tolerance is neither positive nor negative: +/-5, +-5, plus/minus 5, plus or minus 5, 正/负5, 正负5.
-    .replace(/(?:\+\s*\/?\s*-|\bplus\s*(?:\/|or)\s*minus\b|正\s*\/?\s*[负負]|±)\s*/gu, '±')
-    .replace(/\bv(?=\d)/gu, 'v ') // v2.1.3 is the version 2.1.3
+    .replace(/(?:\+\s*\/?\s*-|\bplus[\s-]*(?:\/|or)?[\s-]*minus\b|正\s*[\/、或;]?\s*[负負]|±)\s*/gu, '±')
+    .replace(/(?<![a-z])v(?=\d)/gu, '§') // v2.1.3, model_v2, v0.10: a version, read as written
     // A range after % or a Latin unit written against the number (5%-10%, 5s-10s, $10k-$20k). A Han clause before a
     // minus (通道1为-6dB) keeps the sign.
     // Scientific notation is one literal (1e-5); otherwise a dash right after a Latin, Greek or symbol unit is a
     // range (5°c-10°c, 10 mb/s-20 mb/s, 50€-100€, $10 million-$20 million).
-    .replace(/(\d\s?(?!e-\d)[\p{Script=Latin}\p{Script=Greek}°%€$£¥/µ]+(?:\s[a-z]+){0,2})-(?=[$£€¥]?\d)/gu, '$1 ')
+    .replace(/(\d\s?(?!e-\d)[\p{Script=Latin}\p{Script=Greek}°%€$£¥/µ]+(?:\s[a-z/]+){0,4})-(?=[$£€¥]?\d)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ') // covid-19, gpt-4
     // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟, 5 度-10 度).
-    .replace(/(\d+\s?(\p{Script=Han}{1,4}))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\s?\2)/gu, '$1 ');
+    .replace(/(\d+\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\s?\2)/gu, '$1 ');
   const numbers = new Set<string>();
   for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+(?:\.\d+)?e[+-]?\d+|\d+(?:\.\d+){2,}|\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
-    // A date or version (2026.04.15, 2.1.3) is one literal.
+    const before = plain.slice(0, m.index);
+    // A range/date's adjacent digit owns its separator ("1 -5" is not "1-5"); a tolerance is ± even there (100±5%).
+    const attached = /([+\-±])[$£€¥]?$/u.exec(before);
+    let sign = attached && (attached[1] === '±' || !/\d$/u.test(before.slice(0, attached.index))) ? attached[1] : '';
+    if (!sign && /(?:\b(?:negative|minus)\b\s*|零下\s*|(?<!正)[负負]\s*)[$£€¥]?\s*$/u.test(before)
+      && !/\bplus\s+or\s+minus\s*[$£€¥]?\s*$/u.test(before)) sign = '-';
+    if (sign === '+') sign = '';
+    // A version (v0.10, v2.1.3-rc1), a date (2026.04.15) or scientific notation (1e-5) is one literal.
+    if (before.endsWith('§')) { numbers.add('v' + m[0] + (/^-?[a-z]+\.?\d+/u.exec(plain.slice(m.index + m[0].length))?.[0] ?? '')); continue; }
     if (/^\d+(?:\.\d+){2,}$/u.test(m[0])) { numbers.add(m[0]); continue; }
-    if (/e/u.test(m[0])) { numbers.add(m[0].replace('e+', 'e')); continue; } // 1e-5, 1e+5 = 1e5
+    if (/e/u.test(m[0])) { numbers.add(sign + m[0].replace('e+', 'e')); continue; }
     const [whole, fraction] = m[0].replace(/,/gu, '').split('.');
     const decimals = fraction?.replace(/0+$/u, '');
     let value = (whole || '0').replace(/^0+(?=\d)/u, '') + (decimals ? `.${decimals}` : '');
@@ -164,15 +178,9 @@ function numberLiterals(text: string, quoted = false): Set<string> {
       const [hour, minute] = value.split(':');
       value = hour + (/^0+$/u.test(minute) ? '' : ':' + minute.padStart(2, '0'));
     }
-    const before = plain.slice(0, m.index);
-    // A range/date's adjacent digit owns its separator. "1 -5" is not "1-5".
-    const attached = /([+\-±])[$£€¥]?$/u.exec(before);
-    let sign = attached && !/\d$/u.test(before.slice(0, attached.index)) ? attached[1] : '';
-    if (!sign && /(?:\b(?:negative|minus)\b\s*|零下\s*|(?<!正)[负負]\s*)[$£€¥]?\s*$/u.test(before)
-      && !/\bplus\s+or\s+minus\s*[$£€¥]?\s*$/u.test(before)) sign = '-';
-    numbers.add((value === '0' || sign === '+' ? '' : sign) + value);
+    numbers.add((value === '0' ? '' : sign) + value);
   }
-  if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part))) numbers.add(number);
+  if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part.replace(/±/gu, ' plusminus ')))) numbers.add(number);
   return numbers;
 }
 
