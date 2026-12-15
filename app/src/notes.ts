@@ -235,7 +235,9 @@ export function assignsTo(text: string, name: string): boolean {
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  const line = ` ${lexicalTokens(scriptSpaced(text)).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
+  // An ASCII comma or semicolon touching Han separates words (好的,when标签到了 → 好的 when 标签到了).
+  const spaced = scriptSpaced(text).replace(/(?<=\p{Script=Han})[,;:]|[,;:](?=\p{Script=Han})/gu, ' ');
+  const line = ` ${lexicalTokens(spaced).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
   const split = ` ${tokens(text).join(' ')} `;
   const { negation, condition } = mandarinMarks(split);
@@ -248,8 +250,9 @@ export function assignsTo(text: string, name: string): boolean {
   // organizer Rumi will arrange the crates…", "When the labels arrive, Vela will…"); after the modal they are the task ("Rumi will check whether the lids fit…").
   return Boolean(match) && !match![1] && !/ (whether|when|once|after|before) /.test(line.slice(0, match!.index! + 1));
 }
-/** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
- * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. */
+/** Split after 。？！； (and after . ! ? ; followed by a space) outside quotes and brackets, unless a comma or closing mark
+ * follows: inside 如果他说“行！”那…, 如果老板说“OK. Fine.”，… or （太好了！）下周… a split would drop the leading 如果, but
+ * 没问题。Lin will… and "OK. Lin will…" are two sentences. A ’ between two letters is an apostrophe (Lin’s), not a quote. */
 function chineseSentences(line: string): string[] {
   const open = '“‘（「『【《(', close = '”’）」』】》)';
   const out: string[] = [];
@@ -257,9 +260,11 @@ function chineseSentences(line: string): string[] {
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (c === '"') ascii = !ascii;
+    else if ('‘’'.includes(c) && /\p{L}/u.test(line[i - 1] ?? '') && /\p{L}/u.test(line[i + 1] ?? '')) continue;
     else if (open.includes(c)) depth++;
     else if (close.includes(c)) depth = Math.max(0, depth - 1);
-    else if ('。？！；'.includes(c) && !depth && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(line.slice(i + 1))) {
+    else if (('。？！；'.includes(c) || '.!?;'.includes(c) && /^\s/u.test(line.slice(i + 1))) && !depth && !ascii
+      && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(line.slice(i + 1))) {
       out.push(line.slice(from, i + 1)); from = i + 1;
     }
   }
@@ -269,7 +274,7 @@ function chineseSentences(line: string): string[] {
 /** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
 function ownerSentence(lines: string[], quote: string[]): string | null {
   for (const line of lines) {
-    for (const sentence of chineseSentences(line).flatMap(s => s.split(/(?<=[.!?;])\s+/))) if (contains(tokens(sentence), quote)) return sentence;
+    for (const sentence of chineseSentences(line)) if (contains(tokens(sentence), quote)) return sentence;
   }
   return null;
 }

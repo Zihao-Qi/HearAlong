@@ -309,3 +309,17 @@ test('owner sentences keep quotes, brackets and the leading condition together',
   }
   assert.equal(assignsTo('测试完了, Lin will send the budget.', 'Lin'), true, 'control');
 });
+
+test('English sentence marks and apostrophes inside Chinese quotes do not split owner sentences; a glued when/once still counts', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0];
+  for (const line of ['如果老板说“OK. Fine.”，Lin will send the budget.', '如果客户回复“Sure! Go ahead.”那 Lin will send the budget.',
+    '如果他说“Lin’s draft is fine。”，Lin will send the budget.', '如果审稿人说‘it’s done’，Lin will send the budget.']) {
+    assert.equal(owner(line)?.owner ?? null, null, line);
+  }
+  for (const line of ['好的,when标签到了 Lin will send the budget.', '好的,once标签到了 Lin will send the budget.', '标签到了,when ready Lin will send the budget.']) {
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+  }
+  assert.equal(owner('预算没问题。Lin will send the budget.')?.owner, 'Lin', 'control: a real sentence end before the owner');
+  assert.equal(owner('OK. Lin will send the budget.')?.owner, 'Lin', 'control: an English sentence end outside quotes');
+  assert.equal(owner('Lin’s draft is ready. Lin will send the budget.')?.owner, 'Lin', 'control: an apostrophe outside quotes');
+});
