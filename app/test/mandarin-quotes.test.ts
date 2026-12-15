@@ -309,3 +309,53 @@ test('owner sentences keep quotes, brackets and the leading condition together',
   }
   assert.equal(assignsTo('测试完了, Lin will send the budget.', 'Lin'), true, 'control');
 });
+
+test('English sentence marks and apostrophes inside Chinese quotes do not split owner sentences; a glued when/once still counts', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0];
+  for (const line of ['如果老板说“OK. Fine.”，Lin will send the budget.', '如果客户回复“Sure! Go ahead.”那 Lin will send the budget.',
+    '如果他说“Lin’s draft is fine。”，Lin will send the budget.', '如果审稿人说‘it’s done’，Lin will send the budget.']) {
+    assert.equal(owner(line)?.owner ?? null, null, line);
+  }
+  for (const line of ['好的,when标签到了 Lin will send the budget.', '好的,once标签到了 Lin will send the budget.', '标签到了,when ready Lin will send the budget.']) {
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+  }
+  assert.equal(owner('预算没问题。Lin will send the budget.')?.owner, 'Lin', 'control: a real sentence end before the owner');
+  assert.equal(owner('OK. Lin will send the budget.')?.owner, 'Lin', 'control: an English sentence end outside quotes');
+  assert.equal(owner('Lin’s draft is ready. Lin will send the budget.')?.owner, 'Lin', 'control: an apostrophe outside quotes');
+});
+
+test('owner sentences: single quotes and apostrophes are counted apart, English splits only outside Chinese quotes', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说‘行。好的。’，Lin will send the budget.', '如果他说“审稿人写‘行！’现在再看。算了。”，Lin will send the budget.',
+    '如果审稿人说‘OK. Fine.’，Lin will send the budget.', '如果老板说“the reviewers’ draft is fine. Go ahead.”，Lin will send the budget.',
+    '如果老板说“v2’s draft is fine. Go ahead.”，Lin will send the budget.']) assert.equal(owner(line), null, line);
+  for (const line of ['测试完.when标签到了 Lin will send the budget.', 'OK,when ready, Lin will send the budget.']) assert.equal(assignsTo(line, 'Lin'), false, line);
+  for (const line of ['他说：‘没问题’然后走了。Lin will send the budget.', '‘不要发’他说完就走了。Lin will send the budget.', 'We won\'t use the ‘90s method. Lin will send the budget.',
+    'We did not order the 12" rack. Lin will send the budget.', 'We will not wait. "Lin will send the budget."'])
+    assert.equal(owner(line), 'Lin', line);
+  assert.equal(assignsTo('We need 1,000 lanterns. Lin will send the budget.'.split('. ')[1], 'Lin'), true);
+});
+
+test('owner sentences: quotes opened after Chinese text hold English sentence marks; English quotes and contractions do not', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说‘10点开会。好的。’，Lin will send the budget.', '我们不改‘10点开会。好的。’，Lin will send the budget.']) assert.equal(owner(line), null, line);
+  for (const line of ['We didn\'t ship it ‘cause it failed. Lin will send the budget.', 'He said, “We will not delay. Lin will send the budget.”',
+    'He said “we won\'t ship it today. Lin will send the budget.', 'We will not ship it （draft). Lin will send the budget.']) assert.equal(owner(line), 'Lin', line);
+});
+
+test('owner sentences: English marks are held only in quotes after a condition or negation; contractions never follow Chinese', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说‘30s超时。好的。’，Lin will send the budget.', '我们不改‘90s的方法。好的。’，Lin will send the budget.',
+    'If he says “OK. Fine.” Lin will send the budget.']) assert.equal(owner(line), null, line);
+  for (const line of ['没问题。“We will not delay. Lin will send the budget.”', '没问题。(We will not delay. Lin will send the budget.)',
+    '他说：“We will not delay. Lin will send the budget.”', 'He said：“We will not delay. Lin will send the budget.”',
+    '他说“we won\'t ship it today. Lin will send the budget.', '好的。‘Cause we didn\'t finish it. Lin will send the budget.']) assert.equal(owner(line), 'Lin', line);
+});
+
+test('owner sentences: no contractions in Chinese lines; glued English conditions are seen like glued names', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说 ‘30s 超时。好的。’，Lin will send the budget.', '我们不改 ‘30s。好的。’，Lin will send the budget.', '如果 timer 显示 ‘30s 超时。好的。’，Lin will send the budget.'])
+    assert.equal(owner(line), null, line);
+  for (const line of ['Yes,if it is ready,Lin will send the budget.', 'OK,not today,Lin will send the budget.', 'He won\'t,actually,Lin will send the budget.'])
+    assert.equal(assignsTo(line, 'Lin'), false, line);
+});

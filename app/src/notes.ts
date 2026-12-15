@@ -229,15 +229,21 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * "Vela will, if the labels arrive, …") do not count: when in doubt there is no owner.
  */
 export function assignsTo(text: string, name: string): boolean {
+  // Two spacings, and both must agree: the plain one, and one where an ASCII mark glued to Han or between words separates
+  // them (好的,when标签到了, 测试完.when…, OK,when ready…). Requiring both means the second can only refuse more.
+  const glued = scriptSpaced(text).replace(/(?<=\p{Script=Han})[,;:.]|[,;:.](?=\p{Script=Han})|(?<=\p{L}),(?=\p{L})/gu, ' ');
+  return assignsWith(scriptSpaced(text), text, name) && assignsWith(glued, glued, name);
+}
+function assignsWith(spaced: string, splitText: string, name: string): boolean {
   // Keep full names intact: a suffix of a Han name must not confirm a different owner.
   const who = lexicalTokens(name);
   // Name parts are words; a hyphen may join two of them ("Jean-Luc").
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  const line = ` ${lexicalTokens(scriptSpaced(text)).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
+  const line = ` ${lexicalTokens(spaced).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
-  const split = ` ${tokens(text).join(' ')} `;
+  const split = ` ${tokens(splitText).join(' ')} `;
   const { negation, condition } = mandarinMarks(split);
   if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(split)) return false;
   if (/n't /.test(split)) return false;
@@ -249,8 +255,12 @@ export function assignsTo(text: string, name: string): boolean {
   return Boolean(match) && !match![1] && !/ (whether|when|once|after|before) /.test(line.slice(0, match!.index! + 1));
 }
 /** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
- * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. */
-function chineseSentences(line: string): string[] {
+ * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. English . ! ? ; followed
+ * by a space also split, except inside a quote or bracket whose sentence already has a condition or negation before it:
+ * there a split would drop it (如果老板说“OK. Fine.”，Lin will… keeps its 如果; 他说：“We will not delay. Lin will…” is two
+ * sentences). A ’ that closes no ‘ is an apostrophe (Lin’s, reviewers’), and so is a ‘ that starts an English contraction
+ * (‘90s, ‘Cause), but only in lines without Chinese (说 ‘30s 超时。…’ is a quote). */
+function plainSentences(line: string): string[] {
   const open = '“‘（「『【《(', close = '”’）」』】》)';
   const out: string[] = [];
   let depth = 0, ascii = false, from = 0;
@@ -263,15 +273,46 @@ function chineseSentences(line: string): string[] {
       out.push(line.slice(from, i + 1)); from = i + 1;
     }
   }
+  return [...out, line.slice(from)].map(s => s.trim()).filter(Boolean).flatMap(s => s.split(/(?<=[.!?;])\s+/));
+}
+/** The quote-aware reading: English marks inside a quote that follows a condition or negation do not split. */
+function heldSentences(line: string): string[] {
+  const closes: Record<string, string> = { '“': '”', '‘': '’', '（': '）', '「': '」', '『': '』', '【': '】', '《': '》', '(': ')' };
+  const closers = new Set(Object.values(closes));
+  const stack: { mark: string; hold: boolean }[] = [];
+  const out: string[] = [];
+  let ascii = false, from = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    const rest = line.slice(i + 1);
+    if (c === '"') ascii = !ascii;
+    else if (closes[c]) {
+      if (c === '‘' && /^(?:\d\ds|cause|em|til|bout)(?![\p{L}\p{N}])/iu.test(rest)
+        && !/\p{Script=Han}/u.test(line)) continue;
+      stack.push({ mark: c, hold: unsafeElision(line.slice(from, i).toLowerCase()) });
+    } else if (closers.has(c)) {
+      const top = stack.at(-1);
+      if (c === '’' && top?.mark !== '‘') continue; // an apostrophe
+      // A closer pops its own opener; ）and ) close either bracket (（draft)); another stray closer pops the innermost.
+      if (top) stack.pop();
+    } else if ('。？！；'.includes(c) ? !stack.length && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(rest)
+      : '.!?;'.includes(c) && /^\s/u.test(rest) && !stack.some(s => s.hold)) {
+      out.push(line.slice(from, i + 1)); from = i + 1;
+    }
+  }
   return [...out, line.slice(from)].map(s => s.trim()).filter(Boolean);
 }
 
-/** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
-function ownerSentence(lines: string[], quote: string[]): string | null {
-  for (const line of lines) {
-    for (const sentence of chineseSentences(line).flatMap(s => s.split(/(?<=[.!?;])\s+/))) if (contains(tokens(sentence), quote)) return sentence;
-  }
-  return null;
+/** The sentences of a cited line that contain the owner quote, so a cropped quote cannot hide "not" or "if": the plain
+ * reading first (shown as the owner quote), then the quote-aware one, which may be wider (如果老板说“OK. Fine.”，Lin will…).
+ * An owner counts only when every reading assigns it, so the quote-aware reading can only refuse more. */
+function ownerSentences(lines: string[], quote: string[]): string[] {
+  const find = (split: (line: string) => string[]) => {
+    for (const line of lines) for (const sentence of split(line)) if (contains(tokens(sentence), quote)) return sentence;
+    return null;
+  };
+  const plain = find(plainSentences);
+  return plain ? [plain, find(heldSentences) ?? plain] : [];
 }
 
 const MAX_CITES = 8;
@@ -492,8 +533,8 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
       if (typeof item.owner === 'string' && item.owner.trim()) {
         const name = item.owner.trim().slice(0, 60);
         const stated = typeof item.ownerQuote === 'string' ? item.ownerQuote.trim().slice(0, 400) : '';
-        const sentence = ownerSentence(ownerLines, tokens(stated));
-        if (sentence && assignsTo(stated, name) && assignsTo(sentence, name)) { owner = name; ownerQuote = sentence; }
+        const sentences = ownerSentences(ownerLines, tokens(stated));
+        if (sentences.length && assignsTo(stated, name) && sentences.every(s => assignsTo(s, name))) { owner = name; ownerQuote = sentences[0]; }
         else {
           ownerProposed = name;
           dropped.push({ section, text: `${text.slice(0, 200)} (owner "${name}")`, reason: 'owner not explicitly assigned in the cited lines; shown as unconfirmed' });
