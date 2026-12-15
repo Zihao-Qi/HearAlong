@@ -775,6 +775,8 @@ function applyLayout() {
   const wrap = $('notes-options-wrap');
   const notesHadFocus = Boolean(wrap && activeBefore && wrap.contains?.(activeBefore));
   const checklistHadFocus = Boolean(activeBefore && $('after-meeting').contains(activeBefore));
+  // Before any re-render below detaches it (Plans redraws its controls).
+  const paneHadFocus = Boolean(activeBefore && ($('board-pane').contains(activeBefore) || $('memory-popover').contains(activeBefore)));
   const narrow = window.innerWidth < COMPACT_BELOW;
   const compact = narrow; // the width decides (the mini view covers a small window during a call)
   const changed = compact !== layoutView.compact;
@@ -816,9 +818,9 @@ function applyLayout() {
       requestAnimationFrame(() => { if (document.activeElement === activeBefore) activeBefore.scrollIntoView({ block: 'nearest' }); });
     } else $(compact ? `ctab-${layoutView.tab}` : `tab-${notesView.tab}`)?.focus?.();
   }
-  if (changed && !compact && layoutView.folded && activeBefore && ($('board-pane').contains(activeBefore) || $('memory-popover').contains(activeBefore))) {
-    $('memory-popover').hidden = true;
-    $('divider').focus(); // the pane is folded in the wide layout: focus never falls to the page
+  if (changed && !compact && layoutView.folded) {
+    $('memory-popover').hidden = true; // its pane is folded in the wide layout
+    if (paneHadFocus) $('divider').focus(); // focus never falls to the page
   }
   fitStartMenu();
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
