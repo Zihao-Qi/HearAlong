@@ -27,7 +27,7 @@ import { finishPendingMeetingDeletions, inspectMeetingDeletion } from './delete-
 import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
 import { LiveDrafts, ownsDisplayInterval, type Draft } from './drafts.ts';
-import { miniPreviewWords, miniLog, midpoint } from '../public/preview-composition.js';
+import { miniPreviewWords, miniLog, midpoint, wordText } from '../public/preview-composition.js';
 import { paragraphCachePrefix } from '../public/live-shared.js';
 import { LiveCapture } from './live.ts';
 import type { EchoOptions } from './echo-audio.ts';
@@ -822,7 +822,7 @@ export async function startServer(options: {
         // A final may win even while sealWindow is finishing asynchronous frame cleanup, before the old stream is frozen.
         drafts: (drafts?.drafts(meetingId) ?? []).map(d => {
           const words = d.words.filter(w => !terminal.some(c => c.source === d.source && midpoint(w) >= c.startMs && midpoint(w) < c.startMs + c.seconds * 1000));
-          return annotate({ ...d, words, text: words.map(w => w.text).join(' ') });
+          return annotate({ ...d, words, text: wordText(words) });
         }),
         pending: (drafts?.pending(meetingId, chunks, rendered) ?? []).map(annotate),
       };

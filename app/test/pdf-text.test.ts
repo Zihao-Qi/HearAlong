@@ -217,6 +217,16 @@ test('a PDF line that looks like a page marker changes no page, and the app\'s o
   } finally { await m.close(); }
 });
 
+test('PDF quote matching: a quote may start or end within a Han run but not within Latin words or numbers', () => {
+  const lines = ['我们决定在周五完成这个实验并汇报结果', '请将baseline结果与模型A对比', '𠀀本次使用−7.25和1,000个样本', 'verify baseline scores'];
+  const span = (quote: string) => pdfQuoteSpan(lines, new Set(), 1, lines.length, quoteReadings(quote));
+  assert.deepEqual(span('周五完成这个实验并汇报'), [1, 1]);
+  assert.deepEqual(span('baseline 结果与模型 A 对比'), [2, 2]);
+  assert.deepEqual(span('模型A对比𠀀本次使用−7.25'), [2, 3]);
+  assert.deepEqual(span('使用−7.25和1,000个样本'), [3, 3]);
+  for (const quote of ['line结果与模型A对比', '使用+7.25和1,000个样本', '25和1,000个样本', 'line scores']) assert.equal(span(quote), null, quote);
+});
+
 test('PDF quote matching: line-break and soft hyphens join, inline hyphens stay, and places are those of the words', () => {
   // A−B is the handout's invented tank-balance label, not a research formula.
   const lines = ['save rain-', 'water for seedlings', 'mark A-B on tank', 'wa\u00AD', 'tering cans', 'pre- and post-watering', 'keep hoses frost-', 'proof.',

@@ -62,11 +62,34 @@ test('merging is conservative: opposite meanings, different numbers and differen
     occurrences: [{ scanId: 's', lines: ids.map(line), quote: '', matched: 'corrected', publishedAt: 0, glossaryVersion: null }], dismissed: false, attempts: [] });
   const item = (text: string, type: Item['type'] = 'question', ids = ['a']): Item => ({ type, text, confidence: 'high', materials: true, nonProject: false, occurrence: { lines: ids.map(line), quote: '', matched: 'corrected' } });
   assert.equal(sameItem(card('Store unpainted miniatures separately?'), item('Store unpainted miniatures separately?', 'question', ['z'])), true, 'identical text');
+  assert.equal(sameItem(card('我们不要 release the model on Friday'), item('我们要 release the model on Friday')), false);
+  assert.equal(sameItem(card('周五完成experiment'), item('周五完成 experiment')), true);
+  assert.equal(sameItem(card('周五完成实验。'), item('周五完成实验')), true);
   assert.equal(sameItem(card('Store unpainted miniatures separately?'), item('Store painted miniatures separately?')), false, 'opposite meaning from a negative prefix');
   assert.equal(sameItem(card('Pack 42 dice in each carry case.', 'decision'), item('Pack 63 dice in each carry case.', 'decision')), false, 'different numbers');
   assert.equal(sameItem(card('Put the wooden tokens in the blue cabinet.', 'decision'), item('Leave the card sleeves on the trolley.', 'decision')), false, 'two directions in one segment');
   assert.equal(sameItem(card('Put the wooden tokens in the blue cabinet.', 'decision'), item('Put the wooden tokens in the blue cabinet please.', 'decision')), true, 'a genuine repeat');
   assert.equal(sameItem(card('Put the wooden tokens in the blue cabinet.', 'decision'), item('Put the wooden tokens in the blue cabinet.', 'action')), false, 'different type');
+});
+
+test('scan cadence counts unspaced Han and Latin words at the same threshold', async t => {
+  const f = await fixture(['First scan.']);
+  let now = 100_000, calls = 0;
+  const boards = new Boards({ store: f.store, directory: f.directory, clock: () => now, actions: null,
+    glossaryFor: async () => null, hasMaterials: () => false, ask: async () => { calls++; return answer([]); } });
+  t.after(async () => { await boards.close(); await f.close(); });
+  await boards.tick(f.meeting.id, false);
+  assert.equal(calls, 1);
+  now += BOARD.everyMs;
+  const chunk = await f.store.addPcm(f.meeting.id, 'mic:t', 1, 1000, 16000, Buffer.alloc(64000));
+  const text = '测'.repeat(BOARD.minWords * 2 - 1); // two Han characters are one word
+  f.store.completeChunk(chunk.id, recognition(text));
+  await boards.tick(f.meeting.id, false);
+  assert.equal(calls, 1);
+  const segment = f.segments().at(-1)!;
+  f.store.applyEdits(segment.id, segment.revision, `${text}baseline`, []);
+  await boards.tick(f.meeting.id, false);
+  assert.equal(calls, 2);
 });
 
 test('coverage follows segment revisions: late and corrected speech is scanned again', async () => {

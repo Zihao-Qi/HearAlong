@@ -4,6 +4,7 @@
 // user gave is never replaced (the rename only applies while title = autoTitle), and later notes may still improve it.
 // Only meetings recorded or replayed while this server runs are named: older meetings keep their names.
 import { isAiDeferred } from './ai-deferral.ts';
+import { speechLength, speechPrefix } from './transcript-words.ts';
 import { RATE_LIMIT } from './quota.ts';
 import type { PiAnswer } from './pi-rpc.ts';
 import { cleanSuggestedTitle, isAppMadeTitle, type Meeting, type MeetingStore } from './store.ts';
@@ -35,11 +36,9 @@ export function hasDefaultName(meeting: Meeting): boolean {
   return Boolean(meeting.replay && meeting.title.endsWith(' (replay)'));
 }
 
-const wordsOf = (lines: readonly string[]) => lines.join(' ').split(/\s+/).filter(Boolean);
-
 /** The first `limit` words of the transcript. */
 export function titleSample(lines: readonly string[], limit = TITLE_WORDS): string {
-  return wordsOf(lines).slice(0, limit).join(' ');
+  return speechPrefix(lines.join(' '), limit);
 }
 
 export function titlePrompt(sample: string): string {
@@ -65,12 +64,12 @@ export function cleanTitleReply(text: string): string {
     .map(l => l.trim().replace(/^(?:[-*•>]+|#+|\d+[.)])\s*/, '').replace(/[*_`]+/g, '').replace(/^title\s*:\s*/i, '').trim())
     .filter(l => l && !/:$/.test(l));
   const line = lines[0] ?? '';
-  if (line.split(/\s+/).length > TITLE_REPLY_MAX_WORDS) return '';
+  if (speechLength(line) > TITLE_REPLY_MAX_WORDS) return '';
   // Checked once quotes and a final full stop are gone: '"I cannot name this."' and 'N/A.' are refusals too.
   const title = cleanSuggestedTitle(line);
   if (REFUSAL.test(title)) return '';
-  const words = title.split(' ').filter(Boolean);
-  const name = words.length > TITLE_MAX_WORDS ? cleanSuggestedTitle(words.slice(0, TITLE_MAX_WORDS).join(' ')) : title;
+  const prefix = speechPrefix(title, TITLE_MAX_WORDS);
+  const name = prefix === title ? title : cleanSuggestedTitle(prefix);
   // A name HearAlong itself would make up is no name, checked on the name as it would be saved (after any cut).
   return looksLikeStamp(name) ? '' : name;
 }
@@ -152,7 +151,7 @@ export class MeetingTitles {
         if (this.short.get(id) === version) continue;
       }
       const lines = store.visibleSegments(id, now()).filter(s => s.endMs <= pending).map(s => s.text);
-      const words = wordsOf(lines).length;
+      const words = lines.reduce((n, line) => n + speechLength(line), 0);
       if (words >= TITLE_WORDS || (!coming && words >= TITLE_MIN_WORDS)) { this.short.delete(id); return { meeting, lines }; }
       if (version) this.short.set(id, version);
     }

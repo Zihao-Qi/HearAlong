@@ -12,12 +12,14 @@ const spelling = (word: Word) => word.text.toLowerCase().replace(/[^a-z0-9]/g, '
 // boundaries: English recognition can turn Mandarin into fluent-looking names.
 function englishSpan(original: SpeechToken[], candidates: SpeechToken[]): SpeechToken[] {
   const first = original[0], last = original.at(-1)!;
-  // A short Mandarin syllable can leak across the estimated boundary on either side.
-  // If both passes agree on a loanword, keep it without adding a spurious article.
   const negation = (t: SpeechToken) => /\b(?:not|no|never)\b|n['’]t\b/i.test(t.text);
+  // Keep the Mandarin reading of an agreed loanword. Neither pass may erase a negation.
   if (original.length === 1 && candidates.some(t => spelling(t) === spelling(first))
-    && !candidates.some(negation)) return original;
-  const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45 || (score(t) < 0.6 && t.t0Ms < first.t0Ms))
+    && candidates.some(negation) === original.some(negation)) return original;
+  // Restore the original left-edge filter. On the right, timing drift alone
+  // must not discard a substantive word such as “interface”.
+  const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45
+    || (score(t) < 0.6 && (t.t0Ms < first.t0Ms || (t.t1Ms > last.t1Ms && /^(?:a|an|the)$/.test(spelling(t))))))
     && !negation(t) && spelling(t) !== spelling(anchor);
   while (candidates.length && weakEdge(candidates[0], first)) candidates.shift();
   while (candidates.length && weakEdge(candidates.at(-1)!, last)) candidates.pop();

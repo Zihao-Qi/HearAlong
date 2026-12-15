@@ -1,5 +1,5 @@
 import { paragraphsOf, stamp } from './live-shared.js';
-import { composePreview, coversTime, overlapsTime, midpoint } from './preview-composition.js';
+import { composePreview, coversTime, overlapsTime, midpoint, wordText } from './preview-composition.js';
 import { captureGapText, mergeCaptureGaps } from './capture-gaps.js';
 
 const chunkOf = id => id.includes(':') ? id.slice(0, id.lastIndexOf(':')) : id;
@@ -30,7 +30,7 @@ function gapBoundedPreviews(preview, gaps) {
     }
     run.words.push(word); run.endMs = Math.max(run.endMs, word.endMs);
   }
-  for (const run of runs) run.text = run.words.map(w => w.text).join(' ');
+  for (const run of runs) run.text = wordText(run.words);
   return runs;
 }
 /** Gap clamping can move several composed runs into one slot. Order words before regrouping so another source
@@ -57,7 +57,7 @@ function coalesceGapRows(rows) {
       last.row.behind = last.row.preview.behind ||= piece.row.preview.behind;
     } else runs.push(piece);
   }
-  for (const { row, slot } of runs) if (slot) row.text = row.preview.text = row.preview.words.map(w => w.text).join(' ');
+  for (const { row, slot } of runs) if (slot) row.text = row.preview.text = wordText(row.preview.words);
   return runs.map(p => p.row);
 }
 /** Preview rows and gaps are display barriers. A final paragraph can span chunks and interleaved speakers. */
@@ -221,8 +221,14 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
     if (caret && draft.contains(caret.startContainer)) {
       const prefix = document.createRange(); prefix.selectNodeContents(draft); prefix.setEnd(caret.startContainer, caret.startOffset);
+      // Count rendered characters, not spaces: adjacent Han words have no separator.
       const text = prefix.toString();
-      index = Math.max(0, text.split(/\s+/).filter(Boolean).length - (/\s$/.test(text) ? 0 : 1));
+      let remaining = text.replace(/\s/g, '').length;
+      for (const word of row.preview.words) {
+        remaining -= word.text.length;
+        if (remaining < 0 || (remaining === 0 && !/\s$/.test(text))) break;
+        index++;
+      }
     }
     const word = row.preview.words[Math.min(index, row.preview.words.length - 1)];
     return { key: row.key, source: row.preview.source, at: handoffAt(word), until: Infinity };
@@ -306,7 +312,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
       const words = row.preview?.words.filter(w => !owns(row.preview.source, handoffAt(w)));
       if (!segments.length && !words?.length) continue;
       if (segments.length === row.segments.length && (!words || words.length === row.preview.words.length) && !heldKeys.has(row.key)) { remaining.push(row); continue; }
-      const preview = words?.length ? { ...row.preview, words, text: words.map(w => w.text).join(' '), startMs: words[0].startMs, endMs: words.at(-1).endMs } : null;
+      const preview = words?.length ? { ...row.preview, words, text: wordText(words), startMs: words[0].startMs, endMs: words.at(-1).endMs } : null;
       // Approved selection exception: an immutable held lane gets one temporary growth row.
       // Ordinary reconciliation merges it into that same lane node when the selection clears.
       remaining.push({ ...row, segments, preview,
@@ -325,7 +331,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
           && !remaining.some(r => r.preview?.source === p.source && coversWord(r.preview, at));
       });
       if (words.length) remaining.push({ ...old, key: old.key.startsWith('held-handoff:') ? old.key : `held-handoff:${old.key}`, startMs: words[0].startMs,
-        preview: { ...p, words, text: words.map(w => w.text).join(' ') }, signature: JSON.stringify(words) });
+        preview: { ...p, words, text: wordText(words) }, signature: JSON.stringify(words) });
     }
     const planned = [...remaining, ...held].sort(compareRows);
     const first = planned.findIndex(r => heldKeys.has(r.key)), last = planned.findLastIndex(r => heldKeys.has(r.key));

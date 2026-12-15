@@ -10,7 +10,7 @@ import { copyFile, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFi
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { excluded, type Material } from './materials.ts';
-import { tokens } from './notes.ts';
+import { hasHan, tokens } from './transcript-words.ts';
 
 const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'native', 'pdf-text.swift');
 /** Bumped when the text format changes, so older text files are made again. */
@@ -383,14 +383,22 @@ const TOKEN = /[\p{L}\p{N}]+(?:['.,][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}.,;:?"'…]/gu
 function pdfTokens(text: string): Token[] {
   // Character for character, as tokens() maps them, so the places stay those of the text.
   const plain = text.replace(/[‘’ʼ`]/g, "'").replace(/[‒–—−]/g, '-');
-  const raw = [...plain.matchAll(TOKEN)].map(m => ({ s: m[0], start: m.index!, end: m.index! + m[0].length }));
+  // A quote may start or end on any Han character. Split before forming PDF words,
+  // keeping UTF-16 offsets in the original text (including supplementary Han).
+  const raw: { s: string; start: number; end: number }[] = [];
+  for (const run of plain.matchAll(/\p{Script=Han}|[^\p{Script=Han}]+/gu)) {
+    for (const m of run[0].matchAll(TOKEN)) {
+      const start = run.index + m.index;
+      raw.push({ s: m[0], start, end: start + m[0].length });
+    }
+  }
   const out: Token[] = [];
   for (let i = 0; i < raw.length; i++) {
     const [a, hyphen, b] = [raw[i], raw[i + 1], raw[i + 2]];
     // The glyph as written, not as folded: only a hyphen or a soft hyphen breaks a word.
     const glyph = hyphen ? text[hyphen.start] : '';
     const soft = glyph === '\u00AD';
-    const broken = b && hyphen.start === a.end && /\p{L}$/u.test(a.s) && /^\p{L}/u.test(b.s)
+    const broken = b && hyphen.start === a.end && /\p{L}$/u.test(a.s) && /^\p{L}/u.test(b.s) && !hasHan(a.s) && !hasHan(b.s)
       && (soft || /^[-‐‑]$/.test(glyph)) && (soft ? /^\s*$/ : /^\s+$/).test(text.slice(hyphen.end, b.start));
     if (broken) { out.push({ forms: [tokens(a.s + b.s), [...tokens(a.s), '-', ...tokens(b.s)]], start: a.start, end: b.end, head: tokens(a.s), headEnd: hyphen.end }); i += 2; continue; }
     if (a.s === '\u00AD') continue;

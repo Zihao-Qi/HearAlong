@@ -15,7 +15,9 @@ import { ROLE_LABEL, compareSegments, speakerPrefix } from './speakers.ts';
 import { RATE_LIMIT, clockTime, type Cooldowns } from './quota.ts';
 import { DurationHistory, ItemScanner, textDelta, type NotesProgress } from './progress.ts';
 import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
+import { hasHan, lexicalTokens, mandarinMarks, scriptSpaced, tokens, words } from './transcript-words.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
+export { tokens };
 
 /** `source` and `speaker` are set only in a labelled (online) meeting; `speaker` is "Me"/"Them", frozen when the snapshot is taken. */
 export type SnapshotSegment = { ref: string; id: string; startMs: number; endMs: number; revision: number; text: string; originalText: string; source?: string; speaker?: string };
@@ -215,17 +217,6 @@ export function notesInstructions(labelled = false): string {
   ].join('\n');
 }
 
-/**
- * Tokens for comparing quotes. Case, typography (all dashes and minus signs read as "-") and sentence punctuation
- * (. , ; : ? quotes) are ignored; numbers stay whole ("7.25") and everything that can carry mathematical meaning is kept
- * as its own token: hyphens and minus signs ("n-1" is not "n 1"), signs, comparisons, "!" (factorial) and brackets.
- * A quote must therefore copy hyphens as written; "one way" for "one-way" goes to Needs review rather than risk "x-y" = "x y".
- */
-export function tokens(text: string): string[] {
-  const plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/g, "'").replace(/[‐‑‒–—−]/g, '-');
-  return plain.match(/[\p{L}\p{N}]+(?:['.,][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}.,;:?"'…]/gu) ?? [];
-}
-const words = (list: string[]) => list.filter(t => /[\p{L}\p{N}]/u.test(t)).length;
 /** Whole-token phrase containment: "sort toolbox labels" is not found in "sort toolbox labelling". */
 export const contains = (line: string[], phrase: string[]) => phrase.length > 0 && ` ${line.join(' ')} `.includes(` ${phrase.join(' ')} `);
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -237,15 +228,18 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * "Vela will, if the labels arrive, …") do not count: when in doubt there is no owner.
  */
 export function assignsTo(text: string, name: string): boolean {
-  const who = tokens(name);
+  // Keep full names intact: a suffix of a Han name must not confirm a different owner.
+  const who = lexicalTokens(name);
   // Name parts are words; a hyphen may join two of them ("Jean-Luc").
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  const line = ` ${tokens(text).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
-  // Conditions and negations anywhere in the sentence.
-  if (/ (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(line)) return false;
-  if (/n't /.test(line)) return false;
+  const line = ` ${lexicalTokens(scriptSpaced(text)).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
+  // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
+  const split = ` ${tokens(text).join(' ')} `;
+  const { negation, condition } = mandarinMarks(split);
+  if (negation || condition || / (if|unless|in case|provided|assuming|not|never|no longer|nobody|neither|nor|without) /.test(split)) return false;
+  if (/n't /.test(split)) return false;
   const person = who.map(escapeRegExp).join(' ');
   const modal = "(?:'ll|(?: (?:also|then|now|just|probably|definitely))? (?:will|is going to|is gonna|should|has to|needs to|must|is to))";
   const match = line.match(new RegExp(` (?:(so|that|if|unless|whether|when|ask|tell|email|with|for|to) (?:\\S+ )?)?${person}${modal}(?= )`));
@@ -253,10 +247,28 @@ export function assignsTo(text: string, name: string): boolean {
   // organizer Rumi will arrange the crates…", "When the labels arrive, Vela will…"); after the modal they are the task ("Rumi will check whether the lids fit…").
   return Boolean(match) && !match![1] && !/ (whether|when|once|after|before) /.test(line.slice(0, match!.index! + 1));
 }
+/** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
+ * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. */
+function chineseSentences(line: string): string[] {
+  const open = '“‘（「『【《(', close = '”’）」』】》)';
+  const out: string[] = [];
+  let depth = 0, ascii = false, from = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') ascii = !ascii;
+    else if (open.includes(c)) depth++;
+    else if (close.includes(c)) depth = Math.max(0, depth - 1);
+    else if ('。？！；'.includes(c) && !depth && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(line.slice(i + 1))) {
+      out.push(line.slice(from, i + 1)); from = i + 1;
+    }
+  }
+  return [...out, line.slice(from)].map(s => s.trim()).filter(Boolean);
+}
+
 /** The sentence of a cited line that contains the owner quote, so a cropped quote cannot hide "not" or "if". */
 function ownerSentence(lines: string[], quote: string[]): string | null {
   for (const line of lines) {
-    for (const sentence of line.split(/(?<=[.!?;])\s+/)) if (contains(tokens(sentence), quote)) return sentence;
+    for (const sentence of chineseSentences(line).flatMap(s => s.split(/(?<=[.!?;])\s+/))) if (contains(tokens(sentence), quote)) return sentence;
   }
   return null;
 }
@@ -268,7 +280,22 @@ type QuoteReading = { tokens: string[]; joined: string };
 type QuoteLine = SnapshotSegment & { index: number; corrected: QuoteReading; original: QuoteReading };
 type QuoteLocation = { lines: QuoteLine[]; quoteIn: 'corrected' | 'original' };
 type QuoteMatch = (run: QuoteLine[]) => QuoteLocation['quoteIn'] | null;
-const unsafeElision = /(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u;
+// Han characters are separate tokens: a gap must not swallow a negation or condition.
+function unsafeElision(gap: string) {
+  const { negation, condition } = mandarinMarks(gap);
+  return negation || condition || /(?<![\p{L}\p{N}])(?:if|unless|in[^\p{L}\p{N}]+case|provided|assuming|not|never|nobody|neither|nor|without|no)(?![\p{L}\p{N}])|n't(?![\p{L}\p{N}])/u.test(gap);
+}
+
+/** The gap line[end..start) as a quote skips it. A two-character condition may also straddle its edge (…的 | 话…). */
+function unsafeGap(line: string[], end: number, start: number) {
+  if (start <= end) return false;
+  const gap = line.slice(end, start).join(' ');
+  if (unsafeElision(` ${gap} `)) return true;
+  const before = line[end - 1] ?? '', after = line[start] ?? '';
+  // Each edge on its own, so a 若 on one side cannot excuse a split 的|话 on the other.
+  const straddles = (edge: string, joined: string) => mandarinMarks(joined).conditions > mandarinMarks(edge).conditions + mandarinMarks(gap).conditions;
+  return straddles(before, `${before}${gap}`) || straddles(after, `${gap}${after}`);
+}
 
 function elidedIn(line: string[], pieces: string[][]): boolean {
   const counts = [0];
@@ -282,8 +309,7 @@ function elidedIn(line: string[], pieces: string[][]): boolean {
       if (!piece.every((token, i) => line[start + i] === token)) continue;
       let reachable = !part;
       for (let i = earliest; !reachable && i < ends.length && ends[i] <= start; i++) {
-        const gap = ` ${line.slice(ends[i], start).join(' ')} `;
-        reachable = !unsafeElision.test(gap);
+        reachable = !unsafeGap(line, ends[i], start);
       }
       if (reachable) next.push(start + piece.length);
     }
@@ -306,7 +332,7 @@ function joinedQuote(location: QuoteLocation, parts: string[], pieces: string[][
     for (let start = end; start <= line.length - piece.length; start++) {
       if (part && counts[start] - counts[end] > 25) break;
       if (!piece.every((token, i) => line[start + i] === token)) continue;
-      if (part && unsafeElision.test(` ${line.slice(end, start).join(' ')} `)) continue;
+      if (part && unsafeGap(line, end, start)) continue;
       const rest = path(part + 1, start + piece.length);
       if (rest) return [start, ...rest];
     }
@@ -314,6 +340,11 @@ function joinedQuote(location: QuoteLocation, parts: string[], pieces: string[][
   };
   const starts = path(0, 0)!;
   return parts.map((text, i) => (i ? starts[i] > starts[i - 1] + pieces[i - 1].length ? ' … ' : ' ' : '') + text).join('');
+}
+
+/** Two weighted words per piece (four Han characters). Keep the English ten-character fragment guard. */
+function substantialParts(parts: string[], pieces: string[][]) {
+  return parts.length >= 2 && parts.every((part, i) => words(pieces[i]) >= 2 && (hasHan(part) || part.length >= 10));
 }
 
 function quoteMatcher(pieces: string[][], elided: boolean): QuoteMatch {
@@ -406,10 +437,13 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
       const ownerLines = modelCited.flatMap(s => [s.text, s.originalText]);
       const checked = quoteTexts.map(quote => {
         let storedQuote = quote;
-        const elided = /…|\.{3}/.test(quote), parts = elided ? quote.split(/…|\.{3}/).map(p => p.trim()) : [quote];
+        // An ellipsis immediately before a closing quote/bracket ends that sentence;
+        // other Han ellipses still mark an omitted span (including the doubled …… form).
+        const parts = quote.split(hasHan(quote) ? /(?<!…)…{1,2}(?![…”’）」』】])|\.{3}/ : /…|\.{3}/).map(p => p.trim());
+        const elided = parts.length > 1;
         const pieces = parts.map(tokens), count = words(pieces.flat());
         const usable = count >= 5 && count <= 25 && quote.length <= 400
-          && (!elided || (parts.length >= 2 && parts.every((p, i) => p.length >= 10 && words(pieces[i]) >= 2)));
+          && (!elided || substantialParts(parts, pieces));
         const match = quoteMatcher(pieces, elided);
         const direct = usable ? citedQuote(modelCited, match) : undefined;
         const locations = usable && !direct ? quoteLocations(lines, match) : [];
@@ -419,8 +453,9 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
         let matched = direct ?? located, ambiguous = !matched && locations.length > 1;
         let joined = false;
         if (usable && !elided && !matched) {
-          const sentences = quote.split(/(?<=[.?!])\s+/), sentencePieces = sentences.map(tokens);
-          if (sentences.length >= 2 && sentences.every((p, i) => p.length >= 10 && words(sentencePieces[i]) >= 2)) {
+          // Split after the entire Chinese sentence ending, not inside ！！ or before its closing quote.
+          const sentences = quote.split(/(?<=[.?!])\s+|(?<=[。？！…][”’）」』】]*)(?![。？！…”’）」』】])\s*/u), sentencePieces = sentences.map(tokens);
+          if (substantialParts(sentences, sentencePieces)) {
             const sentenceMatch = quoteMatcher(sentencePieces, true);
             const sentenceDirect = citedQuote(modelCited, sentenceMatch);
             const sentenceLocations = !sentenceDirect ? quoteLocations(lines, sentenceMatch) : [];

@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MeetingStore } from './store.ts';
-import { clock, tokens, type NoteItem, type NotesRecord, type NotesRunner } from './notes.ts';
+import { clock, type NoteItem, type NotesRecord, type NotesRunner } from './notes.ts';
+import { lexicalTokens, mandarinMarks, tokens } from './transcript-words.ts';
 import { extractJson } from './pi-task.ts';
 import { RATE_LIMIT, type Cooldowns } from './quota.ts';
 import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item, type ItemType, type Memory, type Source, type Status } from './memory.ts';
@@ -32,7 +33,7 @@ const STOP = new Set('the a an of to in on for and or is are be it that this wit
 const fail = (status: number, message: string, extra: object = {}) => Object.assign(new Error(message), { status, ...extra });
 const OPEN: Status[] = ['open', 'in force'];
 
-const contentWords = (text: string) => new Set(tokens(text).filter(w => w.length > 2 && !STOP.has(w) && /[\p{L}\p{N}]/u.test(w)));
+const contentWords = (text: string) => new Set(lexicalTokens(text).filter(w => w.length > 2 && !STOP.has(w) && /[\p{L}\p{N}]/u.test(w)));
 /** Share of the smaller set of content words found in the other (0–1). */
 export function overlap(a: string, b: string) {
   const x = contentWords(a), y = contentWords(b);
@@ -40,18 +41,32 @@ export function overlap(a: string, b: string) {
   return shared / Math.max(1, Math.min(x.size, y.size));
 }
 /** Words whose loss changes meaning: numbers each count; negations, conditions and hedges count as classes. */
-function protectedMarks(text: string) {
+function protectedMarks(text: string) { return markCounts(text).marks; }
+
+/** The marks, plus how many negations and conditions the text has, so a dropped 不 is seen beside a kept 识别. */
+function markCounts(text: string) {
   const words = tokens(text.replace(/\b[TDQ]-\d+\b/g, ' ')); // item ids are not numbers of the claim
   const marks = new Set<string>(words.filter(w => /^\d+(?:[.,]\d+)?%?$/.test(w)));
   // A sign or a comparison is part of the number: "−10" is not "+10", "< 5" is not "5".
   for (const m of text.matchAll(/(?<![\w.])([+\-−±]|<=|>=|≤|≥|<|>)\s?(\d+(?:[.,]\d+)?)/g)) marks.add(`${m[1] === '−' ? '-' : m[1]}${m[2]}`);
-  if (words.some(w => /^(?:not|no|never|without|none|cannot)$/.test(w) || /n't$/.test(w))) marks.add('<negation>');
+  const han = mandarinMarks(text);
+  const negations = han.negations + words.filter(w => /^(?:not|no|never|without|none|cannot)$/.test(w) || /n't$/.test(w)).length;
   // "whether" introduces a question ("ask whether…"), not a condition.
-  if (words.some(w => /^(?:if|unless|except|provided)$/.test(w))) marks.add('<condition>');
+  const conditions = han.conditions + words.filter(w => /^(?:if|unless|except|provided)$/.test(w)).length;
+  if (negations) marks.add('<negation>');
+  if (conditions) marks.add('<condition>');
   if (words.some(w => /^(?:maybe|might|perhaps|proposed|propose|suggest|suggested|consider|tentatively|possibly)$/.test(w))) marks.add('<hedge>');
-  return marks;
+  return { marks, negations, conditions };
 }
-export const lostMarks = (from: string, to: string) => { const t = protectedMarks(to); return [...protectedMarks(from)].filter(m => !t.has(m)); };
+export const lostMarks = (from: string, to: string) => {
+  const f = markCounts(from), t = markCounts(to);
+  const lost = [...f.marks].filter(m => !t.marks.has(m));
+  // Fewer negations or conditions is a loss even when one remains (不发布语音识别模型 → 发布语音识别模型).
+  if (f.negations > t.negations && !lost.includes('<negation>')) lost.push('<negation>');
+  if (f.conditions > t.conditions && !lost.includes('<condition>')) lost.push('<condition>');
+  return lost.sort((a, b) => order(a) - order(b));
+};
+const order = (mark: string) => ['<negation>', '<condition>', '<hedge>'].indexOf(mark) + 1 || 0;
 
 /** The notes' project items as sources, each keyed by its content (section, text, cited lines), so a rerun recognises it. */
 export function sourcesFromNotes(record: NotesRecord): SourceNote[] {

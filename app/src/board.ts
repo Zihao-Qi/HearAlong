@@ -4,7 +4,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { clock, contains, tokens } from './notes.ts';
+import { clock, contains } from './notes.ts';
+import { hasHan, speechLength, tokens, words } from './transcript-words.ts';
 import { extractJson } from './pi-task.ts';
 import { isAiDeferred } from './ai-deferral.ts';
 import type { PiAnswer } from './pi-rpc.ts';
@@ -79,7 +80,7 @@ export function scanInstructions(preset: Board['preset'], labelled = false): str
     '  past the last line, skip it; it will be seen in the next window.',
     '- One item each, in a short neutral sentence (at most 300 characters). Keep conditions and proposals as said ("if X, then Y";',
     '  "proposed"), never turn a question into a finding, and never say who said or owns anything.',
-    '- cites: the NEW line references (S<n>) the item rests on, at most 8; quote: 3-25 words copied exactly from the cited lines (a',
+    '- cites: the NEW line references (S<n>) the item rests on, at most 8; quote: 3-25 words (two Chinese characters count as one word) copied exactly from the cited lines (a',
     '  quote may run over several consecutive lines; cite every line it uses).',
     '- confidence: high only if the item is clearly stated. materials: true only if it can be answered by looking up results,',
     '  numbers, definitions or text in the project\'s files; false if it needs reasoning, new experiments or a person\'s answer.',
@@ -113,7 +114,7 @@ export function scanInput(window: NonNullable<ReturnType<typeof scanWindow>>, ca
 
 export type Item = { type: CardType; text: string; confidence: Confidence; materials: boolean; nonProject: boolean; occurrence: Omit<Occurrence, 'scanId' | 'publishedAt' | 'glossaryVersion'> };
 
-/** Strict checks on the model's items: exact enums and booleans, bounded text, valid new-line citations, a found 5–25-word quote. */
+/** Strict checks on the model's items: exact enums and booleans, bounded text, valid new-line citations, a found 3–25-word quote. */
 export function validateItems(raw: unknown, window: NonNullable<ReturnType<typeof scanWindow>>, sequence?: Segment[]) {
   // The real order of final speech (all visible segments), to check that cited lines are consecutive with nothing left out.
   // In a labelled meeting the order is per source: a quote may run over one channel's consecutive lines, never join two channels.
@@ -145,9 +146,9 @@ export function validateItems(raw: unknown, window: NonNullable<ReturnType<typeo
     if (!cited.some(l => l!.isNew)) { drop('cites only earlier lines'); continue; }
     const quote = typeof item.quote === 'string' ? item.quote.trim() : '';
     const q = tokens(quote);
-    const words = q.filter(t => /[\p{L}\p{N}]/u.test(t)).length;
+    const count = words(q);
     // Live speech is cut into short segments; 3 words still have to be found in the cited lines.
-    if (words < 3 || words > 25) { drop('quote must be 3-25 words'); continue; }
+    if (count < 3 || count > 25) { drop('quote must be 3-25 words'); continue; }
     // Speech is cut into short segments, so a quote may run across cited lines, but only lines that follow each other in the
     // real transcript: joining S1 and S3 must never drop what S2 said (e.g. a "not").
     const ordered = [...cited].sort((a, b) => window.labelled ? compareSegments(a!.segment, b!.segment) : a!.segment.startMs - b!.segment.startMs);
@@ -200,6 +201,8 @@ export function sameItem(card: Card, item: Item): boolean {
   if (card.type !== item.type || card.nonProject !== item.nonProject) return false; // never merge across scope
   const a = tokens(card.text), b = tokens(item.text);
   if (a.join(' ') === b.join(' ')) return true;
+  // Overlap of individual characters is not word overlap: adding 不 can reverse a decision.
+  if (hasHan(card.text) || hasHan(item.text)) return false;
   const shared = card.occurrences.some(o => o.lines.some(l => item.occurrence.lines.some(m => m.id === l.id)));
   if (!shared || !sameSensitive(a, b)) return false;
   const A = new Set(a.filter(t => /[\p{L}\p{N}]/u.test(t))), B = new Set(b.filter(t => /[\p{L}\p{N}]/u.test(t)));
@@ -323,9 +326,9 @@ export class Boards {
     const board = await this.load(meetingId);
     const fresh = uncovered(this.options.store.visibleSegments(meetingId, this.options.clock()), this.done(board));
     if (!fresh.length) return;
-    const words = fresh.reduce((n, s) => n + s.text.split(/\s+/).filter(Boolean).length, 0);
+    const count = fresh.reduce((n, s) => n + speechLength(s.text), 0);
     const since = board.lastScanAt === null ? Infinity : this.meetingNow(meetingId) - board.lastScanAt;
-    const due = (words >= BOARD.minWords && since >= BOARD.everyMs) || since >= BOARD.maxWaitMs || finished;
+    const due = (count >= BOARD.minWords && since >= BOARD.everyMs) || since >= BOARD.maxWaitMs || finished;
     if (due) return this.requestScan(meetingId, finished ? 'end' : 'tick');
   }
   /**

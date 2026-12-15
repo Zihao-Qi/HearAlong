@@ -1,5 +1,6 @@
 // Turns one chunk's recognition into readable, timed transcript segments.
 import type { Word } from './recovery.ts';
+import { wordText } from '../public/preview-composition.js';
 
 export type Timing = 'word' | 'segment' | 'chunk';
 export type DraftSegment = { startMs: number; endMs: number; text: string; timing: Timing; words?: Timed[] };
@@ -48,7 +49,7 @@ function sentences(words: Timed[], keepWords = false, shortPauseMs = SHORT_SENTE
   let current: Timed[] = [];
   const flush = () => {
     if (!current.length) return;
-    out.push({ startMs: current[0].t0Ms, endMs: current.at(-1)!.t1Ms, text: current.map(w => w.text).join(' '), timing: 'word', ...(keepWords ? { words: current } : {}) });
+    out.push({ startMs: current[0].t0Ms, endMs: current.at(-1)!.t1Ms, text: wordText(current), timing: 'word', ...(keepWords ? { words: current } : {}) });
     current = [];
   };
   words.forEach((word, index) => {
@@ -57,8 +58,10 @@ function sentences(words: Timed[], keepWords = false, shortPauseMs = SHORT_SENTE
     if (!next) return;
     const gap = next.t0Ms - word.t1Ms;
     const ends = /[.?!]["')\]]*$/.test(word.text) && !/^\d+\.$/.test(word.text);
-    if ((ends && (current.length >= 3 || gap >= shortPauseMs)) || gap >= PAUSE_MS
-      || (current.length >= SOFT_WORDS && /[,;:]$/.test(word.text)) || current.length >= HARD_WORDS) flush();
+    // One timed Han phrase can contain a whole sentence; don't apply the short English reply rule.
+    const hanEnd = /[。？！][\p{Pe}\p{Pf}"']*$/u.test(word.text);
+    if (hanEnd || (ends && (current.length >= 3 || gap >= shortPauseMs)) || gap >= PAUSE_MS
+      || (current.length >= SOFT_WORDS && /[,;:，；：]$/.test(word.text)) || current.length >= HARD_WORDS) flush();
   });
   flush(); // The chunk tail is always published, however short.
   return out;

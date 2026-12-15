@@ -22,6 +22,15 @@ test('the sample is the whole transcript when short, else its first words', () =
   assert.match(titlePrompt('fictional words'), /<<<\nfictional words\n>>>$/);
 });
 
+test('mixed title limits preserve original script boundaries, case and decimal values', () => {
+  // Two Han characters count as one word.
+  assert.equal(titleSample(['今天比较Model与7.25版本'], 5), '今天比较Model与7.25版');
+  assert.equal(titleSample(['周五讨论  Q3预算'], 3), '周五讨论 Q3');
+  assert.equal(cleanTitleReply('实验模型对比结果讨论'), '实验模型对比结果讨论', '5 words');
+  assert.equal(cleanTitleReply('实验模型对比结果讨论实验模型对比结果讨论'), '实验模型对比结果讨论实验模型对比', 'cut to 8 words');
+  assert.equal(cleanTitleReply('本次会议的主要目标是讨论新的实验模型以及下周的发布计划安排'), '', 'a 14-word reply is no title');
+});
+
 test('a reply becomes one short clean name, or nothing', () => {
   assert.equal(cleanTitleReply('Lantern parade route'), 'Lantern parade route');
   assert.equal(cleanTitleReply('Title: "Kite festival budget."\nSecond line'), 'Kite festival budget');
@@ -164,6 +173,18 @@ async function titlesFor(t: any, reply: () => Promise<PiAnswer> = async () => an
   };
   return { ...s, titles, asked, recording, coming, chunk, setNow: (value: number) => { at = value; } };
 }
+
+test('the title trigger and sample count the same unspaced Mandarin characters', async t => {
+  const s = await titlesFor(t);
+  const id = s.app.store.createMeeting('Untitled meeting', true).id;
+  s.recording.add(id); s.coming.add(id);
+  const chunk = await s.app.store.addPcm(id, 'mic:fixture', 0, 0, 16000, Buffer.alloc(64000));
+  const text = '实验'.repeat(TITLE_WORDS); // two Han characters are one word
+  s.app.store.completeChunk(chunk.id, { text: text + '结束', words: [], backend: 'fixture', computeMs: 1, decodeMs: 1,
+    audioSeconds: 1, processRssBytes: 0, timestampKind: 'none' });
+  await s.titles.tick();
+  assert.deepEqual(s.asked, [titlePrompt(text)]);
+});
 
 test(`during a recording the meeting is named from its first ${TITLE_WORDS} words as soon as they are in`, async t => {
   const s = await titlesFor(t);
