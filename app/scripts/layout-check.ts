@@ -1,4 +1,4 @@
-// Layout validation on a real meeting: wide and compact at every width, the divider at and past its limits, compact tabs.
+// Layout validation on a real meeting: wide and compact at every width, the divider at and past its limits, folding, compact tabs.
 // Usage: node --experimental-strip-types scripts/layout-check.ts <storeDir> [outDir]
 // The store is copied first, so the source is never modified. Cloud models are off.
 import { testBrowser } from './test-browser.ts';
@@ -114,7 +114,7 @@ try {
     await context.close();
   }
 
-  // The divider: dragging past both ends, keys, reset, persistence, and clamping on a narrower window that is undone when it widens.
+  // The divider: dragging past both ends, folding, keys, reset, persistence, and clamping on a narrower window that is undone when it widens.
   {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => { try { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('layout', 'wide'); localStorage.removeItem('board-width'); sessionStorage.setItem('seeded', '1'); } } catch {} });
@@ -136,16 +136,53 @@ try {
     check(Math.abs(await boardWidth() - 720) <= 1, `drag far left: board ${await boardWidth()} px, expected 720 (50% of 1440)`);
     const afterLeft = await measure(page);
     check(afterLeft.transcript!.width >= 480 && !afterLeft.pageScroll.x, 'drag far left broke the transcript');
+    // Folding: a drag to the right edge folds; the edge bar opens it again at the width it had; the grip folds with a click.
+    const folded = async () => !(await measure(page)).board;
     await drag(10_000);
-    check(Math.abs(await boardWidth() - BOARD_MIN) <= 1, `drag far right: board ${await boardWidth()} px, expected ${BOARD_MIN}`);
+    check(await folded(), 'drag to the right edge did not fold the pane');
+    const bar = (await handle.boundingBox())!;
+    check(Math.round(bar.width) === 12 && Math.round(bar.x + bar.width) === 1440, `folded bar is ${bar.width} px at x ${bar.x}`);
+    check((await measure(page)).transcript!.width >= 1400, 'the transcript did not take the freed width');
+    await page.mouse.click(bar.x + 6, bar.y + 40); // anywhere on the bar, not only the grip
+    check(!(await folded()) && Math.abs(await boardWidth() - 720) <= 1, `click on the bar: board ${await boardWidth()} px, expected the earlier 720`);
+    let open = (await handle.boundingBox())!;
+    await page.mouse.click(open.x + open.width / 2, open.y + 40); // off the grip: nothing happens
+    check(!(await folded()), 'a click off the grip folded the pane');
+    await page.mouse.click(open.x + open.width / 2, open.y + open.height / 2);
+    check(await folded(), 'a click on the grip did not fold the pane');
+    await page.reload(); await page.locator('.para').first().waitFor();
+    check(await folded(), 'reload did not keep the pane folded');
+    check((await handle.getAttribute('aria-expanded')) === 'false', 'folded divider is not aria-expanded=false');
+    const edge = (await handle.boundingBox())!;
+    await page.mouse.move(edge.x + 6, edge.y + edge.height / 2); await page.mouse.down();
+    await page.mouse.move(1440 - 520, edge.y + edge.height / 2, { steps: 8 }); await page.mouse.up();
+    check(!(await folded()) && Math.abs(await boardWidth() - 512) <= 2, `drag open from the bar: board ${await boardWidth()} px, expected about 512`);
     await handle.focus();
+    await page.keyboard.press(' ');
+    check(await folded(), 'Space did not fold the pane');
+    await page.keyboard.press(' ');
+    check(!(await folded()), 'Space did not open the pane');
+    open = (await handle.boundingBox())!;
+    await page.mouse.move(open.x + open.width / 2, open.y + open.height / 2); await page.mouse.down();
+    await page.mouse.move(open.x + open.width / 2 + 2, open.y + open.height / 2); await page.mouse.up(); // a tiny wobble is still a click
+    check(await folded(), 'a click with a 2 px wobble on the grip did not fold');
+    await page.setViewportSize({ width: 700, height: 900 }); await page.waitForTimeout(150);
+    await page.locator('#ctab-board').click();
+    check(await page.locator('#board-panel').isVisible(), 'compact layout: the Board tab is hidden while the wide pane is folded');
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.waitForTimeout(150);
+    check(await folded(), 'back to wide: the pane did not stay folded');
+    await page.screenshot({ path: join(outDir, 'divider-folded-1440.png') });
+    await handle.focus(); await page.keyboard.press('Enter');
+    check(!(await folded()), 'Enter did not open the folded pane');
+    await page.keyboard.press('Home');
+    check(Math.abs(await boardWidth() - BOARD_MIN) <= 1, `Home: board ${await boardWidth()} px, expected ${BOARD_MIN}`);
     await page.keyboard.press('ArrowLeft');
     check(Math.abs(await boardWidth() - (BOARD_MIN + 16)) <= 1, `ArrowLeft: board ${await boardWidth()} px, expected ${BOARD_MIN + 16}`);
     await page.keyboard.press('End');
     check(Math.abs(await boardWidth() - 720) <= 1, `End: board ${await boardWidth()} px, expected 720`);
     await page.keyboard.press('Home');
     check(Math.abs(await boardWidth() - BOARD_MIN) <= 1, `Home: board ${await boardWidth()} px`);
-    await handle.dblclick();
+    await handle.dblclick({ position: { x: 4, y: 40 } }); // off the grip, which folds on click
     check(Math.abs(await boardWidth() - 400) <= 1, `double-click reset: board ${await boardWidth()} px`);
     await drag(-300); // 700 px
     const chosen = await boardWidth();

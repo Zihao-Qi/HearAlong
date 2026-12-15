@@ -700,14 +700,17 @@ $('tab-project').onclick = () => showTab('project');
 // ---------- Layouts: wide (transcript | board, resizable) and compact (one column with tabs) ----------
 
 const BOARD_DEFAULT = 400, BOARD_MIN = 380, TRANSCRIPT_MIN = 480, DIVIDER = 8, COMPACT_BELOW = 900;
+// Dragging the divider closer than this to the right edge folds the pane; a press that moves less than DRAG_SLOP is a click.
+const FOLD_BELOW = 200, DRAG_SLOP = 4, GRIP_HALF = 22;
 const layoutView = {
   boardWidth: Number(store.get('board-width')) || BOARD_DEFAULT,
+  folded: store.get('pane-folded') === '1', // wide layout only: the right pane is folded to a bar at the edge
   compact: false,
   tab: ['board', 'notes', 'plans', 'project'].includes(store.get('compact-tab')) ? store.get('compact-tab') : 'live',
   scroll: { board: 0, notes: 0, plans: 0, project: 0 },
 };
 /** Whether the board's cards are on screen (badge counting). */
-function boardVisible() { return notesView.tab === 'board' && (!layoutView.compact || layoutView.tab === 'board'); }
+function boardVisible() { return notesView.tab === 'board' && (layoutView.compact ? layoutView.tab === 'board' : !layoutView.folded); }
 /** Keep a single Notes menu and let Plans render its tools into the active layout's slot. */
 function syncPaneTools() {
   const wrap = $('notes-options').parentElement;
@@ -716,7 +719,26 @@ function syncPaneTools() {
   if (typeof syncNotesBarTuck === 'function') syncNotesBarTuck();
 }
 /** Opens the board or notes in whichever layout is active. */
-function openPane(tab, jumping = false) { if (layoutView.compact) showCompactTab(tab, jumping); else showTab(tab); }
+function openPane(tab, jumping = false) {
+  if (layoutView.compact) { showCompactTab(tab, jumping); return; }
+  if (layoutView.folded) setFolded(false);
+  showTab(tab);
+}
+/** Fold or open the right pane (wide layout). The width is kept, so opening restores it. */
+function setFolded(folded, save = true) {
+  layoutView.folded = folded;
+  if (save) store.set('pane-folded', folded ? '1' : '0');
+  markFolded();
+  if (!folded) showTab(notesView.tab); // re-runs what a visible board does (badge, scroll)
+}
+function markFolded() {
+  const folded = layoutView.folded;
+  document.body.classList.toggle('pane-folded', folded);
+  const divider = $('divider');
+  divider.title = folded ? 'Click to open · drag to resize' : 'Drag to resize · click the grip to fold';
+  divider.setAttribute('aria-expanded', String(!folded));
+  clampBoard();
+}
 /** The shown board width: the user's width, clamped so neither pane is ever below its minimum. */
 function clampBoard() {
   const width = $('layout').clientWidth;
@@ -726,8 +748,8 @@ function clampBoard() {
   const divider = $('divider');
   divider.setAttribute('aria-valuemin', String(BOARD_MIN));
   divider.setAttribute('aria-valuemax', String(max));
-  divider.setAttribute('aria-valuenow', String(shown));
-  divider.setAttribute('aria-valuetext', `Board ${shown} pixels wide`);
+  divider.setAttribute('aria-valuenow', String(layoutView.folded ? 0 : shown));
+  divider.setAttribute('aria-valuetext', layoutView.folded ? 'Board folded' : `Board ${shown} pixels wide`);
   return { shown, max };
 }
 function applyLayout() {
@@ -842,30 +864,45 @@ function setBoardWidth(width, save = true) {
 {
   const divider = $('divider');
   let drag = null;
+  /** Whether a point is on the short grip in the middle of the divider. */
+  const onGrip = event => { const r = divider.getBoundingClientRect(); return Math.abs(event.clientY - (r.top + r.height / 2)) <= GRIP_HALF; };
   divider.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     closeSelectionMenu();
     divider.setPointerCapture(event.pointerId);
-    drag = { x: event.clientX, width: clampBoard().shown };
+    drag = { x: event.clientX, width: clampBoard().shown, moved: false, grip: onGrip(event), wasFolded: layoutView.folded };
     document.body.classList.add('resizing');
     event.preventDefault();
   });
   divider.addEventListener('pointermove', event => {
-    if (!drag) return;
-    setBoardWidth(drag.width + (drag.x - event.clientX), false); // the board is on the right: dragging left widens it
+    if (!drag) { divider.classList.toggle('on-grip', !layoutView.folded && onGrip(event)); return; }
+    if (!drag.moved && Math.abs(event.clientX - drag.x) < DRAG_SLOP) return;
+    drag.moved = true;
+    // Folded, the pane grows from the right edge; open, it follows the pointer from where the drag began.
+    const width = drag.wasFolded ? $('layout').getBoundingClientRect().right - event.clientX - DIVIDER : drag.width + (drag.x - event.clientX);
+    if (width < FOLD_BELOW) { if (!layoutView.folded) setFolded(true, false); return; }
+    if (layoutView.folded) setFolded(false, false);
+    setBoardWidth(width, false); // the board is on the right: dragging left widens it
   });
+  divider.addEventListener('pointerleave', () => divider.classList.remove('on-grip'));
   const end = event => {
     if (!drag) return;
+    const { moved, grip, wasFolded } = drag;
     drag = null;
     document.body.classList.remove('resizing');
     if (divider.hasPointerCapture?.(event.pointerId)) divider.releasePointerCapture(event.pointerId);
-    store.set('board-width', String(layoutView.boardWidth));
+    if (event.type !== 'pointerup' && !moved) return;
+    if (!moved) { if (wasFolded) setFolded(false); else if (grip) setFolded(true); return; }
+    setFolded(layoutView.folded); // a drag that folded or opened the pane is kept
+    if (!layoutView.folded) store.set('board-width', String(layoutView.boardWidth));
   };
   divider.addEventListener('pointerup', end);
   divider.addEventListener('pointercancel', end);
   divider.addEventListener('lostpointercapture', end);
-  divider.addEventListener('dblclick', () => setBoardWidth(BOARD_DEFAULT));
+  divider.addEventListener('dblclick', () => { if (!layoutView.folded) setBoardWidth(BOARD_DEFAULT); });
   divider.addEventListener('keydown', event => {
+    if (event.key === ' ') { event.preventDefault(); setFolded(!layoutView.folded); return; }
+    if (layoutView.folded) { if (['Enter', 'ArrowLeft'].includes(event.key)) { event.preventDefault(); setFolded(false); } return; }
     const { shown, max } = clampBoard();
     const moves = { ArrowLeft: shown + 16, ArrowRight: shown - 16, Home: BOARD_MIN, End: max, Enter: BOARD_DEFAULT };
     if (!(event.key in moves)) return;
@@ -1012,7 +1049,7 @@ async function openPlan(owner, planId, run, item) {
     if (!project || detail?.project?.id !== project) { log('That plan’s meeting is no longer in this project.'); void refreshProject(); return; }
     selectMeeting(owner);
   }
-  if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+  openPane('plans', true);
   const shown = await plansView?.outline(planId, run, OUTLINE_MS);
   if (shown === 'missing') { log('That plan was replaced by newer plans.'); void refreshProject(); }
 }
@@ -1034,7 +1071,7 @@ async function openItem(id, project) {
   }
   const epoch = projectEpoch;
   projectView.outlined = { id, until: Date.now() + OUTLINE_MS };
-  if (layoutView.compact) showCompactTab('project', true); else showTab('project');
+  openPane('project', true);
   if (projectView.data) renderMemoryLists();
   requestAnimationFrame(() => {
     if (epoch !== projectEpoch || !here()) return; // another project since: its item of the same id is not this one
@@ -3823,7 +3860,7 @@ function sourceLine(p) {
       open.setAttribute('aria-label', 'Show the plan and its sources in Plans');
       open.onclick = guarded(async () => {
         if (s.meetingId !== meetingId) return;
-        if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+        openPane('plans', true);
         if (await plansView.outline(s.plan, s.run, OUTLINE_MS) === 'missing') log('That plan was replaced by newer plans.');
       });
       wrap.append(open);
@@ -3841,7 +3878,7 @@ function sourceLine(p) {
           if (switchLocked() || !status?.meetings.some(m => m.id === other.id)) return;
           selectMeeting(other.id);
           void refreshStatus();
-          if (layoutView.compact) showCompactTab('plans', true); else showTab('plans');
+          openPane('plans', true);
           if (meetingId !== other.id) return;
           // The button went with the switch: the focus waits on the Plans tab until the outline puts it on the plan.
           if (!document.activeElement || document.activeElement === document.body) $(layoutView.compact ? 'ctab-plans' : 'tab-plans')?.focus();
@@ -4973,6 +5010,7 @@ function applyInitialLayoutClasses() {
 
   document.body.dataset.tab = compactTab;
   $('compact-tabs').hidden = !compact;
+  markFolded();
   if (!compact) clampBoard();
   $('ctab-project').hidden = compactTab !== 'project';
   $('tab-project').hidden = rightTab !== 'project';

@@ -116,6 +116,51 @@ try {
     await page.locator('#ctab-board').click(); await page.locator('#ctab-live').click(); await same('Board tab and back');
   });
 
+  await check('folding the right pane: drag or grip click folds, the edge bar opens by click or drag, the line stays, the choice is kept', async () => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const divider = page.locator('#divider');
+    const folded = () => page.locator('#board-pane').isHidden();
+    const box = async () => (await divider.boundingBox())!;
+    const width = async () => Math.round((await page.locator('#board-pane').boundingBox())!.width);
+    const press = async (x: number, y: number, toX = x) => {
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(toX, y, { steps: 8 }); await page.mouse.up();
+    };
+    await transcript.evaluate(n => { n.scrollTop = n.scrollHeight * 0.4; }); await page.waitForTimeout(400);
+    const before = await topLine(page);
+    const open = await width();
+    let b = await box();
+    await press(b.x + 4, b.y + 40); // a click off the grip does nothing
+    assert.ok(!(await folded()), 'a click off the grip folded the pane');
+    await press(b.x + 4, b.y + b.height / 2, b.x + 6); // on the grip, with a 2 px wobble: still a click
+    assert.ok(await folded(), 'a click on the grip did not fold the pane');
+    const y = await lineY(page, before.id, before.offset);
+    assert.ok(Math.abs(y - before.y) <= 2, `folding moved the top line from ${before.y} to ${y} px`);
+    b = await box();
+    assert.ok(Math.round(b.width) === 12 && Math.round(b.x + b.width) === 1280, `the folded bar is ${b.width} px wide at x ${b.x}`);
+    assert.equal(await divider.getAttribute('aria-expanded'), 'false');
+    await page.reload(); await page.locator('.para').first().waitFor();
+    assert.ok(await folded(), 'a reload did not keep the pane folded');
+    b = await box();
+    await press(b.x + 6, b.y + 40); // anywhere on the bar
+    assert.ok(!(await folded()) && Math.abs(await width() - open) <= 1, `the bar opened the pane at ${await width()} px, not the earlier ${open}`);
+    b = await box();
+    await press(b.x + 4, b.y + 40, 1279); // a drag to the right edge folds
+    assert.ok(await folded(), 'a drag to the right edge did not fold the pane');
+    b = await box();
+    await press(b.x + 6, b.y + 40, 1280 - 520); // dragging the bar opens the pane at the pointer
+    assert.ok(!(await folded()) && Math.abs(await width() - 512) <= 2, `dragging the bar opened the pane at ${await width()} px, expected about 512`);
+    await divider.focus(); await page.keyboard.press(' ');
+    assert.ok(await folded(), 'Space did not fold the pane');
+    await page.setViewportSize({ width: 700, height: 860 }); await page.evaluate(nextFrame);
+    await page.locator('#ctab-board').click();
+    assert.ok(await page.locator('#board-panel').isVisible(), 'the compact Board tab is hidden while the wide pane is folded');
+    await page.locator('#ctab-live').click();
+    await page.setViewportSize({ width: 1280, height: 860 }); await page.evaluate(nextFrame);
+    assert.ok(await folded() && await divider.isVisible(), 'back to two panes, the pane did not stay folded');
+    await divider.focus(); await page.keyboard.press('Enter');
+    assert.ok(!(await folded()), 'Enter did not open the folded pane');
+  });
+
   await check('a note citation opened from the Notes tab in the compact layout stays on the cited line', async () => {
     await page.setViewportSize({ width: 700, height: 860 });
     await page.locator('#ctab-live').click();
