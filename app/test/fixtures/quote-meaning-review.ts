@@ -99,7 +99,7 @@ export const reviewMeanings: ReviewMeaning[] = [
   pass('The tolerance is ±5%.', 'The tolerance is plus or minus 5 percent.'),
   pass('Latency -> 40ms.', 'Latency is 40ms.'),
   pass('The limit is 50.', '<limit>50</limit>'),
-  limit(true, 'mid-sentence once without a comma is not recognized as a condition', 'We will repeat once the tests finish.', 'Once the tests finish, we will repeat.'),
+  pass('We will repeat once the tests finish.', 'Once the tests finish, we will repeat.'),
   reject('We will repeat.', 'Once the tests finish, we will repeat.'),
   reject('We will repeat.', 'We will repeat, once the tests finish.'),
   limit(false, 'bare provided is not a condition under the final policy', 'Ship the dataset.', 'Ship the dataset provided QA approves.'),

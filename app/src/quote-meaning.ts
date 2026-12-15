@@ -26,15 +26,14 @@ function comparisonMarks(text: string, quote = false) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
     // The segmenter glues conditions to neighbours (如果有, 只要能, 若是, 做的|話) or splits them (万|一是).
-    if (CONDITIONS.has(word) || /^(?:如果|只要|假如|要是|若(?!干)|万一|萬一|除非)/u.test(word)
-      || word === '前提' && adjacent(i + 1) && words[i + 1]?.segment.startsWith('是')
+    if (CONDITIONS.has(word) || /^(?:如果|只要|假如|要是|若(?!干)|万一|萬一|除非|前提)/u.test(word)
       || word.endsWith('的') && nextIs(i, '話') || /^[万萬]$/u.test(word) && adjacent(i + 1) && words[i + 1]?.segment.startsWith('一')
         && !numeral.test(words[i - 1]?.segment ?? '')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
     if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
-    if (word === '不然' || word === '要不然') continue; // otherwise, not a negative
+    if (/^要?不然/u.test(word)) { conditions++; continue; } // otherwise (不然就), not a negative
     // An A-not-A (能不能, 方便|不|方便, 通过了没有？) is a question, or a real negative after a split noun (董事会|不会
     // read as 董事|会不会, 许可|不可以) — the segmenter cannot tell which. Decisions and actions rarely quote a
     // question, so every A-not-A is unclear and the item goes to review.
@@ -50,7 +49,8 @@ function comparisonMarks(text: string, quote = false) {
         /^(?:了)?[没沒]有?$/u.test(word) && /^\s*[啊呀呢吗嗎嘛]?\s*[?？]/u.test(after)) { unclear = true; continue; }
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
-    if (word === '不过' && nextIs(i, '关')) { negations++; continue; }
+    // 评审不过。 (fails review) and 不过关 deny; 不过 elsewhere is “but”.
+    if (word === '不过' && (nextIs(i, '关') || /^\s*(?:[。.!！?？;；]|$)/u.test(plain.slice(words[i].index + 2)))) { negations++; continue; }
     // ICU may split a positive lexeme (无|监督, 无人|机). Match only whole,
     // adjacent word segments from the ONE lexicon, never a substring of a word.
     let positiveEnd = -1, lexeme = '';
@@ -68,7 +68,7 @@ function comparisonMarks(text: string, quote = false) {
     .replace(/\b(?:nothing|nobody|neither|unchanged|unfinished)\b/giu, 'not'));
   negations += base.negations + (english.match(/\bunless\b/giu)?.length ?? 0);
   conditions += base.conditions + (english.match(/\b(?:assuming|in\s+case|as\s+long\s+as|only\s+(?:after|when)|subject\s+to|otherwise|(?:provided|providing)\s+that)\b/giu)?.length ?? 0);
-  conditions += english.match(/(?:^|[.!?,])\s*once\s+(?!(?:a|an|every|per|more|again)\b|in\s+a\s+while\b)/giu)?.length ?? 0;
+  conditions += english.match(/\bonce\s+(?!(?:a|an|every|per|more|again|or|on|in|at|for|with|to|from|during|by|daily|weekly|monthly|yet|already|only)\b)(?=[a-z])/giu)?.length ?? 0;
   // Numbers whose reading is open: 方案1：20 (a label or the time 1:20) and a range with a Han unit that does not
   // repeat (5度-10, 30秒-2分钟: a range or a negative bound).
   // A Han word ending in a verb or preposition (为, 是, 低于, 改成, 从, 的) introduces a value: 通道1为-6dB is
@@ -76,14 +76,20 @@ function comparisonMarks(text: string, quote = false) {
   if (/\d：\d/u.test(text.replace(/[０-９]/gu, '0'))) unclear = true;
   // Questions by their surface form, whatever the segmenter made of them: A不A (可行不可行, 回滚不回滚), a clause
   // with 还是 and a negator (发还是不发, 不发还是发), …了没有 at a clause end, and English "or not".
-  if (/(\p{Script=Han}{2})[不没沒]\1/u.test(plain) || /\bor\s+not\b/u.test(plain)
+  // Also A不A with one character before a question mark (可不可靠？, 修好没好？), …没有 at a clause end, 不是吗？,
+  // and English choice and tag questions (or aren't we?, …, didn't they?).
+  const sentences = plain.split(/[。!?！？;；]|\.(?:\s|$)/u);
+  if (/(\p{Script=Han}{2})[不没沒]\1/u.test(plain) || /\bor\s+(?:not|no)\b/u.test(plain)
+    || /(\p{Script=Han})[不没沒]\1[^。!！;；]*[?？]/u.test(plain) || /不是[吗嗎]\s*[?？]/u.test(plain)
+    || /[没沒]有?\s*[啊呀呢吗嗎嘛]?\s*(?:[。.!！?？;；,，]|$)/u.test(plain)
+    || /(?:\bor|,)\s+(?:is|are|was|were|do|does|did|have|has|had|will|would|can|could|should|shall|must)n't\s+[a-z]+\s*\?|(?:\bor|,)\s+won't\s+[a-z]+\s*\?|(?:\bor|,)\s+can't\s+[a-z]+\s*\?/u.test(plain)
     || /了[没沒]有?\s*[啊呀呢吗嗎嘛]?\s*(?:[。.!！?？;；,，]|$)/u.test(plain)
-    || plain.split(/[。!?！？;；,，]/u).some(clause => /还是|還是/u.test(clause) && /[不没沒]/u.test(clause))) unclear = true;
+    || sentences.some(sentence => /还是|還是/u.test(sentence) && /[不没沒]/u.test(sentence))) unclear = true;
   const folded = text.normalize('NFKC').replace(/−/gu, '-');
-  for (const m of folded.matchAll(/\d\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?)-(?=[$£€¥]?\d)/gu)) {
+  for (const m of folded.matchAll(/\d\s?(\p{Script=Han}{1,4}(?:\/[\p{Script=Han}a-z]{1,3})*)-(?=[$£€¥]?\d)/gu)) {
     const rest = folded.slice(m.index + m[0].length);
     if (!/[为為是到至得了在约約于於成从從比按的有]$/u.test(m[1]) &&
-      !rest.match(/^[$£€¥]?[\d,.]+\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?)/u)?.[1].startsWith(m[1])) unclear = true;
+      !rest.match(/^[$£€¥]?[\d,.]+\s?(\p{Script=Han}{1,4}(?:\/[\p{Script=Han}a-z]{1,3})*)/u)?.[1].startsWith(m[1])) unclear = true;
   }
   return { negations, conditions, unclear };
 }
@@ -154,10 +160,11 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     // minus (通道1为-6dB) keeps the sign.
     // Scientific notation is one literal (1e-5); otherwise a dash right after a Latin, Greek or symbol unit is a
     // range (5°c-10°c, 10 mb/s-20 mb/s, 50€-100€, $10 million-$20 million).
-    .replace(/(\d\s?(?!e-\d)[\p{Script=Latin}\p{Script=Greek}°%€$£¥/µ]+(?:\s[a-z/]+){0,4})-(?=[$£€¥]?\d)/gu, '$1 ')
+    .replace(/(\d\s?(?!e-\d)[\p{Script=Latin}\p{Script=Greek}°%€$£¥/µ]+(?:\.[a-z]*)*(?:\/\p{Script=Han}{1,3})*(?:\s[a-z/.]+){0,4})-(?=[$£€¥]?\d)/gu, '$1 ')
+    .replace(/(\d\s?[a-z]*\/\p{Script=Han}{1,3})-(?=[$£€¥]?\d)/gu, '$1 ') // $10/月-$20/月
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ') // covid-19, gpt-4
     // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟, 5 度-10 度).
-    .replace(/(\d+\s?(\p{Script=Han}{1,4}(?:\/\p{Script=Han}{1,2})?))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\s?\2)/gu, '$1 ');
+    .replace(/(\d+\s?(\p{Script=Han}{1,4}(?:\/[\p{Script=Han}a-z]{1,3})*))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\s?\2)/gu, '$1 ');
   const numbers = new Set<string>();
   for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+(?:\.\d+)?e[+-]?\d+|\d+(?:\.\d+){2,}|\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
     const before = plain.slice(0, m.index);
@@ -168,7 +175,8 @@ function numberLiterals(text: string, quoted = false): Set<string> {
       && !/\bplus\s+or\s+minus\s*[$£€¥]?\s*$/u.test(before)) sign = '-';
     if (sign === '+') sign = '';
     // A version (v0.10, v2.1.3-rc1), a date (2026.04.15) or scientific notation (1e-5) is one literal.
-    if (before.endsWith('§')) { numbers.add('v' + m[0] + (/^-?[a-z]+\.?\d+/u.exec(plain.slice(m.index + m[0].length))?.[0] ?? '')); continue; }
+    const tag = /^-[a-z]+(?:[.-]?\d+)?/u.exec(plain.slice(m.index + m[0].length))?.[0] ?? '';
+    if (before.endsWith('§') || tag && /\.\d+\.\d/u.test(m[0] + plain.slice(m.index + m[0].length, m.index + m[0].length + 3))) { numbers.add('v' + m[0] + tag); continue; }
     if (/^\d+(?:\.\d+){2,}$/u.test(m[0])) { numbers.add(m[0]); continue; }
     if (/e/u.test(m[0])) { numbers.add(sign + m[0].replace('e+', 'e')); continue; }
     const [whole, fraction] = m[0].replace(/,/gu, '').split('.');
@@ -180,6 +188,8 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     }
     numbers.add((value === '0' ? '' : sign) + value);
   }
+  // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written.
+  for (const m of plain.matchAll(/(?<![\p{L}\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) if (!/^[e]\d/u.test(m[1])) numbers.add(m[1]);
   if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part.replace(/±/gu, ' plusminus ')))) numbers.add(number);
   return numbers;
 }
@@ -196,6 +206,9 @@ export function contradicts(itemText: string, quotes: readonly string[]): string
   if (Boolean(item.negations) !== negative || quotes.length === 1 && hasHan(itemText) === hasHan(quotes[0]) && item.negations !== sources[0].negations) return reason('negation differs');
   if (sources.some(source => source.conditions > 0) && !item.conditions) return reason('condition omitted');
   const quotedNumbers = new Set(quotes.flatMap(quote => [...numberLiterals(quote, true)]));
-  for (const number of numberLiterals(itemText)) if (!quotedNumbers.has(number)) return reason(`number ${number} is not quoted`);
+  for (const number of numberLiterals(itemText)) {
+    // A label (Q3) is supported by itself or by its number (第3季度).
+    if (!quotedNumbers.has(number) && !quotedNumbers.has(/^[a-z]+(\d.*)$/u.exec(number)?.[1] ?? number)) return reason(`number ${number} is not quoted`);
+  }
   return null;
 }

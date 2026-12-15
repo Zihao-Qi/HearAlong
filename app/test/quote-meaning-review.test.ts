@@ -136,3 +136,24 @@ test('review 11: signed notation, versions, glued conditions, tolerances, questi
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
+
+test('review 12: one-character A不A, tag questions, version tags, mixed slash units, 不然就, 前提条件, once, labels, 不过。', () => {
+  const caught: [string, string][] = [
+    ['This plan is not reliable.', '这个方案可不可靠？'], ['The tests did not pass.', '确认一下测试通过没有。'],
+    ['We will not release on Friday.', '我们周五不发，还是发？'], ['We are not releasing on Friday.', 'We are releasing on Friday, aren\'t we?'],
+    ['We are not releasing on Friday.', 'Are we releasing on Friday or aren\'t we?'], ['We will not release on Friday.', '我们周五发布，不是吗？'],
+    ['Deploy v2.1.3 on Friday.', 'Deploy v2.1.3-beta on Friday.'], ['Deploy 2.1.3-rc2.', 'Deploy 2.1.3-rc1.'],
+    ['The price is -$20/month.', '价格是$10/月-$20/月。'], ['The price is -100 yuan.', '价格是50元/人/月-100元/人/月。'],
+    ['The offset is -10.', 'The meeting is 9 a.m.-10 a.m.'], ['Do not fix this bug today.', '今天必须修好，不然就延期。'],
+    ['We will release on Friday.', '我们周五发布模型，前提条件是测试通过。'], ['We will release on Friday.', '在预算批准的前提下，我们周五发布模型。'],
+    ['We will release on Friday.', 'We will release on Friday once QA signs off.'], ['We will launch in Q3.', 'We will launch in Q2.'],
+    ['This is a P2 bug.', 'This is a P0 bug.'], ['Use TLS1.2.', 'Use TLS1.3.'], ['The tests passed.', '测试不过。'],
+  ];
+  for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  const faithful: [string, string][] = [
+    ['We will ship in Q3.', '我们在第3季度发布。'], ['This is a P0 bug.', 'This is a P0 bug.'],
+    ['The benchmark was run on the forest dataset.', 'We ran the benchmark once on the forest dataset.'],
+    ['We should repeat the experiment.', '不过，我们应该重新做一次完整的实验。'], ['This feature cannot launch on Friday.', '这个功能不能在周五上线。'],
+  ];
+  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});

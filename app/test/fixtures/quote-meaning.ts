@@ -220,11 +220,11 @@ export const limitations = [
   { ...pair('We need to test this hypothesis.', '我们需要认真验证这个假设的有效性。'), review: true, limit: '假设 remains conditional even as a noun' },
   { ...pair('The deadline is 04/15.', 'The deadline for this experiment is April 15.'), review: true, limit: 'month names do not supply digit months' },
   { ...pair('The experimental model overfits.', '我们需要确保这个实验模型不过拟合。'), review: false, limit: 'ICU 不过|拟|合 ambiguity' },
-  { ...pair('We will release on Friday.', 'We will release on Friday once the tests pass.'), review: false, limit: 'mid-sentence once without a comma' },
+  { ...pair('We will release on Friday.', 'We will release on Friday once the tests pass.'), review: true, limit: 'mid-sentence once: now a condition' },
   { ...pair('Keep error > 5 percent.', 'Keep the experimental error < 5 percent.'), review: false, limit: 'comparison relations are not digit membership' },
   { ...pair('We need 1 sample.', 'We need 1 million samples for the next experiment.'), review: false, limit: 'digit scales are not interpreted' },
   { ...pair('We need 5 samples.', '我们这次实验需要5万个新的样本。'), review: false, limit: 'digit scales are not interpreted' },
   { ...pair('We need 50 samples.', 'We need 50k samples for the next experiment.'), review: false, limit: 'digit scales are not interpreted' },
-  { ...pair('We will ship in Q4.', 'We will ship the experimental model in Q3.'), review: false, limit: 'quarters are not digit literals' },
+  { ...pair('We will ship in Q4.', 'We will ship the experimental model in Q3.'), review: true, limit: 'quarter labels: now quoted as written' },
   { ...pair('Tokens cost less than 7.25 coins.', 'The dragon token costs > 7.25 coins today.'), review: false, limit: 'comparison relations are not digit membership' },
 ] satisfies (MeaningPair & { review: boolean; limit: string })[];
