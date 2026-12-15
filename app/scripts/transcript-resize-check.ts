@@ -137,7 +137,8 @@ try {
     assert.ok(Math.abs(y - before.y) <= 2, `folding moved the top line from ${before.y} to ${y} px`);
     b = await box();
     assert.ok(Math.round(b.width) === 12 && Math.round(b.x + b.width) === 1280, `the folded bar is ${b.width} px wide at x ${b.x}`);
-    assert.equal(await divider.getAttribute('aria-expanded'), 'false');
+    assert.equal(await divider.getAttribute('aria-valuetext'), 'Board folded');
+    assert.equal(await divider.getAttribute('aria-valuemin'), '0');
     await page.reload(); await page.locator('.para').first().waitFor();
     assert.ok(await folded(), 'a reload did not keep the pane folded');
     b = await box();
@@ -149,6 +150,15 @@ try {
     b = await box();
     await press(b.x + 6, b.y + 40, 1280 - 520); // dragging the bar opens the pane at the pointer
     assert.ok(!(await folded()) && Math.abs(await width() - 512) <= 2, `dragging the bar opened the pane at ${await width()} px, expected about 512`);
+    const chosen = await width();
+    b = await box(); // a slow drag to the edge passes through the narrowest width; opening again restores the chosen one
+    await page.mouse.move(b.x + 4, b.y + 40); await page.mouse.down(); await page.mouse.move(1279, b.y + 40, { steps: 60 }); await page.mouse.up();
+    assert.ok(await folded(), 'a slow drag to the edge did not fold the pane');
+    await divider.focus(); await page.keyboard.press('ArrowLeft');
+    assert.ok(!(await folded()) && Math.abs(await width() - chosen) <= 1, `after a slow fold the pane opened at ${await width()} px, not ${chosen}`);
+    b = await box(); // a press that moves only vertically past the slop is a drag, not a click
+    await page.mouse.move(b.x + 4, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 4, b.y + b.height / 2 + 30, { steps: 4 }); await page.mouse.up();
+    assert.ok(!(await folded()), 'a vertical drag on the grip folded the pane');
     await divider.focus(); await page.keyboard.press(' ');
     assert.ok(await folded(), 'Space did not fold the pane');
     await page.setViewportSize({ width: 700, height: 860 }); await page.evaluate(nextFrame);

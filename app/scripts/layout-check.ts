@@ -152,7 +152,7 @@ try {
     check(await folded(), 'a click on the grip did not fold the pane');
     await page.reload(); await page.locator('.para').first().waitFor();
     check(await folded(), 'reload did not keep the pane folded');
-    check((await handle.getAttribute('aria-expanded')) === 'false', 'folded divider is not aria-expanded=false');
+    check((await handle.getAttribute('aria-valuetext')) === 'Board folded', 'folded divider does not say Board folded');
     const edge = (await handle.boundingBox())!;
     await page.mouse.move(edge.x + 6, edge.y + edge.height / 2); await page.mouse.down();
     await page.mouse.move(1440 - 520, edge.y + edge.height / 2, { steps: 8 }); await page.mouse.up();

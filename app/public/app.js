@@ -210,6 +210,7 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
     if (action === 'lookUp' && actionsView.web !== true) return;
     if (action === 'other') { $('selection-other').hidden = false; $('selection-prompt').focus(); return; }
     await startAction(action, menuSelection);
+    if (layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
   });
 }
 $('selection-other').onsubmit = guarded(async event => {
@@ -217,6 +218,7 @@ $('selection-other').onsubmit = guarded(async event => {
   if (!menuSelection) return;
   await startAction('other', menuSelection, $('selection-prompt').value);
   $('selection-prompt').value = '';
+  if (layoutView.folded && !layoutView.compact) openPane('board');
 });
 
 
@@ -721,22 +723,28 @@ function syncPaneTools() {
 /** Opens the board or notes in whichever layout is active. */
 function openPane(tab, jumping = false) {
   if (layoutView.compact) { showCompactTab(tab, jumping); return; }
-  if (layoutView.folded) setFolded(false);
-  showTab(tab);
+  if (layoutView.folded) setFolded(false, true, tab, !jumping); else showTab(tab);
 }
 /** Fold or open the right pane (wide layout). The width is kept, so opening restores it. */
-function setFolded(folded, save = true) {
-  layoutView.folded = folded;
+function setFolded(folded, save = true, tab = notesView.tab, restore = true) {
   if (save) store.set('pane-folded', folded ? '1' : '0');
+  if (folded === layoutView.folded) return;
+  if (folded) {
+    saveScroll(); // display:none drops the pane's scroll position
+    closeNotesMenu(); plansView?.closeMenu(); $('memory-popover').hidden = true;
+    if ($('board-pane').contains(document.activeElement)) $('divider').focus(); // focus never falls to the page
+  }
+  layoutView.folded = folded;
   markFolded();
-  if (!folded) showTab(notesView.tab); // re-runs what a visible board does (badge, scroll)
+  if (folded) return;
+  showTab(tab); // what a pane coming on screen does (badge, refresh), for the tab it opens on
+  if (restore) restoreScroll();
 }
 function markFolded() {
   const folded = layoutView.folded;
   document.body.classList.toggle('pane-folded', folded);
   const divider = $('divider');
   divider.title = folded ? 'Click to open · drag to resize' : 'Drag to resize · click the grip to fold';
-  divider.setAttribute('aria-expanded', String(!folded));
   clampBoard();
 }
 /** The shown board width: the user's width, clamped so neither pane is ever below its minimum. */
@@ -746,7 +754,7 @@ function clampBoard() {
   const shown = Math.round(Math.min(max, Math.max(BOARD_MIN, layoutView.boardWidth)));
   $('layout').style.setProperty('--board-width', `${shown}px`);
   const divider = $('divider');
-  divider.setAttribute('aria-valuemin', String(BOARD_MIN));
+  divider.setAttribute('aria-valuemin', String(layoutView.folded ? 0 : BOARD_MIN));
   divider.setAttribute('aria-valuemax', String(max));
   divider.setAttribute('aria-valuenow', String(layoutView.folded ? 0 : shown));
   divider.setAttribute('aria-valuetext', layoutView.folded ? 'Board folded' : `Board ${shown} pixels wide`);
@@ -867,16 +875,20 @@ function setBoardWidth(width, save = true) {
   /** Whether a point is on the short grip in the middle of the divider. */
   const onGrip = event => { const r = divider.getBoundingClientRect(); return Math.abs(event.clientY - (r.top + r.height / 2)) <= GRIP_HALF; };
   divider.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag) return; // one pointer at a time
     closeSelectionMenu();
+    divider.classList.remove('on-grip');
     divider.setPointerCapture(event.pointerId);
-    drag = { x: event.clientX, width: clampBoard().shown, moved: false, grip: onGrip(event), wasFolded: layoutView.folded };
+    // restore: the width to keep if the drag ends folded (the drag passes through narrower widths on its way).
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, width: clampBoard().shown, restore: layoutView.boardWidth,
+      moved: false, grip: onGrip(event), wasFolded: layoutView.folded };
     document.body.classList.add('resizing');
     event.preventDefault();
   });
   divider.addEventListener('pointermove', event => {
     if (!drag) { divider.classList.toggle('on-grip', !layoutView.folded && onGrip(event)); return; }
-    if (!drag.moved && Math.abs(event.clientX - drag.x) < DRAG_SLOP) return;
+    if (event.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_SLOP) return;
     drag.moved = true;
     // Folded, the pane grows from the right edge; open, it follows the pointer from where the drag began.
     const width = drag.wasFolded ? $('layout').getBoundingClientRect().right - event.clientX - DIVIDER : drag.width + (drag.x - event.clientX);
@@ -886,15 +898,19 @@ function setBoardWidth(width, save = true) {
   });
   divider.addEventListener('pointerleave', () => divider.classList.remove('on-grip'));
   const end = event => {
-    if (!drag) return;
-    const { moved, grip, wasFolded } = drag;
+    if (!drag || event.pointerId !== drag.id) return;
+    const { moved, grip, wasFolded, restore } = drag;
     drag = null;
     document.body.classList.remove('resizing');
     if (divider.hasPointerCapture?.(event.pointerId)) divider.releasePointerCapture(event.pointerId);
-    if (event.type !== 'pointerup' && !moved) return;
+    if (event.type !== 'pointerup') { // cancelled: back to how it was
+      if (moved) { layoutView.boardWidth = restore; setFolded(wasFolded, false); clampBoard(); }
+      return;
+    }
     if (!moved) { if (wasFolded) setFolded(false); else if (grip) setFolded(true); return; }
-    setFolded(layoutView.folded); // a drag that folded or opened the pane is kept
-    if (!layoutView.folded) store.set('board-width', String(layoutView.boardWidth));
+    if (layoutView.folded) { layoutView.boardWidth = restore; store.set('pane-folded', '1'); return; } // opens at the earlier width
+    if (wasFolded) store.set('pane-folded', '0');
+    store.set('board-width', String(layoutView.boardWidth));
   };
   divider.addEventListener('pointerup', end);
   divider.addEventListener('pointercancel', end);
@@ -2121,7 +2137,7 @@ async function refreshBoard() {
 /** Opens the Board (the compact Board tab too) at a card. */
 function revealCard(owner, cardId) {
   closePanel();
-  const switched = layoutView.compact ? layoutView.tab !== 'board' : notesView.tab !== 'board';
+  const switched = layoutView.compact ? layoutView.tab !== 'board' : notesView.tab !== 'board' || layoutView.folded;
   openPane('board', true);
   const node = $('board-cards').querySelector(`[data-card="${CSS.escape(cardId)}"]`);
   if (!node) { log('That card is dismissed; use "Show dismissed" to see it.', true); return; }
@@ -5082,7 +5098,7 @@ try {
       meetingId: () => meetingId,
       meetingTitle: () => status?.meetings.find(m => m.id === meetingId)?.title ?? '',
       showLine: (owner, segmentId) => scrollToSegment(owner, segmentId),
-      visible: () => notesView.tab === 'plans' && (!layoutView.compact || layoutView.tab === 'plans'),
+      visible: () => notesView.tab === 'plans' && (layoutView.compact ? layoutView.tab === 'plans' : !layoutView.folded),
       noteCounts: () => notesView.owner === meetingId && notesView.data?.notes ? {
         questions: notesView.data.notes.notes.openQuestions.length, actions: notesView.data.notes.notes.actions.length,
       } : null,
