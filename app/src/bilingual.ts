@@ -13,26 +13,20 @@ const spelling = (word: Word) => word.text.toLowerCase().replace(/[^a-z0-9]/g, '
 function englishSpan(original: SpeechToken[], candidates: SpeechToken[]): SpeechToken[] {
   const first = original[0], last = original.at(-1)!;
   const negation = (t: SpeechToken) => /\b(?:not|no|never)\b|n['’]t\b/i.test(t.text);
-  // Small timing differences are normal. Only apply the stricter cutoff to an
-  // article crossing the boundary, not a substantive word such as “interface”.
-  const article = (t: SpeechToken) => /^(?:a|an|the)$/.test(spelling(t));
+  // Keep the Mandarin reading of an agreed loanword. Neither pass may erase a negation.
+  if (original.length === 1 && candidates.some(t => spelling(t) === spelling(first))
+    && candidates.some(negation) === original.some(negation)) return original;
+  // Restore the original left-edge filter. On the right, timing drift alone
+  // must not discard a substantive word such as “interface”.
   const weakEdge = (t: SpeechToken, anchor: Word) => (score(t) < 0.45
-    || (score(t) < 0.6 && article(t) && (t.t0Ms < first.t0Ms || t.t1Ms > last.t1Ms)))
+    || (score(t) < 0.6 && (t.t0Ms < first.t0Ms || (t.t1Ms > last.t1Ms && /^(?:a|an|the)$/.test(spelling(t))))))
     && !negation(t) && spelling(t) !== spelling(anchor);
   while (candidates.length && weakEdge(candidates[0], first)) candidates.shift();
   while (candidates.length && weakEdge(candidates.at(-1)!, last)) candidates.pop();
   if (!candidates.length || candidates.reduce((n, t) => n + score(t), 0) < candidates.length * 0.55) return original;
-  // An adjacent Mandarin particle can sound like an article on either side of
-  // an agreed loanword. Never collapse a longer phrase on a partial match.
-  const head = candidates[0], tail = candidates.at(-1)!;
-  if (original.length === 1) {
-    const agrees = (t: SpeechToken) => spelling(t) === spelling(first) && negation(t) === negation(first);
-    if (candidates.length === 1 && agrees(head)) return original;
-    if (candidates.length === 2 && ((head.t0Ms < first.t0Ms && article(head) && agrees(tail))
-      || (tail.t1Ms > last.t1Ms && article(tail) && agrees(head)))) return original;
-  }
   // Do not replace a long phrase with a fragment, or silently alter numeric literals.
   const digits = (words: Word[]) => words.map(w => w.text).join('').replace(/\D/g, '');
+  const tail = candidates.at(-1)!;
   if ((original.some(negation) && !candidates.some(negation))
     || digits(original) !== digits(candidates) || candidates[0].t0Ms > first.t0Ms + 600
     || (tail.t1Ms < last.t1Ms - 600 && tail.t1Ms < last.t0Ms && spelling(tail) !== spelling(last))) return original;

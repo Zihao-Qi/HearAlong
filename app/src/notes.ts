@@ -408,7 +408,9 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
       const ownerLines = modelCited.flatMap(s => [s.text, s.originalText]);
       const checked = quoteTexts.map(quote => {
         let storedQuote = quote;
-        const parts = quote.split(hasHan(quote) ? /…{1,2}|\.{3}/ : /…|\.{3}/).map(p => p.trim());
+        // An ellipsis immediately before a closing quote/bracket ends that sentence;
+        // other Han ellipses still mark an omitted span (including the doubled …… form).
+        const parts = quote.split(hasHan(quote) ? /(?<!…)…{1,2}(?![…”’）」』】])|\.{3}/ : /…|\.{3}/).map(p => p.trim());
         const elided = parts.length > 1;
         const pieces = parts.map(tokens), count = words(pieces.flat());
         const usable = count >= 5 && count <= 25 && quote.length <= 400
@@ -422,7 +424,8 @@ export function validateNotes(raw: unknown, snapshot: Snapshot, cards: NotesCard
         let matched = direct ?? located, ambiguous = !matched && locations.length > 1;
         let joined = false;
         if (usable && !elided && !matched) {
-          const sentences = quote.split(/(?<=[.?!])\s+|(?<=[。？！])\s*/u), sentencePieces = sentences.map(tokens);
+          // Split after the entire Chinese sentence ending, not inside ！！ or before its closing quote.
+          const sentences = quote.split(/(?<=[.?!])\s+|(?<=[。？！…][”’）」』】]*)(?![。？！…”’）」』】])\s*/u), sentencePieces = sentences.map(tokens);
           if (substantialParts(sentences, sentencePieces)) {
             const sentenceMatch = quoteMatcher(sentencePieces, true);
             const sentenceDirect = citedQuote(modelCited, sentenceMatch);

@@ -136,6 +136,32 @@ test('elisions use weighted words for Han and mixed pieces, retaining the Englis
   assert.equal(check(['Keep the painted lanterns on the rack'], 'Keep the painted lanterns … the rack').notes.decisions.length, 0);
 });
 
+test('joined Mandarin sentences keep closing quotes, brackets and repeated end marks', () => {
+  for (const [open, close] of ['“”', '‘’', '（）', '「」', '『』', '【】']) for (const mark of ['。', '！！', '？！', '……']) {
+    const first = `他说${open}我们周五完成实验${mark}${close}`, last = '下周一正式发布模型。';
+    const { notes } = check([`${first}中途先整理数据。${last}`], first + last);
+    assert.equal(notes.decisions[0]?.quoteCheck, 'joined', first);
+    assert.equal(notes.decisions[0]?.quote, `${first} … ${last}`, first);
+    assert.equal(check([`${first}我们不会发布。${last}`], first + last).notes.decisions.length, 0);
+  }
+  const first = '他说我们周五完成实验', last = '下周一正式发布模型。';
+  assert.equal(check([`${first}马上${last}`], `${first}……${last}`).notes.decisions[0]?.quoteCheck, 'elided');
+});
+
+test('common positive Mandarin words are not negations, but nearby actual negations remain protected', () => {
+  const first = '我们决定在这个', last = '节点发布这个改进之后的模型';
+  for (const phrase of ['非常重要的', '特别重要的', '识别模型的', '区别明显的', '分别讨论的', '别人提出的', '未来规划的', '特別重要的', '識別模型的', '區別明顯的', '分別討論的', '別人提出的', '未來規劃的']) {
+    assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions[0]?.quoteCheck, 'elided', phrase);
+    assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), true, phrase);
+    assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), [], phrase);
+  }
+  for (const phrase of ['不', '没', '别', '未完成', '并非', '並非', '并非常规', '不特别', '没识别', '未来不发布']) {
+    assert.equal(check([first + phrase + last], `${first}…${last}`).notes.decisions.length, 0, phrase);
+    assert.equal(assignsTo(`${phrase}，Lin will send the budget.`, 'Lin'), false, phrase);
+    assert.deepEqual(lostMarks(`${phrase}我们发布模型`, '我们发布模型'), ['<negation>'], phrase);
+  }
+});
+
 test('joined Mandarin sentences preserve the visible gap and reject unsafe omissions', () => {
   for (const mark of ['。', '？', '！']) {
     const a = `我们决定周五完成实验${mark}`, b = '下周一正式发布模型。';

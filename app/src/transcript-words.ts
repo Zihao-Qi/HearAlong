@@ -22,11 +22,14 @@ export function tokens(text: string): string[] {
   return lexicalTokens(hasHan(text) ? (text.match(units) ?? []).join(' ') : text);
 }
 
+// These positive words contain a character also used for negation. Do not erase a preceding 不/没 or 并非.
+const positiveWords = /(?<![并並])非常|特[别別]|[识識][别別]|[区區][别別]|分[别別]|[别別]人|未[来來]/gu;
+
 /** Conservative checks shared by owners, elided quotes and memory. Quote tokens may have spaces between Han characters. */
 export function mandarinMarks(text: string) {
   const compact = text.replace(/\s+/g, '');
   return {
-    negation: /[不没沒无無未别別]|(?<!除)非/u.test(compact),
+    negation: /[不没沒无無未别別]|(?<!除)非/u.test(compact.replace(positiveWords, ' ')),
     condition: /如果|除非|假如|若|要是|只要|[万萬]一|否[则則]|的[话話]|一旦|只有|假[设設]|前提/u.test(compact),
   };
 }

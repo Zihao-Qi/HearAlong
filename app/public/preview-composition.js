@@ -7,8 +7,8 @@ export function wordText(words) {
   const text = words.map(w => w.text).join(' ');
   // Curly quotes also occur in English, where spaces around a quotation are significant.
   if (!cjk.test(text)) return text;
-  return text.replace(/(?<=\p{Script=Han}) (?=[\p{Script=Han}“‘(])|(?<=[”’)]) (?=\p{Script=Han})/gu, '')
-    .replace(/(?<=[，。！？；：、“‘(《》（）「」『』【】]) | (?=[，。！？；：、”’)《》（）「」『』【】])/gu, '');
+  return text.replace(/(?<=\p{Script=Han}) (?=[\p{Script=Han}“‘(…—·])|(?<=[”’)…—·]) (?=\p{Script=Han})/gu, '')
+    .replace(/(?<=[，。！？；：、…—·“‘(《》（）「」『』【】]) | (?=[，。！？；：、…—·”’)《》（）「」『』【】])/gu, '');
 }
 
 /** Keep Latin subwords together. Apple times each Han character or phrase separately,
@@ -22,12 +22,14 @@ export function timedWords(tokens, startMs = 0) {
     for (const part of token.text.match(/\s+|\S+/g) ?? []) {
       if (/^\s+$/.test(part)) { if (words.length) words.at(-1).complete = true; continue; }
       let word = words.at(-1);
-      // Mixed windows can cut after a Latin label or number too. Keep the next
-      // opening mark or sign on its own side without splitting English-only subwords.
-      const opening = mixed && /^(?:[“‘(《（「『【]|[+−±-](?=\d|$))/u.test(part);
-      if (!word || word.complete || /^\p{Script=Han}/u.test(part)
-        || (opening && /[\p{L}\p{N}，。！？；：、》）」』】”’)]$/u.test(word.text))
-        || (mixed && /[\p{Script=Han}，。！？；：、》）」』】”’)]$/u.test(word.text) && /^[\p{L}\p{N}]/u.test(part))) {
+      // ASCII signs/brackets continue Latin runs (GPT-4, foo(x)), even in a
+      // mixed window. CJK opening marks and Han boundaries own separate times.
+      const afterCjk = word && (/(?:[\p{Script=Han}，。！？；：、》）」』】]|\p{Script=Han}[”’)])$/u.test(word.text)
+        || (mixed && /[…—·]$/u.test(word.text)));
+      const opening = /^[“‘(《（「『【+−±-]/u.test(part);
+      const cjkMark = mixed && /^[“‘《（「『【·…—]/u.test(part);
+      if (!word || word.complete || /^\p{Script=Han}/u.test(part) || cjkMark
+        || (afterCjk && (opening || /^[\p{L}\p{N}]/u.test(part)))) {
         word = { text: '', startMs: startMs + token.t0Ms, endMs: startMs + token.t1Ms, complete: false };
         words.push(word);
       }
