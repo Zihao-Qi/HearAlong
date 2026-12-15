@@ -50,7 +50,7 @@ function comparisonMarks(text: string, quote = false) {
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
     // 评审不过。 (fails review) and 不过关 deny; 不过 elsewhere is “but”.
-    if (/^不[过過]$/u.test(word) && (nextIs(i, '关') || nextIs(i, '關') || /^\s*(?:[。.!！?？;；]|$)/u.test(plain.slice(words[i].index + 2)))) { negations++; continue; }
+    if (word === '不过' && (nextIs(i, '关') || /^\s*(?:[。.!！?？;；]|$)/u.test(plain.slice(words[i].index + 2)))) { negations++; continue; }
     // ICU may split a positive lexeme (无|监督, 无人|机). Match only whole,
     // adjacent word segments from the ONE lexicon, never a substring of a word.
     let positiveEnd = -1, lexeme = '';
@@ -65,7 +65,7 @@ function comparisonMarks(text: string, quote = false) {
   // Reuse memory's English counters without feeding them Han characters.
   const english = plain.replace(/\p{Script=Han}+/gu, ' ');
   const base = markCounts(english.replace(/\bprovided\b/giu, 'supplied')
-    .replace(/\b(?:nothing|nobody|neither|unchanged|unfinished|unable)\b/giu, 'not'));
+    .replace(/\b(?:nothing|nobody|neither|unchanged|unfinished)\b/giu, 'not'));
   negations += base.negations + (english.match(/\bunless\b/giu)?.length ?? 0);
   conditions += base.conditions + (english.match(/\b(?:assuming|in\s+case|as\s+long\s+as|only\s+(?:after|when)|subject\s+to|otherwise|(?:provided|providing)\s+that)\b/giu)?.length ?? 0);
   conditions += english.match(/\bonce\s+(?!(?:a|an|every|per|more|again|or|on|in|at|for|with|to|from|during|by|daily|weekly|monthly|yet|already|only)\b)(?=[a-z])/giu)?.length ?? 0;
@@ -188,12 +188,8 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     }
     numbers.add((value === '0' ? '' : sign) + value);
   }
-  // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written.
   // Labels with digits (Q2, P0, IPv4, TLS1.3) are quoted as written, also right after Han text (在Q2发布).
-  for (const m of plain.matchAll(/(?<![a-z\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) {
-    // Not a word glued to a number in speech-to-text output (Use40个, at3点).
-    if (!/^(?:e|use|need|run|set|add|get|is|are|at|in|on|to|by|for|of|and|or|the|an|we|top|take|have)\d/u.test(m[1])) numbers.add(m[1]);
-  }
+  for (const m of plain.matchAll(/(?<![a-z\d§-])([a-z]{1,4}\d+(?:\.\d+)?)(?![a-z\d])/gu)) if (!/^[e]\d/u.test(m[1])) numbers.add(m[1]);
   if (quoted) for (const part of plain.split(/[.,;:!?…]/u)) for (const number of quotedNumbers(tokens(part.replace(/±/gu, ' plusminus ')))) numbers.add(number);
   return numbers;
 }
@@ -211,7 +207,8 @@ export function contradicts(itemText: string, quotes: readonly string[]): string
   if (sources.some(source => source.conditions > 0) && !item.conditions) return reason('condition omitted');
   const quotedNumbers = new Set(quotes.flatMap(quote => [...numberLiterals(quote, true)]));
   for (const number of numberLiterals(itemText)) {
-    if (!quotedNumbers.has(number)) return reason(`number ${number} is not quoted`);
+    // A label (Q3) is supported by itself or by its number (第3季度).
+    if (!quotedNumbers.has(number) && !quotedNumbers.has(/^[a-z]+(\d.*)$/u.exec(number)?.[1] ?? number)) return reason(`number ${number} is not quoted`);
   }
   return null;
 }

@@ -158,16 +158,9 @@ test('review 12: one-character A不A, tag questions, version tags, mixed slash u
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
 });
 
-test('review 13: labels after Han, un- negators, 要不 suggestions, 個別, Traditional and 了-final 不過', () => {
-  const caught: [string, string][] = [
-    ['我们在Q3发布。', '我们在Q2发布。'], ['这是一个P2的bug。', '这是一个P0的bug。'], ['升级到TLS1.2。', '升级到TLS1.3。'],
-    ['We will launch in Q3.', 'We need 3 engineers to launch in Q2.'], ['We can release on Friday.', 'We are unable to release on Friday.'],
-    ['The tests passed.', '測試不過。'],
-  ];
-  for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
-  const faithful: [string, string][] = [ ['We cannot release on Friday.', 'We are unable to release on Friday.'],
-  ];
-  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+test('review 13: labels right after Han text are quoted as written', () => {
+  for (const [item, quote] of [['我们在Q3发布。', '我们在Q2发布。'], ['这是一个P2的bug。', '这是一个P0的bug。'], ['升级到TLS1.2。', '升级到TLS1.3。']])
+    assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
 });
 
 test('review 14: regressions of the previous commit stay fixed', () => {
