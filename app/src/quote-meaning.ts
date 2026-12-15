@@ -25,7 +25,7 @@ function comparisonMarks(text: string, quote = false) {
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
     if (!hasHan(word)) continue;
-    if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是')) conditions++;
+    if (CONDITIONS.has(word) || word === '前提' && nextIs(i, '是') || word === '的' && nextIs(i, '話')) conditions++;
     // Only a sentence boundary ends 只有…才, not its normal intervening comma.
     if (word === '只有' && words.slice(i + 1).some(next => /^才/u.test(next.segment)
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
@@ -65,13 +65,13 @@ function comparisonMarks(text: string, quote = false) {
   // Numbers whose reading is open: 方案1：20 (a label or the time 1:20) and a range with a Han unit that does not
   // repeat (5度-10, 30秒-2分钟: a range or a negative bound).
   // A Han word ending in a verb or preposition (为, 是, 低于, 改成, 从, 的) introduces a value: 通道1为-6dB is
-  // negative. Each range is judged on its own, after full-width digits and dashes are folded.
-  const folded = text.replace(/[０-９]/gu, d => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/[－−]/gu, '-');
-  if (/\d：\d/u.test(folded)) unclear = true;
-  for (const m of folded.matchAll(/\d(\p{Script=Han}{1,3})-(?=[$£€¥]?\d)/gu)) {
+  // negative. Each range is judged on its own, after full-width forms are folded (as numberLiterals folds them).
+  if (/\d：\d/u.test(text.replace(/[０-９]/gu, '0'))) unclear = true;
+  const folded = text.normalize('NFKC').replace(/−/gu, '-');
+  for (const m of folded.matchAll(/\d(\p{Script=Han}{1,4})-(?=[$£€¥]?\d)/gu)) {
     const rest = folded.slice(m.index + m[0].length);
     if (!/[为為是到至得了在约約于於成从從比按的有]$/u.test(m[1]) &&
-      !rest.match(/^[$£€¥]?[\d,.]+(\p{Script=Han}{1,3})/u)?.[1].startsWith(m[1])) unclear = true;
+      !rest.match(/^[$£€¥]?[\d,.]+(\p{Script=Han}{1,4})/u)?.[1].startsWith(m[1])) unclear = true;
   }
   return { negations, conditions, unclear };
 }
@@ -136,12 +136,14 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     .toLowerCase().replace(/−/gu, '-') // Only a minus, not prose en/em dashes.
     // A range after % or a Latin unit written against the number (5%-10%, 5s-10s, $10k-$20k). A Han clause before a
     // minus (通道1为-6dB) keeps the sign.
-    .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}))-(?=[$£€¥]?\d)/gu, '$1 ')
+    .replace(/(\d+(?:\.\d+)?(?:%|[a-z°µμ/]{1,6}))-(?=[$£€¥]?\d)/gu, '$1 ') // 5°c-10°c, 10mb/s-20mb/s, 10μs-20μs
     // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟).
-    .replace(/(\d+(\p{Script=Han}{1,3}))-(?=[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
+    .replace(/(\d+(\p{Script=Han}{1,4}))-(?=[$£€¥]?[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
   const numbers = new Set<string>();
-  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
+  for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+(?:\.\d+){2,}|\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {
+    // A date or version (2026.04.15, 2.1.3) is one literal.
+    if (/^\d+(?:\.\d+){2,}$/u.test(m[0])) { numbers.add(m[0]); continue; }
     const [whole, fraction] = m[0].replace(/,/gu, '').split('.');
     const decimals = fraction?.replace(/0+$/u, '');
     let value = (whole || '0').replace(/^0+(?=\d)/u, '') + (decimals ? `.${decimals}` : '');

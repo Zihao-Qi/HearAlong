@@ -78,3 +78,18 @@ test('every A-not-A question goes to review: faithful paraphrases of questions',
   assert.match(contradicts('This license can be used commercially.', ['为什么这个许可不可以商用？']) ?? '', /reads two ways/);
   assert.match(contradicts('This line works.', ['为什么这行不行？']) ?? '', /reads two ways/);
 });
+
+test('review 9: currency in Han ranges, classifier units, symbol units, 的話, dotted dates', () => {
+  const caught: [string, string][] = [
+    ['The budget is -10 yuan.', '预算5元-¥10元。'], ['The cost is -10 yuan.', '费用5元-￥10左右。'],
+    ['Delivery takes -5 workdays.', '交付需要3个工作日-5个工作日。'], ['The temperature is -10°C.', 'The temperature is 5°C-10°C.'],
+    ['The temperature is -10 degrees.', '温度在5℃-10℃之间。'], ['Throughput is -20 MB/s.', 'Throughput is 10MB/s-20MB/s.'],
+    ['We will release this model.', '測試通過的話我們就發布這個模型。'], ['The deadline is 2026.04.20.', 'The deadline is 2026.04.15.'],
+  ];
+  for (const [item, quote] of caught) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
+  const faithful: [string, string][] = [
+    ['The temperature is 5°C to 10°C.', 'The temperature is 5°C-10°C.'], ['Delivery takes 3 to 5 workdays.', '交付需要3个工作日-5个工作日。'],
+    ['The deadline is 2026.04.15.', '截止日期是2026.04.15。'], ['The budget is 5 to 10 yuan.', '预算5元-¥10元。'],
+  ];
+  for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});
