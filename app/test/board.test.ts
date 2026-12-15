@@ -304,6 +304,26 @@ for (const rejection of ['citation', 'quote', 'contradiction'] as const) test(`a
   assert.deepEqual(saved.gaps, []);
 });
 
+test('a manual retry that is rejected again stays skipped, adds no gap and does not rescan on its own', async t => {
+  const lines = ['We will not release the model before Friday.'];
+  const f = await fixture(lines);
+  const bad = { type: 'claim', text: lines[0], quote: lines[0], cites: ['S99'], confidence: 'medium', materials: false, nonProject: false };
+  let calls = 0;
+  const boards = new Boards({ store: f.store, directory: f.directory, clock: Date.now, actions: null,
+    glossaryFor: async () => null, hasMaterials: () => false, ask: async () => { calls++; return answer([bad]); } });
+  t.after(async () => { await f.close(); });
+  const [first] = f.segments();
+  await boards.requestScan(f.meeting.id);
+  await boards.scanAll(f.meeting.id);
+  await boards.close(); // waits for the admitted manual scan
+  const saved = await boards.load(f.meeting.id);
+  assert.equal(calls, 2);
+  assert.deepEqual(saved.skipped, { [first.id]: first.revision });
+  assert.deepEqual(saved.covered, {});
+  assert.deepEqual(saved.gaps ?? [], []);
+  assert.equal(await boards.hasBacklog(f.meeting.id), false);
+});
+
 test('partially kept and entirely merged responses cover their windows normally', async t => {
   const f = await fixture(['Keep the painted lanterns on the lower workshop rack.']);
   const [first] = f.segments();
