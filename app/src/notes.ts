@@ -235,8 +235,9 @@ export function assignsTo(text: string, name: string): boolean {
   const part = (t: string, i: number) => t === '-' ? i > 0 && i < who.length - 1 && who[i - 1] !== '-' : /^\p{L}[\p{L}'.]*$/u.test(t);
   if (!who.length || !who.every(part)) return false;
   // "and so on" is filler, not "so (that)": "And so on, Vela will carry the spare lamps" assigns to Vela.
-  // An ASCII comma or semicolon touching Han separates words (好的,when标签到了 → 好的 when 标签到了).
-  const spaced = scriptSpaced(text).replace(/(?<=\p{Script=Han})[,;:]|[,;:](?=\p{Script=Han})/gu, ' ');
+  // An ASCII comma, semicolon or full stop touching Han separates words (好的,when标签到了 → 好的 when 标签到了).
+  // An ASCII mark glued between words separates them too (测试完.when…, OK,when ready…; not 1,000 or v2.0).
+  const spaced = scriptSpaced(text).replace(/(?<=\p{Script=Han})[,;:.]|[,;:.](?=\p{Script=Han})|(?<=\p{L}),(?=\p{L})/gu, ' ');
   const line = ` ${lexicalTokens(spaced).join(' ')} `.replace(/ (?:and )?so on /g, ' ');
   // Conditions and negations anywhere in the sentence, on fully split words (先看下,if通过 → … if 通 过).
   const split = ` ${tokens(text).join(' ')} `;
@@ -250,21 +251,24 @@ export function assignsTo(text: string, name: string): boolean {
   // organizer Rumi will arrange the crates…", "When the labels arrive, Vela will…"); after the modal they are the task ("Rumi will check whether the lids fit…").
   return Boolean(match) && !match![1] && !/ (whether|when|once|after|before) /.test(line.slice(0, match!.index! + 1));
 }
-/** Split after 。？！； (and after . ! ? ; followed by a space) outside quotes and brackets, unless a comma or closing mark
- * follows: inside 如果他说“行！”那…, 如果老板说“OK. Fine.”，… or （太好了！）下周… a split would drop the leading 如果, but
- * 没问题。Lin will… and "OK. Lin will…" are two sentences. A ’ between two letters is an apostrophe (Lin’s), not a quote. */
+/** Split after 。？！； outside quotes and brackets, unless a comma or closing mark follows: inside 如果他说“行！”那…
+ * or （太好了！）下周… a split would drop the leading 如果, but 没问题。Lin will… is two sentences. English . ! ? ; followed
+ * by a space also split, but never inside Chinese quotes or brackets (如果老板说“OK. Fine.”，Lin will… keeps its 如果).
+ * ‘ ’ are counted apart: a ’ with no open ‘ is an apostrophe (Lin’s, reviewers’), and ‘ before a digit too (‘90s). */
 function chineseSentences(line: string): string[] {
-  const open = '“‘（「『【《(', close = '”’）」』】》)';
+  const open = '“（「『【《(', close = '”）」』】》)', wideOpen = '“（「『【《', wideClose = '”）」』】》';
   const out: string[] = [];
-  let depth = 0, ascii = false, from = 0;
+  let depth = 0, wide = 0, single = 0, ascii = false, from = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
+    const rest = line.slice(i + 1);
     if (c === '"') ascii = !ascii;
-    else if ('‘’'.includes(c) && /\p{L}/u.test(line[i - 1] ?? '') && /\p{L}/u.test(line[i + 1] ?? '')) continue;
-    else if (open.includes(c)) depth++;
-    else if (close.includes(c)) depth = Math.max(0, depth - 1);
-    else if (('。？！；'.includes(c) || '.!?;'.includes(c) && /^\s/u.test(line.slice(i + 1))) && !depth && !ascii
-      && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(line.slice(i + 1))) {
+    else if (c === '‘') { if (!/^\d/u.test(rest)) single++; }
+    else if (c === '’') { if (single) single--; }
+    else if (open.includes(c)) { depth++; if (wideOpen.includes(c)) wide++; }
+    else if (close.includes(c)) { depth = Math.max(0, depth - 1); if (wideClose.includes(c)) wide = Math.max(0, wide - 1); }
+    else if ('。？！；'.includes(c) ? !depth && !single && !ascii && !/^\s*[，、,；;”’）」』】》)"。？！…]/u.test(rest)
+      : '.!?;'.includes(c) && /^\s/u.test(rest) && !wide && !single) {
       out.push(line.slice(from, i + 1)); from = i + 1;
     }
   }

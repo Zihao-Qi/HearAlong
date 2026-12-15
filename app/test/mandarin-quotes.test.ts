@@ -323,3 +323,15 @@ test('English sentence marks and apostrophes inside Chinese quotes do not split 
   assert.equal(owner('OK. Lin will send the budget.')?.owner, 'Lin', 'control: an English sentence end outside quotes');
   assert.equal(owner('Lin’s draft is ready. Lin will send the budget.')?.owner, 'Lin', 'control: an apostrophe outside quotes');
 });
+
+test('owner sentences: single quotes and apostrophes are counted apart, English splits only outside Chinese quotes', () => {
+  const owner = (line: string) => validateNotes({ actions: [{ text: 'Send the budget', owner: 'Lin', ownerQuote: 'Lin will send the budget.', cites: ['S1'], quote: 'Lin will send the budget.' }] }, fixture([line]).snapshot).notes.actions[0]?.owner ?? null;
+  for (const line of ['如果他说‘行。好的。’，Lin will send the budget.', '如果他说“审稿人写‘行！’现在再看。算了。”，Lin will send the budget.',
+    '如果审稿人说‘OK. Fine.’，Lin will send the budget.', '如果老板说“the reviewers’ draft is fine. Go ahead.”，Lin will send the budget.',
+    '如果老板说“v2’s draft is fine. Go ahead.”，Lin will send the budget.']) assert.equal(owner(line), null, line);
+  for (const line of ['测试完.when标签到了 Lin will send the budget.', 'OK,when ready, Lin will send the budget.']) assert.equal(assignsTo(line, 'Lin'), false, line);
+  for (const line of ['他说：‘没问题’然后走了。Lin will send the budget.', '‘不要发’他说完就走了。Lin will send the budget.', 'We won\'t use the ‘90s method. Lin will send the budget.',
+    'We did not order the 12" rack. Lin will send the budget.', 'We will not ship it (draft. Lin will send the budget.', 'We will not wait. "Lin will send the budget."'])
+    assert.equal(owner(line), 'Lin', line);
+  assert.equal(assignsTo('We need 1,000 lanterns. Lin will send the budget.'.split('. ')[1], 'Lin'), true);
+});
