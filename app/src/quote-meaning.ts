@@ -9,7 +9,6 @@ const POSITIVE = new Set('不同 不断 不斷 不少 不过 不過 不得不 �
 const POSITIVE_LENGTH = Math.max(...[...POSITIVE].map(word => word.length));
 const QUESTIONS = new Set('能不能 会不会 會不會 是不是 要不要 有没有 有沒有 可不可以 行不行 好不好 对不对 對不對'.split(' '));
 const CONDITIONS = new Set('如果 除非 假如 若 要是 只要 万一 萬一 否则 否則 不然 要不然 的话 的話 一旦 假设 假設 前提是'.split(' '));
-const SUBJECT = /^(?:[我你您他她它咱][们們]?|大家|那|这|這|也|还|還|都|到底|究竟|现在|現在|今天|明天|昨天|后天|後天|今晚|明早|下午|上午|晚上|早上|(?:周|週|星期|礼拜|禮拜)[一二三四五六日天末])$/u;
 const numeral = /^[\d零一二三四五六七八九十百千万萬亿億两兩]+$/u;
 function comparisonMarks(text: string, quote = false) {
   let plain = text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ`]/gu, "'");
@@ -22,11 +21,6 @@ function comparisonMarks(text: string, quote = false) {
   const words = [...segmenter.segment(plain)].filter(s => s.isWordLike);
   const adjacent = (i: number) => i > 0 && i < words.length && !plain.slice(words[i - 1].index + words[i - 1].segment.length, words[i].index).trim();
   const nextIs = (i: number, next: string) => words[i + 1]?.segment === next && adjacent(i + 1);
-  // A direct question: a question mark ends the clause (a decimal point or file name does not end it).
-  const question = (i: number) => /^(?:[^。!?！？;；.]|\.(?=\S))*[?？]/u.test(plain.slice(words[i].index + words[i].segment.length));
-  // A noun may end in the A-not-A's first character (董事会|不会 read as 董事|会不会, 产能, 命令行, 配对). That can
-  // only happen for 会/能/行/对, and not after a pronoun, adverb or time word (你会不会, 周五能不能).
-  const glued = (i: number) => adjacent(i) && /^[会會能行对對]/u.test(words[i].segment) && !SUBJECT.test(words[i - 1].segment);
   let negations = 0, conditions = 0;
   for (let i = 0; i < words.length; i++) {
     const word = words[i].segment;
@@ -37,19 +31,16 @@ function comparisonMarks(text: string, quote = false) {
       && !/[。!?;！？；]|\.(?:\s|$)/u.test(plain.slice(words[i].index, next.index)))) conditions++;
     if (word === '除非') { negations++; continue; } // unless = if…not
     if (word === '不然' || word === '要不然') continue; // otherwise, not a negative
-    // A-not-A asks only in a direct question with no glued noun before it. Inside a statement (确认能不能…) or
-    // after a possible noun split (董事|会不会), it is either a question or a real negative: unclear.
+    // An A-not-A (能不能, 方便|不|方便, 通过了没有？) is a question, or a real negative after a split noun (董事会|不会
+    // read as 董事|会不会, 许可|不可以) — the segmenter cannot tell which. Decisions and actions rarely quote a
+    // question, so every A-not-A is unclear and the item goes to review.
     {
       const previous = words[i - 1]?.segment;
       const repeated = adjacent(i) && !numeral.test(previous) && /^[不没沒]/u.test(word) && (
         word.length > 1 && word.slice(1).startsWith(previous) ||
         word.length === 1 && adjacent(i + 1) && words[i + 1].segment.startsWith(previous));
-      if (QUESTIONS.has(word) || repeated) {
-        if (!question(i) || QUESTIONS.has(word) && glued(i)) unclear = true;
-        continue;
-      }
-      // 通过了没有？ / 做完没？ ask; they do not deny.
-      if (/^(?:了)?[没沒]有?$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) continue;
+      if (QUESTIONS.has(word) || repeated ||
+        /^(?:了)?[没沒]有?$/u.test(word) && /^\s*[?？]/u.test(plain.slice(words[i].index + word.length))) { unclear = true; continue; }
     }
     // Retain the existing narrow ICU 不过|关 boundary repair.
     if (word === '不过' && nextIs(i, '关')) { negations++; continue; }
@@ -73,13 +64,14 @@ function comparisonMarks(text: string, quote = false) {
   conditions += english.match(/(?:^|[.!?,])\s*once\s+(?!(?:a|an|every|per|more|again)\b|in\s+a\s+while\b)/giu)?.length ?? 0;
   // Numbers whose reading is open: 方案1：20 (a label or the time 1:20) and a range with a Han unit that does not
   // repeat (5度-10, 30秒-2分钟: a range or a negative bound).
-  // A Han word ending in a verb (为, 是, 设为, 到) introduces a value: 通道1为-6dB is negative. Each range is judged
-  // on its own, after full-width digits and dashes are folded.
+  // A Han word ending in a verb or preposition (为, 是, 低于, 改成, 从, 的) introduces a value: 通道1为-6dB is
+  // negative. Each range is judged on its own, after full-width digits and dashes are folded.
   const folded = text.replace(/[０-９]/gu, d => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/[－−]/gu, '-');
   if (/\d：\d/u.test(folded)) unclear = true;
-  for (const m of folded.matchAll(/\d(\p{Script=Han}{1,2})-(?=\d)/gu)) {
+  for (const m of folded.matchAll(/\d(\p{Script=Han}{1,3})-(?=[$£€¥]?\d)/gu)) {
     const rest = folded.slice(m.index + m[0].length);
-    if (!/[为為是到至得了在约約]$/u.test(m[1]) && !rest.match(/^[\d,.]+(\p{Script=Han}{1,2})/u)?.[1].startsWith(m[1])) unclear = true;
+    if (!/[为為是到至得了在约約于於成从從比按的有]$/u.test(m[1]) &&
+      !rest.match(/^[$£€¥]?[\d,.]+(\p{Script=Han}{1,3})/u)?.[1].startsWith(m[1])) unclear = true;
   }
   return { negations, conditions, unclear };
 }
@@ -146,7 +138,7 @@ function numberLiterals(text: string, quoted = false): Set<string> {
     // minus (通道1为-6dB) keeps the sign.
     .replace(/(\d+(?:\.\d+)?(?:%|[a-z]{1,3}))-(?=[$£€¥]?\d)/gu, '$1 ')
     // A Han unit is a range only when it repeats after the upper bound (3点-4点, 3分钟-5分钟).
-    .replace(/(\d+(\p{Script=Han}{1,2}))-(?=[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
+    .replace(/(\d+(\p{Script=Han}{1,3}))-(?=[\d,]+(?:\.\d+)?\2)/gu, '$1 ')
     .replace(/(\p{Script=Latin}{2,})-(?=\d)/gu, '$1 ');
   const numbers = new Set<string>();
   for (const m of plain.matchAll(/(?<![\p{Script=Latin}\p{N}.])(?:\d+:\d{1,2}(?!\d|\.\d)|\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/gu)) {

@@ -32,7 +32,7 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
   const faithful: [string, string][] = [
     ['Set group 1 temperature to -5 degrees.', '第1组温度设为-5度。'], ['The error rate is 5% to 10%.', 'The error rate is 5%-10% during this experiment.'],
    
-    ['Did the tests pass?', '测试通过没？'],
+   
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
   // Two readings go to review: a full-width colon (time or label), an A-not-A inside a statement or after a
@@ -43,7 +43,7 @@ test('review 4: signs, 只有…才X, capital No., colons, ratios and questions'
     ['Do not use option 2 for the test.', 'Use option No. 2 for the test.'], ['The temperature is -10 degrees.', '温度在5度-10左右。'],
   ];
   for (const [item, quote] of twoReadings) assert.match(contradicts(item, [quote]) ?? '', /reads two ways/, `${item} ⇐ ${quote}`);
-  assert.equal(contradicts('Can we release v2.0 on Friday?', ['周五能不能发布v2.0版本？']), null);
+  assert.match(contradicts('Can we release v2.0 on Friday?', ['周五能不能发布v2.0版本？']) ?? '', /reads two ways/);
   assert.match(contradicts('We will release this model.', ['只有測試通過才會發布這個模型。']) ?? '', /condition/);
   assert.equal(contradicts('The budget is 1,000 to 2,000 yuan.', ['预算1,000元-2,000元。']), null);
 });
@@ -57,9 +57,24 @@ test('review 7: noun splits before a question mark, mixed ranges, full-width for
   ];
   for (const [item, quote] of twoReadings) assert.ok(contradicts(item, [quote]), `${item} ⇐ ${quote}`);
   const faithful: [string, string][] = [
-    ['Are you sure?', '你是不是确定了？'], ['Can I merge this PR?', '我能不能合并这个PR？'], ['Is today the deadline?', '今天是不是截止日期？'],
-    ['Will you join tomorrow\'s meeting?', '你会不会参加明天的会？'], ['Can we release on Friday?', '周五能不能发布？'],
     ['Channel 1 is -6 dB.', '通道1为-6dB。'], ['Q1 is -5%.', 'Q1是-5%。'],
   ];
   for (const [item, quote] of faithful) assert.equal(contradicts(item, [quote]), null, `${item} ⇐ ${quote}`);
+});
+
+test('every A-not-A question goes to review: faithful paraphrases of questions', () => {
+  const questions = [
+    ['Can we release on Friday?', '我们能不能在周五发布这个实验模型？'],
+    ['Are there labelled samples?', '这里有没有已经标注好的实验样本？'],
+    ['Is this the latest model?', '这个是不是我们最新的实验模型？'],
+    ['Do we need to retrain?', '我们要不要重新训练这个实验模型？'],
+    ['Will we release on Friday?', '我们会不会在周五发布这个实验模型？'],
+    ['Can we publish this model?', '我们可不可以发布这个新的实验模型？'],
+    ['Have you tested this dataset?', '你测没测过这个实验的数据集？'],
+    ['Is Friday convenient for a meeting?', '周五方便不方便一起开会讨论？'],
+  ];
+  for (const q of questions) assert.match(contradicts(q[0], q.slice(1)) ?? '', /reads two ways/, q.join(' ⇐ '));
+  assert.match(contradicts('Are you sure?', ['你是不是确定了？']) ?? '', /reads two ways/);
+  assert.match(contradicts('This license can be used commercially.', ['为什么这个许可不可以商用？']) ?? '', /reads two ways/);
+  assert.match(contradicts('This line works.', ['为什么这行不行？']) ?? '', /reads two ways/);
 });
