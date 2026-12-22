@@ -128,6 +128,7 @@ export class LiveCapture {
       try { await this.echo?.close(); }
       finally {
         this.closed = true;
+        await this.sweeping; // already over unless the flush failed
         await Promise.allSettled([...this.sources.values()].map(s => s.chain));
       }
     }

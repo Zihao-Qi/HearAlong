@@ -88,10 +88,11 @@ for (const ask of ['run', 'busy'] as const) test(`a memory update whose failure 
   await proposals.close();
 });
 
-test('an answer or a plan run that breaks outside its own error handling ends as failed, not as running', async t => {
+// An abort reason is a plain string, not an Error.
+for (const thrown of [new Error('fictional read failure'), 'fictional read failure']) test(`an answer or a plan run that breaks outside its own error handling (${typeof thrown}) ends as failed, not as running`, async t => {
   t.mock.method(console, 'warn', () => {});
   const directory = await scratch(t), options = { directory, clock: Date.now, cooldowns: new Cooldowns() }, ended: string[] = [];
-  const broken = <T extends object>(jobs: T): T => { Object.assign(jobs, { async run() { throw new Error('fictional read failure'); } }); return jobs; };
+  const broken = <T extends object>(jobs: T): T => { Object.assign(jobs, { async run() { throw thrown; } }); return jobs; };
   const explorations = broken(new Explorations({ ...options, onEnd: job => { ended.push(job.state); } }));
   const plan = await explorations.submit('m1', { kind: 'plan', work: async () => 'unused' });
   const actions = broken(new ActionJobs({ ...options, store: null as never, runner: null, glossaryFor: async () => null, rootsFor: () => [] }));
@@ -116,11 +117,11 @@ test('transcription waits for the block under way after its recognizer failed to
 
 for (const step of ['flush', 'list', 'close'] as const) test(`live capture waits for its saves and stops its echo workers when its ${step} step fails`, async t => {
   const store = new MeetingStore(await scratch(t)); t.after(() => store.close());
-  const live = new LiveCapture(store, { echo: null }), save = later();
+  const live = new LiveCapture(store, { echo: null }), save = later(), sweep = later(80);
   const fail = (at: string) => { if (at === step) throw new Error(`fictional ${at} failure`); };
   let closed = 0;
-  Object.assign(live, { echo: { async flush() { fail('flush'); }, async close() { closed++; fail('close'); } }, sources: new Map([['mic:x', { chain: save.done }]]) });
+  Object.assign(live, { echo: { async flush() { fail('flush'); }, async close() { closed++; fail('close'); } }, sources: new Map([['mic:x', { chain: save.done }]]), sweeping: sweep.done });
   t.mock.method(store, 'heldSources', () => { fail('list'); return []; });
   await assert.rejects(live.close(), new RegExp(`fictional ${step} failure`));
-  assert.deepEqual([closed, save.ended], [1, true]);
+  assert.deepEqual([closed, save.ended, sweep.ended], [1, true, true]);
 });

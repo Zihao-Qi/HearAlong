@@ -16,7 +16,7 @@ import { isPdf, pageAt, pdfQuoteSpan, quoteReadings, type PdfRoot, type PdfText 
 import { speakerPrefix } from './speakers.ts';
 import { Cooldowns, RATE_LIMIT, toolErrors } from './quota.ts';
 import { actionOutcomes, recordQuoteChecks } from './quote-metrics.ts';
-import { settleAll } from './settle.ts';
+import { errorText, settleAll } from './settle.ts';
 import { allowedPath, readRoots } from '../pi-extensions/read-scope.ts';
 
 export type ActionKind = 'explain' | 'answer' | 'compute' | 'findSource' | 'lookUp' | 'other';
@@ -815,9 +815,9 @@ export class ActionJobs {
       job.startedAt = this.options.clock();
       slot.done = this.run(job, controller).finally(() => { this.running.delete(id); this.dispatch(); });
       slot.done.catch(error => { // never the end of the server, nor a job that seems to run on
-        console.warn(`Action: ${(error as Error).message}`);
+        console.warn(`Action: ${errorText(error)}`);
         if (job.state !== 'running') return;
-        Object.assign(job, { state: 'failed', finishedAt: this.options.clock(), error: (error as Error).message.slice(0, 500) });
+        Object.assign(job, { state: 'failed', finishedAt: this.options.clock(), error: errorText(error).slice(0, 500) });
         this.persist(job).catch(() => {});
       });
     }

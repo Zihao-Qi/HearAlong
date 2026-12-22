@@ -18,7 +18,7 @@ import { notesOutcomes, recordQuoteChecks } from './quote-metrics.ts';
 import { hasHan, lexicalTokens, mandarinMarks, scriptSpaced, tokens, words } from './transcript-words.ts';
 import { contradicts } from './quote-meaning.ts';
 import { emptyPartDiagnostics, partDiagnosticEvent, type NotesDiagnostics } from './notes-diagnostics.ts';
-import { settleAll } from './settle.ts';
+import { errorText, settleAll } from './settle.ts';
 export { tokens };
 
 /** `source` and `speaker` are set only in a labelled (online) meeting; `speaker` is "Me"/"Them", frozen when the snapshot is taken. */
@@ -950,7 +950,7 @@ export class NotesJobs {
         release();
       }
     })();
-    job.done.catch(error => console.warn(`Notes: ${(error as Error).message}`)); // never the end of the server
+    job.done.catch(error => console.warn(`Notes: ${errorText(error)}`)); // never the end of the server
     await ready;
   }
   async status(meetingId: string) {

@@ -8,7 +8,7 @@ export { lostMarks };
 import { extractJson } from './pi-task.ts';
 import { RATE_LIMIT, type Cooldowns } from './quota.ts';
 import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item, type ItemType, type Memory, type Source, type Status } from './memory.ts';
-import { settleAll } from './settle.ts';
+import { errorText, settleAll } from './settle.ts';
 
 /**
  * Changes from a meeting (docs/design/M6-memory.md §4). One model call proposes, for every note, `new`, `same as` (raised
@@ -348,7 +348,7 @@ export class Proposals {
       }
     })();
     // Without this, a failure that could not be saved either (a full disk) would end the whole server, also while recording.
-    slot.done.catch(error => { this.unsaved.add(id); console.warn(`Memory update: ${(error as Error).message}`); });
+    slot.done.catch(error => { this.unsaved.add(id); console.warn(`Memory update: ${errorText(error)}`); });
     await ready;
     return { run: id };
   }

@@ -10,6 +10,7 @@ import { runPiTask, toolResultOf, type PiTaskError, type PiTaskOptions, type PiT
 import { inLocalPiJob } from './local-pi-lane.ts';
 import { endGroup, endRecorded, type ProcessRecord } from '../pi-extensions/process-groups.ts';
 import { RATE_LIMIT, clockTime, modelQuotaMessage, modelRateLimit, webRateLimited, type Cooldowns } from './quota.ts';
+import { errorText } from './settle.ts';
 
 export type ExplorationKind = 'plan' | 'explore';
 /**
@@ -419,9 +420,9 @@ export class Explorations {
       Object.assign(job, { state: 'running', startedAt: this.options.clock() });
       active.done = this.run(job, work, active).finally(() => { this.active = null; this.work.delete(id); this.pump(); });
       active.done.catch(error => { // never the end of the server, nor a run that seems to go on
-        console.warn(`Exploration: ${(error as Error).message}`);
+        console.warn(`Exploration: ${errorText(error)}`);
         if (job.state !== 'running') return;
-        Object.assign(job, { state: 'failed', worker: null, workers: [], finishedAt: this.options.clock(), error: (error as Error).message.slice(0, 500) });
+        Object.assign(job, { state: 'failed', worker: null, workers: [], finishedAt: this.options.clock(), error: errorText(error).slice(0, 500) });
         this.persist(job).catch(() => {});
         if (!this.closing) this.ended(job);
       });

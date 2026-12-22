@@ -56,7 +56,7 @@ import { Cooldowns } from './quota.ts';
 import { Explorations, recoverExplorations } from './explorations.ts';
 import { AutoPlanning, PlanTodos, PlanVersions } from './plans/index.ts';
 import { PlanJobs, planModel } from './plans/jobs.ts';
-import { settleAll } from './settle.ts';
+import { errorText, settleAll } from './settle.ts';
 import { endLeftoverProcesses } from '../pi-extensions/process-groups.ts';
 
 type Quick = { ask(prompt: string): Promise<{ text: string }>; close?(): Promise<void> };
@@ -87,7 +87,7 @@ async function runSteps(name: string, steps: (() => unknown)[]): Promise<unknown
   const failures: unknown[] = [];
   for (const step of steps) {
     try { await step(); }
-    catch (error) { failures.push(error); console.warn(`${name}: ${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { failures.push(error); console.warn(`${name}: ${errorText(error)}`); }
   }
   return failures;
 }
