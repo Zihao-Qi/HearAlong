@@ -101,8 +101,8 @@ export class JobManager {
   async close() {
     this.stopped = true;
     if (this.retryTimer) { this.clearTimer(this.retryTimer); this.retryTimer = undefined; }
-    await this.recognizer.close();
-    await this.drained;
+    try { await this.recognizer.close(); }
+    finally { await this.drained; }
     // A running record intentionally remains recoverable; reopen requeues it.
   }
 }

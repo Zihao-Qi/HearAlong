@@ -56,6 +56,7 @@ import { Cooldowns } from './quota.ts';
 import { Explorations, recoverExplorations } from './explorations.ts';
 import { AutoPlanning, PlanTodos, PlanVersions } from './plans/index.ts';
 import { PlanJobs, planModel } from './plans/jobs.ts';
+import { settleAll } from './settle.ts';
 import { endLeftoverProcesses } from '../pi-extensions/process-groups.ts';
 
 type Quick = { ask(prompt: string): Promise<{ text: string }>; close?(): Promise<void> };
@@ -1786,7 +1787,7 @@ export async function startServer(options: {
       closing = true;
       clearInterval(appCaptureSweep);
       // Local scans/corrections waiting behind another job must defer before shutdown waits for their callers.
-      const localRpcClosing = ai.mode() === 'local' ? Promise.all([quick instanceof ModelRpc ? quick.close() : undefined, gate?.close()]) : undefined;
+      const localRpcClosing = ai.mode() === 'local' ? settleAll([quick instanceof ModelRpc ? quick.close() : undefined, gate?.close()]) : undefined;
       localRpcClosing?.catch(() => {}); // Observe now; propagate below after the Board's callers have stopped.
       if (localRpcClosing) { if (correctionLoop) clearInterval(correctionLoop); clearInterval(boardLoop); }
       keys.seal(); // A key request still arriving is refused; the keys leave the Pi environment once admitted ones have finished.

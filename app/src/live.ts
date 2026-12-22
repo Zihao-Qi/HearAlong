@@ -117,15 +117,18 @@ export class LiveCapture {
     await this.echo?.flush(); // Stop reference waits and drain latency BEFORE queued seals wait for results.
     await this.sweeping;
     await Promise.allSettled([...this.sources.values()].map(s => s.chain));
-    for (const { meetingId, source } of this.store.heldSources()) {
-      let state: SourceState;
-      try { state = this.state(meetingId, source); } catch { continue; }
-      await this.run(state, () => this.sealIfDue(state, source, true)).catch(error => this.options.log?.(`Sealing held audio at close failed: ${(error as Error).message}`));
+    try {
+      for (const { meetingId, source } of this.store.heldSources()) {
+        let state: SourceState;
+        try { state = this.state(meetingId, source); } catch { continue; }
+        await this.run(state, () => this.sealIfDue(state, source, true)).catch(error => this.options.log?.(`Sealing held audio at close failed: ${(error as Error).message}`));
+      }
+    } finally { // the echo workers stop even when the held audio cannot be listed
+      for (const s of this.sources.values()) s.ended = true;
+      await this.echo?.close();
+      this.closed = true;
+      await Promise.allSettled([...this.sources.values()].map(s => s.chain));
     }
-    for (const s of this.sources.values()) s.ended = true;
-    await this.echo?.close();
-    this.closed = true;
-    await Promise.allSettled([...this.sources.values()].map(s => s.chain));
   }
 
   /** Saves a frame (before it is acknowledged), feeds its draft, and seals a window when enough is held. */

@@ -583,7 +583,7 @@ export class Explorations {
       void this.persist(job).catch(() => {});
     }
     this.queue = [];
-    if (this.active) { this.active.controller.abort('quit'); await this.active.done; }
-    await Promise.allSettled([...this.writes.values()]);
+    try { if (this.active) { this.active.controller.abort('quit'); await this.active.done; } }
+    finally { await Promise.allSettled([...this.writes.values()]); }
   }
 }

@@ -41,7 +41,7 @@ test('a shutdown step that fails does not skip the ones after it, and close stil
     });
   };
   const fail = (name: string, prototype: { close(): unknown }) => watch(name, prototype, `fictional ${name} failure`);
-  // The first and one in the middle fail, one of them throws at once, and one starts long before its own step.
+  // Several fail along the way: one started long before its own step, and one that throws at once.
   fail('ai', AiSetup.prototype); fail('explorations', Explorations.prototype); fail('boards', Boards.prototype);
   t.mock.method(AudioRetention.prototype, 'observe', () => { throw new Error('fictional full disk'); });
   watch('capture', LiveCapture.prototype); watch('actions', ActionJobs.prototype); watch('jobs', JobManager.prototype);
