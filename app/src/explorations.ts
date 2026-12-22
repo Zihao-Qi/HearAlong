@@ -418,7 +418,13 @@ export class Explorations {
       this.active = active;
       Object.assign(job, { state: 'running', startedAt: this.options.clock() });
       active.done = this.run(job, work, active).finally(() => { this.active = null; this.work.delete(id); this.pump(); });
-      active.done.catch(error => console.warn(`Exploration: ${(error as Error).message}`)); // never the end of the server
+      active.done.catch(error => { // never the end of the server, nor a run that seems to go on
+        console.warn(`Exploration: ${(error as Error).message}`);
+        if (job.state !== 'running') return;
+        Object.assign(job, { state: 'failed', worker: null, workers: [], finishedAt: this.options.clock(), error: (error as Error).message.slice(0, 500) });
+        this.persist(job).catch(() => {});
+        if (!this.closing) this.ended(job);
+      });
       return;
     }
     if (this.queue.length) {

@@ -814,7 +814,12 @@ export class ActionJobs {
       job.state = 'running';
       job.startedAt = this.options.clock();
       slot.done = this.run(job, controller).finally(() => { this.running.delete(id); this.dispatch(); });
-      slot.done.catch(error => console.warn(`Action: ${(error as Error).message}`)); // never the end of the server
+      slot.done.catch(error => { // never the end of the server, nor a job that seems to run on
+        console.warn(`Action: ${(error as Error).message}`);
+        if (job.state !== 'running') return;
+        Object.assign(job, { state: 'failed', finishedAt: this.options.clock(), error: (error as Error).message.slice(0, 500) });
+        this.persist(job).catch(() => {});
+      });
     }
     const paused = Math.min(...this.queue.map(id => this.paused(this.jobs.get(id)!.action) ?? Infinity));
     if (Number.isFinite(paused) && this.queue.length && !this.wake) {

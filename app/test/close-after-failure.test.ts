@@ -58,7 +58,7 @@ test('explorations, answers, notes and memory updates wait for their other work 
   await check('memory', { running: running(update), briefBusy: new Map([['p', brief.done]]) }, [update, brief]);
 });
 
-test('a memory update whose failure cannot be saved either does not end the server', async t => {
+for (const ask of ['run', 'busy'] as const) test(`a memory update whose failure cannot be saved either does not end the server, and ends at the next ${ask} question`, async t => {
   const warnings: string[] = [], unhandled: unknown[] = [];
   t.mock.method(console, 'warn', (message: string) => { warnings.push(message); });
   const store = new MeetingStore(await scratch(t)); t.after(() => store.close());
@@ -77,7 +77,32 @@ test('a memory update whose failure cannot be saved either does not end the serv
   await sleep(20); // Node reports an unhandled rejection after the current turn.
   assert.deepEqual(unhandled, []);
   assert.ok(warnings.includes('Memory update: fictional full disk'), warnings.join('\n'));
+  const state = () => (store.db.prepare('SELECT state FROM memory_runs').get() as { state: string }).state;
+  proposals[ask]('m');
+  assert.equal(state(), 'running', 'nothing can be written yet');
+  store.db.exec('DROP TRIGGER full');
+  store.db.exec('BEGIN'); proposals[ask]('m'); store.db.exec('ROLLBACK'); // a deletion that fails after asking
+  assert.equal(state(), 'running');
+  proposals[ask]('m'); // the page asks `run`; a deletion asks `busy` first
+  assert.equal(state(), 'failed', 'once the disk has room, it can be tried again, and its meeting deleted, without a restart');
   await proposals.close();
+});
+
+test('an answer or a plan run that breaks outside its own error handling ends as failed, not as running', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const directory = await scratch(t), options = { directory, clock: Date.now, cooldowns: new Cooldowns() }, ended: string[] = [];
+  const broken = <T extends object>(jobs: T): T => { Object.assign(jobs, { async run() { throw new Error('fictional read failure'); } }); return jobs; };
+  const explorations = broken(new Explorations({ ...options, onEnd: job => { ended.push(job.state); } }));
+  const plan = await explorations.submit('m1', { kind: 'plan', work: async () => 'unused' });
+  const actions = broken(new ActionJobs({ ...options, store: null as never, runner: null, glossaryFor: async () => null, rootsFor: () => [] }));
+  const job = { id: 'a1', meetingId: 'm1', action: 'explain', state: 'queued', createdAt: 1, error: null as string | null, context: { roots: [] } };
+  Object.assign(actions, { jobs: new Map([[job.id, job]]), queue: [job.id] });
+  (actions as unknown as { dispatch(): void }).dispatch();
+  await sleep(20);
+  assert.deepEqual([explorations.get(plan.id)!.state, explorations.get(plan.id)!.error, ended], ['failed', 'fictional read failure', ['failed']]);
+  assert.deepEqual([job.state, job.error], ['failed', 'fictional read failure']);
+  assert.deepEqual([explorations.busy('m1'), actions.busy('m1')], [false, false]);
+  await explorations.close(); await actions.close();
 });
 
 test('transcription waits for the block under way after its recognizer failed to close', async t => {

@@ -229,6 +229,8 @@ export class Proposals {
   private briefTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; meetingId: string | null }>();
   private briefControllers = new Set<AbortController>();
   private briefBusy = new Map<string, Promise<void>>();
+  /** Runs that ended while their row could not be written (a full disk): it still says 'running'. */
+  private unsaved = new Set<string>();
   constructor(store: MeetingStore, memory: Memory, options: Proposals['options']) {
     this.store = store; this.memory = memory; this.options = options;
     store.registerDeletionGuard('memory run', id => this.busy(id));
@@ -252,7 +254,16 @@ export class Proposals {
     if (this.running.has(meetingId) || this.running.size >= 2) { this.requested.add(meetingId); return Promise.resolve(null); }
     return this.start(meetingId);
   }
-  busy(meetingId: string) { return this.running.has(meetingId) || this.requested.has(meetingId); }
+  busy(meetingId: string) { this.saveEnded(); return this.running.has(meetingId) || this.requested.has(meetingId); }
+  /** Tried again whenever someone asks about a run, so that it can be started again and its meeting deleted without a restart. */
+  private saveEnded() {
+    for (const id of this.unsaved) {
+      try {
+        this.finish(id, 'failed', 'This update ended, but its result could not be saved.', null);
+        if (!this.store.db.isTransaction) this.unsaved.delete(id); // a deletion asks within its transaction, which may be rolled back
+      } catch { return; } // still not writable
+    }
+  }
 
   private drain() {
     if (this.closing) return;
@@ -337,7 +348,7 @@ export class Proposals {
       }
     })();
     // Without this, a failure that could not be saved either (a full disk) would end the whole server, also while recording.
-    slot.done.catch(error => console.warn(`Memory update: ${(error as Error).message}`));
+    slot.done.catch(error => { this.unsaved.add(id); console.warn(`Memory update: ${(error as Error).message}`); });
     await ready;
     return { run: id };
   }
@@ -656,6 +667,7 @@ export class Proposals {
   pendingForCapture(project: string, capture: string) { return this.list(project).filter(p => p.capture === capture).length; }
   /** The meeting's latest run for a project (a meeting moved to another project has not been read for it yet). */
   run(meetingId: string, project: string | null = this.options.projectOf(meetingId)): ProposalRunState | null {
+    this.saveEnded();
     const row = this.store.db.prepare('SELECT * FROM memory_runs WHERE meetingId=? AND project=? ORDER BY startedAt DESC, rowid DESC LIMIT 1').get(meetingId, project) as Record<string, unknown> | undefined;
     return row ? { id: String(row.id), project: String(row.project), meetingId: String(row.meetingId), notesVersion: row.notesVersion === null ? null : Number(row.notesVersion), state: row.state as ProposalRunState['state'], startedAt: Number(row.startedAt),
       finishedAt: row.finishedAt === null ? null : Number(row.finishedAt), error: (row.error as string | null) ?? null, summary: row.summary ? JSON.parse(String(row.summary)) : null } : null;
