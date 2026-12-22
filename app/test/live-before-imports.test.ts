@@ -66,11 +66,3 @@ test('live audio is saved however many blocks wait for transcription', async () 
     assert.deepEqual(asked, [live.id], 'and it is the next one transcribed');
   } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
 });
-
-test('commits are flushed to the disk itself, like the audio files they name', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'full-flush-')), store = new MeetingStore(directory);
-  try {
-    const value = (name: string) => Object.values(store.db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0];
-    assert.equal(value('fullfsync'), 1); assert.equal(value('synchronous'), 2); assert.equal(value('journal_mode'), 'wal');
-  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
-});

@@ -398,14 +398,14 @@ test('CLI refuses an IPv6 listener on the configured port', async () => {
   } finally { await new Promise<void>(resolve => listener.close(() => resolve())); await f.close(); }
 });
 
-test('CLI refuses an occupied configured port, a live server.lock, and a SQLite writer', async () => {
+test('CLI refuses an occupied configured port, a live server.lock, and a SQLite writer', async t => {
   const f = await setup(), listener = createServer();
   try {
     await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve));
     const port = (listener.address() as { port: number }).port;
     const occupied = await cli(['--data', f.directory, f.meeting.id, '--yes'], { PORT: String(port) });
     assert.notEqual(occupied.code, 0); assert.match(occupied.text, /port .*in use or unavailable/);
-    const holder = await lockHolder(f.directory); assert.equal(holder.held, true, holder.line);
+    const holder = await lockHolder(f.directory); t.after(() => holder.kill()); assert.equal(holder.held, true, holder.line);
     const locked = await cli(['--data', f.directory, f.meeting.id, '--yes']); assert.notEqual(locked.code, 0); assert.match(locked.text, new RegExp(`data folder is in use by process ${holder.pid}`));
     await holder.kill();
     f.store.db.exec('BEGIN IMMEDIATE');

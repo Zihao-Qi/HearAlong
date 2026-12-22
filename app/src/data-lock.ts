@@ -30,7 +30,8 @@ export function lockDataDirectory(directory: string): () => void {
     if ((error as NodeJS.ErrnoException).code === 'EAGAIN') throw new DataFolderInUse(writtenPid(path));
     throw error;
   }
-  if (!fstatSync(fd).isFile()) { closeSync(fd); throw new Error(`Not a regular data file: ${DATA_LOCK}`); }
+  try { if (!fstatSync(fd).isFile()) throw new Error(`Not a regular data file: ${DATA_LOCK}`); }
+  catch (error) { closeSync(fd); throw error; }
   // The pid only names the owner in a message, so a full disk must not stop the app from opening.
   try { ftruncateSync(fd); writeSync(fd, String(process.pid), 0); } catch { /* the lock is held all the same */ }
   let held = true;

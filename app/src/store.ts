@@ -531,10 +531,13 @@ export class MeetingStore {
     });
   }
   /** Manual retry starts a fresh bounded budget, unlike an automatic retry. */
-  retryChunk(id: string) {
+  /** All of a meeting's failed blocks in one commit. */
+  retryFailed(meetingId: string) {
     this.transaction(() => {
-      this.setStatus(id, 'queued');
-      this.db.prepare('UPDATE chunks SET attempts=0, retryAt=NULL WHERE id=?').run(id);
+      for (const { id } of this.db.prepare("SELECT id FROM chunks WHERE meetingId=? AND status='failed'").all(meetingId) as { id: string }[]) {
+        this.setStatus(id, 'queued');
+        this.db.prepare('UPDATE chunks SET attempts=0, retryAt=NULL WHERE id=?').run(id);
+      }
     });
   }
   setStatus(id: string, status: Chunk['status'], text = '', error: string | null = null, metrics: unknown = null) {
@@ -551,12 +554,14 @@ export class MeetingStore {
   assertAudioAvailable(meetingId: string) {
     if (this.meeting(meetingId).audioRemovedAt !== null) throw Object.assign(new Error('Audio removed; transcription cannot be retried.'), { status: 409 });
   }
+  /** Called for every live frame: while a recording runs there is nothing to change, so nothing is written (each commit is a disk flush). */
   recordingStarted(meetingId: string) {
     this.meeting(meetingId);
     // The previous generation's durable cleanup record remains independent of this meeting's current capture.
     this.db.prepare(`UPDATE meetings SET audioGeneration=audioGeneration + CASE WHEN audioRemovedAt IS NULL THEN 0 ELSE 1 END,
       audioLegacy=CASE WHEN audioRemovedAt IS NULL THEN audioLegacy ELSE 0 END,
-      audioRemovedAt=NULL, audioRemovedAfter=NULL, audioDoneAt=NULL, recordingEndedAt=NULL, audioEmpty=0 WHERE id=?`).run(meetingId);
+      audioRemovedAt=NULL, audioRemovedAfter=NULL, audioDoneAt=NULL, recordingEndedAt=NULL, audioEmpty=0
+      WHERE id=? AND (audioRemovedAt IS NOT NULL OR audioRemovedAfter IS NOT NULL OR audioDoneAt IS NOT NULL OR recordingEndedAt IS NOT NULL OR audioEmpty<>0)`).run(meetingId);
   }
   /** Legacy files have no prefix; resumed generations always do, so cleanup never enumerates new audio as old. */
   private audioName(meetingId: string, name: string) {
@@ -564,11 +569,12 @@ export class MeetingStore {
     return generation ? `g${generation}-${name}` : name;
   }
   claimRecording(meetingId: string, source: string, pageId: string | null) {
-    const previous = this.db.prepare('SELECT state FROM recording_sources WHERE meetingId=? AND source=?').get(meetingId, source) as { state: string } | undefined;
+    const previous = this.db.prepare('SELECT state,pageId FROM recording_sources WHERE meetingId=? AND source=?').get(meetingId, source) as { state: string; pageId: string | null } | undefined;
     if (source.startsWith('app:') && previous && previous.state !== 'open') throw new CaptureConflict('This app source is ended or abandoned; start a new source.');
     // Early HTTP admission may precede body validation; never reopen a finished source just to reject its frame later.
     if (previous?.state === 'ended') return;
     this.recordingStarted(meetingId);
+    if (previous?.state === 'open' && previous.pageId === pageId) return; // Every frame after the first.
     this.db.prepare(`INSERT INTO recording_sources(meetingId,source,pageId,state) VALUES (?,?,?,'open')
       ON CONFLICT(meetingId,source) DO UPDATE SET pageId=excluded.pageId, state='open'`).run(meetingId, source, pageId);
   }
@@ -639,7 +645,7 @@ export class MeetingStore {
   }
   /** How a live source is captured (device label, room mode, browser processing), as the browser reported it. */
   setSourceSettings(meetingId: string, source: string, settings: Record<string, unknown>) {
-    this.db.prepare('INSERT INTO source_settings (meetingId, source, settings) VALUES (?,?,?) ON CONFLICT(meetingId, source) DO UPDATE SET settings=excluded.settings').run(meetingId, source, JSON.stringify(settings));
+    this.db.prepare('INSERT INTO source_settings (meetingId, source, settings) VALUES (?,?,?) ON CONFLICT(meetingId, source) DO UPDATE SET settings=excluded.settings WHERE settings<>excluded.settings').run(meetingId, source, JSON.stringify(settings));
   }
   sourceSettings(meetingId: string): Record<string, Record<string, unknown>> {
     const rows = this.db.prepare('SELECT source, settings FROM source_settings WHERE meetingId=?').all(meetingId) as { source: string; settings: string }[];
