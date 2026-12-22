@@ -114,18 +114,24 @@ export class LiveCapture {
    */
   async close() {
     this.closing = true;
-    await this.echo?.flush(); // Stop reference waits and drain latency BEFORE queued seals wait for results.
-    await this.sweeping;
-    await Promise.allSettled([...this.sources.values()].map(s => s.chain));
-    for (const { meetingId, source } of this.store.heldSources()) {
-      let state: SourceState;
-      try { state = this.state(meetingId, source); } catch { continue; }
-      await this.run(state, () => this.sealIfDue(state, source, true)).catch(error => this.options.log?.(`Sealing held audio at close failed: ${(error as Error).message}`));
+    try {
+      await this.echo?.flush(); // Stop reference waits and drain latency BEFORE queued seals wait for results.
+      await this.sweeping;
+      await Promise.allSettled([...this.sources.values()].map(s => s.chain));
+      for (const { meetingId, source } of this.store.heldSources()) {
+        let state: SourceState;
+        try { state = this.state(meetingId, source); } catch { continue; }
+        await this.run(state, () => this.sealIfDue(state, source, true)).catch(error => this.options.log?.(`Sealing held audio at close failed: ${(error as Error).message}`));
+      }
+    } finally { // also after a failure: no save may still run, and no echo worker, once this has ended
+      for (const s of this.sources.values()) s.ended = true;
+      try { await this.echo?.close(); }
+      finally {
+        this.closed = true;
+        await this.sweeping; // already over unless the flush failed
+        await Promise.allSettled([...this.sources.values()].map(s => s.chain));
+      }
     }
-    for (const s of this.sources.values()) s.ended = true;
-    await this.echo?.close();
-    this.closed = true;
-    await Promise.allSettled([...this.sources.values()].map(s => s.chain));
   }
 
   /** Saves a frame (before it is acknowledged), feeds its draft, and seals a window when enough is held. */

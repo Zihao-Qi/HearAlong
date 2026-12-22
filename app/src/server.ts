@@ -56,6 +56,7 @@ import { Cooldowns } from './quota.ts';
 import { Explorations, recoverExplorations } from './explorations.ts';
 import { AutoPlanning, PlanTodos, PlanVersions } from './plans/index.ts';
 import { PlanJobs, planModel } from './plans/jobs.ts';
+import { errorText, settleAll } from './settle.ts';
 import { endLeftoverProcesses } from '../pi-extensions/process-groups.ts';
 
 type Quick = { ask(prompt: string): Promise<{ text: string }>; close?(): Promise<void> };
@@ -81,6 +82,16 @@ function send(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
+/** Every step in order, each after the one before has settled; a failed one is logged and the rest still run. Returns the failures. */
+async function runSteps(name: string, steps: (() => unknown)[]): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try { await step(); }
+    catch (error) { failures.push(error); console.warn(`${name}: ${errorText(error)}`); }
+  }
+  return failures;
+}
+
 export async function startServer(options: {
   directory?: string; port?: number; recognizer?: Recognizer | null;
   /** Bounded discovery and injectable OS/network boundaries for setup tests. */
@@ -128,7 +139,7 @@ export async function startServer(options: {
   const correctionTicks = new Set<Promise<unknown>>();
   const startup: {
     pdfText?: PdfText; quick?: Quick | null; notes?: NotesJobs; proposals?: Proposals; files?: MemoryFiles;
-    actions?: ActionJobs; gate?: ModelRpc | null; boards?: Boards; explorations?: Explorations;
+    actions?: ActionJobs; gate?: ModelRpc | null; boards?: Boards; explorations?: Explorations; titles?: MeetingTitles;
     closeHttp?: () => Promise<void>; stopBuilds?: () => Promise<unknown>; stopAppCapture?: () => Promise<void>;
     settings?: () => Promise<unknown>;
   } = {};
@@ -732,7 +743,7 @@ export async function startServer(options: {
     // warm lane names a meeting that still has its made-up name from its first 1000 words, during the recording or replay once
     // they are in, else after it ends. Only meetings recorded or replayed from now on; local models wait while any recording
     // runs, as the board does.
-    const titles = new MeetingTitles({ store: appStoreRef, since: clock(), now: clock, stillComing,
+    const titles = startup.titles = new MeetingTitles({ store: appStoreRef, since: clock(), now: clock, stillComing,
       // Accepted audio only (a request still being checked is no recording); an open session counts after 60 s of silence too
       // (a crashed tab never ends it), so its meeting is named once its words are in.
       recording: () => [...recording.keys()].filter(id => Boolean(recording.get(id)?.size) || isRecording(id)),
@@ -1776,57 +1787,62 @@ export async function startServer(options: {
       closing = true;
       clearInterval(appCaptureSweep);
       // Local scans/corrections waiting behind another job must defer before shutdown waits for their callers.
-      const localRpcClosing = ai.mode() === 'local' ? Promise.all([quick instanceof ModelRpc ? quick.close() : undefined, gate?.close()]) : undefined;
+      const localRpcClosing = ai.mode() === 'local' ? settleAll([quick instanceof ModelRpc ? quick.close() : undefined, gate?.close()]) : undefined;
       localRpcClosing?.catch(() => {}); // Observe now; propagate below after the Board's callers have stopped.
       if (localRpcClosing) { if (correctionLoop) clearInterval(correctionLoop); clearInterval(boardLoop); }
       keys.seal(); // A key request still arriving is refused; the keys leave the Pi environment once admitted ones have finished.
       const aiClosing = ai.close(); // Abort probes before waiting for HTTP handlers that may be awaiting those probes.
-      speechSetup.stopSwitches();
-      await speechSetup.download.close().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`));
-      audioRetention.close();
-      clearInterval(retentionLoop);
-      clearInterval(idleLoop);
-      clearInterval(titleLoop); // a naming call in progress is joined below, before the model lane and the store close
-      // Requests in progress get 5 s to finish (an upload being saved); then their connections are closed.
-      await new Promise<void>(resolve => {
-        const force = setTimeout(() => server.closeAllConnections(), 5000);
-        server.close(() => { clearTimeout(force); resolve(); });
-        server.closeIdleConnections();
-      });
-      for (const build of builds.values()) build.controller.abort();
-      await Promise.allSettled([...builds.values()].map(build => build.done));
-      if (correctionLoop) clearInterval(correctionLoop);
-      clearInterval(sweep);
-      // First, so that no waiting run is admitted as the jobs it waits for close; a running one is stopped (its process
-      // groups ended) and keeps what it saved.
-      await explorations.close();
-      await capture.close(); // waits for saves and seals in progress, before the store closes
-      // Unended recordings stay durable and get the reconnect/abandonment protocol on the next start.
-      recording.clear();
-      audioRetention.observe(true);
-      await drafts?.close();
-      await notesJobs.close();
-      await proposals.close();
-      await files.close();
-      clearInterval(boardLoop);
-      await boards.close();
-      await titles.idle();
-      await localRpcClosing;
-      await gate?.close();
-      await aiClosing;
-      await keys.close(); // after the HTTP drain: an admitted key request has finished (a later one was refused)
-      await pdfText.close(); // waits for an extraction being stopped
-      await actionJobs.close();
-      await quick?.close?.();
-      await appJobs?.close();
-      // Restore process-global decoder settings only after the existing audio work has stopped.
-      await speechSetup.close().catch(error => console.warn(`Could not close speech setup: ${(error as Error).message}`));
-      await settingsWrite.catch(error => console.warn(`Could not save settings: ${(error as Error).message}`));
-      audioRetention.observe(true); // persist completed meetings' stop time, without scheduling any deletion
-      appStore.close();
-      releasePiAdmission?.();
-      ai.releaseAgentDir(); // last: a Pi run still ending during shutdown kept HearAlong's folder
-      release();
+      aiClosing.catch(() => {}); // Observe now; its own step below reports it.
+      const failures = await runSteps('Shutdown', [
+        () => {
+          speechSetup.stopSwitches();
+          return speechSetup.download.close().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`));
+        },
+        () => {
+          audioRetention.close();
+          clearInterval(retentionLoop);
+          clearInterval(idleLoop);
+          clearInterval(titleLoop); // a naming call in progress is joined below, before the model lane and the store close
+        },
+        // Requests in progress get 5 s to finish (an upload being saved); then their connections are closed.
+        () => new Promise<void>(resolve => {
+          const force = setTimeout(() => server.closeAllConnections(), 5000);
+          server.close(() => { clearTimeout(force); resolve(); });
+          server.closeIdleConnections();
+        }),
+        () => startup.stopBuilds?.(),
+        () => { if (correctionLoop) clearInterval(correctionLoop); clearInterval(sweep); },
+        // First, so that no waiting run is admitted as the jobs it waits for close; a running one is stopped (its process
+        // groups ended) and keeps what it saved.
+        () => explorations.close(),
+        () => capture.close(), // waits for saves and seals in progress (also a lost call source's), before the store closes
+        // Unended recordings stay durable and get the reconnect/abandonment protocol on the next start.
+        () => { recording.clear(); audioRetention.observe(true); },
+        () => drafts?.close(),
+        () => notesJobs.close(),
+        () => proposals.close(),
+        () => files.close(),
+        () => { clearInterval(boardLoop); return boards.close(); },
+        () => titles.idle(),
+        () => localRpcClosing,
+        () => gate?.close(),
+        () => aiClosing,
+        () => keys.close(), // after the HTTP drain: an admitted key request has finished (a later one was refused)
+        () => pdfText.close(), // waits for an extraction being stopped
+        () => actionJobs.close(),
+        () => quick?.close?.(),
+        () => Promise.allSettled([...correctionTicks]), // the lane has answered or refused them; what they learned is saved first
+        () => appJobs.close(),
+        // Restore process-global decoder settings only after the existing audio work has stopped.
+        () => speechSetup.close().catch(error => console.warn(`Could not close speech setup: ${(error as Error).message}`)),
+        () => settingsWrite.catch(error => console.warn(`Could not save settings: ${(error as Error).message}`)),
+        () => audioRetention.observe(true), // persist completed meetings' stop time, without scheduling any deletion
+        () => appStore.close(),
+        () => releasePiAdmission?.(),
+        () => ai.releaseAgentDir(), // last: a Pi run still ending during shutdown kept HearAlong's folder
+        release,
+      ]);
+      if (failures.length) throw failures[0]; // Everything is closed; the caller still learns that something went wrong.
     }
     audioRetention.runInBackground();
     return app;
@@ -1834,7 +1850,7 @@ export async function startServer(options: {
     // Stop every repeating loop before the first await, then join owned work before closing its store.
     // Unlike normal close there is no usable server to drain; preserve the startup error even if cleanup fails.
     for (const loop of startupLoops) clearInterval(loop);
-    for (const close of [
+    await runSteps('Startup cleanup', [
       () => startup.closeHttp?.(),
       () => setup?.stopSwitches(),
       () => aiSetup?.close(),
@@ -1854,6 +1870,7 @@ export async function startServer(options: {
       () => startup.gate?.close(),
       () => Promise.allSettled([...correctionTicks]),
       () => startup.boards?.close(),
+      () => startup.titles?.idle(),
       () => startup.pdfText?.close(),
       () => startup.actions?.close(),
       () => jobs?.close(),
@@ -1863,10 +1880,7 @@ export async function startServer(options: {
       () => releasePiAdmission?.(),
       () => aiSetup?.releaseAgentDir(), // last: Pi runs still ending kept HearAlong's folder, as in normal close
       release,
-    ]) {
-      try { await close(); }
-      catch (cleanupError) { console.warn(`Startup cleanup: ${(cleanupError as Error).message}`); }
-    }
+    ]);
     throw error;
   }
 }

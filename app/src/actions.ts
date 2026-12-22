@@ -16,6 +16,7 @@ import { isPdf, pageAt, pdfQuoteSpan, quoteReadings, type PdfRoot, type PdfText 
 import { speakerPrefix } from './speakers.ts';
 import { Cooldowns, RATE_LIMIT, toolErrors } from './quota.ts';
 import { actionOutcomes, recordQuoteChecks } from './quote-metrics.ts';
+import { errorText, settleAll } from './settle.ts';
 import { allowedPath, readRoots } from '../pi-extensions/read-scope.ts';
 
 export type ActionKind = 'explain' | 'answer' | 'compute' | 'findSource' | 'lookUp' | 'other';
@@ -813,6 +814,12 @@ export class ActionJobs {
       job.state = 'running';
       job.startedAt = this.options.clock();
       slot.done = this.run(job, controller).finally(() => { this.running.delete(id); this.dispatch(); });
+      slot.done.catch(error => { // never the end of the server, nor a job that seems to run on
+        console.warn(`Action: ${errorText(error)}`);
+        if (job.state !== 'running') return;
+        Object.assign(job, { state: 'failed', finishedAt: this.options.clock(), error: errorText(error).slice(0, 500) });
+        this.persist(job).catch(() => {});
+      });
     }
     const paused = Math.min(...this.queue.map(id => this.paused(this.jobs.get(id)!.action) ?? Infinity));
     if (Number.isFinite(paused) && this.queue.length && !this.wake) {
@@ -939,8 +946,8 @@ export class ActionJobs {
     this.queue = [];
     const slots = [...this.running.values()];
     for (const slot of slots) slot.controller.abort();
-    await Promise.all(slots.map(slot => slot.done));
-    await Promise.allSettled([...this.writes.values()]);
+    try { await settleAll(slots.map(slot => slot.done)); }
+    finally { await Promise.allSettled([...this.writes.values()]); }
   }
 
   /** Lines of a material file for a source preview: only inside attached roots, at most 200 lines. */

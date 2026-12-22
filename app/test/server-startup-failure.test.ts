@@ -20,6 +20,7 @@ import { ApiKeys } from '../src/setup/api-keys.ts';
 import { SpeechSetup } from '../src/setup/service.ts';
 import { JobManager } from '../src/jobs.ts';
 import { LiveCapture } from '../src/live.ts';
+import { MeetingTitles } from '../src/meeting-title.ts';
 import { dashboardSetup } from './helpers/dashboard-setup.ts';
 import { dataFolderFree } from './helpers/data-lock.ts';
 
@@ -58,11 +59,13 @@ test('late startup failure leaves no lock, recognizer, Pi admission or repeating
   watchClose('speech', SpeechSetup.prototype);
   watchClose('jobs', JobManager.prototype);
   watchClose('capture', LiveCapture.prototype);
+  const idle = MeetingTitles.prototype.idle;
+  t.mock.method(MeetingTitles.prototype, 'idle', async function (this: MeetingTitles) { await idle.call(this); events.push('titles'); });
   const closeStore = MeetingStore.prototype.close;
   t.mock.method(MeetingStore.prototype, 'close', function (this: MeetingStore) {
     loopsAtStoreClose.push([...live.values()]); events.push('store'); closeStore.call(this);
   });
-  const expected = ['actions', 'notes', 'explorations', 'boards', 'files', 'proposals', 'pdf', 'gate', 'ai', 'keys', 'speech', 'jobs', 'capture', 'quick', 'recognizer'];
+  const expected = ['actions', 'notes', 'explorations', 'boards', 'files', 'proposals', 'pdf', 'gate', 'ai', 'keys', 'speech', 'jobs', 'capture', 'quick', 'recognizer', 'titles'];
   const options = { directory, port: 0, idleMs: 60000, setup: await dashboardSetup(directory),
     quick: { async ask() { throw new Error('unexpected fictional correction request'); }, async close() { events.push('quick'); } },
     heavy: async () => { throw new Error('unexpected fictional glossary request'); },
