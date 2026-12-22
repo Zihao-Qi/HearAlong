@@ -13,6 +13,7 @@ import { SpeechModels } from '../src/setup/speech-models.ts';
 import { SpeechSetup, type SetupOptions } from '../src/setup/service.ts';
 import { checkFfmpeg } from '../src/setup/ffmpeg.ts';
 import { model, gguf } from './helpers/gguf.ts';
+import { dataFolderFree } from './helpers/data-lock.ts';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; }
 async function waitFor(condition: () => boolean | Promise<boolean>) {
@@ -44,7 +45,7 @@ async function apiFixture(t: TestContext) {
   const app = await startServer({ directory: path, port: 0, recognizer: null, quick: null, heavy: null,
     setup: { scan: scanOptions(path), ffmpeg: async () => ({ found: true }) } });
   // Also release the old implementation's leaked resources if a regression assertion fails.
-  t.after(async () => { await app.close().catch(() => { app.store.close(); }); await fs.rm(join(path, 'server.lock'), { force: true }); await fs.rm(path, { recursive: true, force: true }); });
+  t.after(async () => { await app.close().catch(() => { app.store.close(); }); await fs.rm(path, { recursive: true, force: true }); });
   const cookie = (await fetch(app.url)).headers.get('set-cookie')!.split(';')[0];
   const put = (value: unknown) => fetch(`${app.url}/api/settings`, { method: 'PUT', headers: { Cookie: cookie, Origin: app.url, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
   return { app, path, put };
@@ -159,7 +160,7 @@ test('fix 10: a failed settings save does not prevent database and lock cleanup'
   try { assert.equal((await f.put({ setupSeen: true })).status, 400); }
   finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   await assert.doesNotReject(f.app.close());
-  assert.equal(await fs.stat(join(f.path, 'server.lock')).catch(() => null), null);
+  assert.equal(dataFolderFree(f.path), true);
   assert.throws(() => f.app.store.db.prepare('SELECT 1'));
 });
 

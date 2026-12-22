@@ -355,7 +355,7 @@ test('a meeting that is not ready yet is checked again: a replay marked just aft
   await s.settle();
   assert.deepEqual(s.asked, []);
   s.app.store.startReplay(replay, 'mic:fixture', 1, Date.now() - 60_000);
-  s.app.store.retryChunk(failed.id);
+  s.app.store.retryFailed(replay);
   s.app.store.completeChunk(failed.id, { text: words(100, 'kite'), words: [], backend: 'fixture', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, timestampKind: 'none' });
   await until(() => s.title(replay) === 'Kite festival' && s.title(short) === 'Kite festival', 5000, 'both to be named');
 });

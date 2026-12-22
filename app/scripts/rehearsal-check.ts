@@ -7,6 +7,7 @@ import { lstat, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { lockDataDirectory } from '../src/data-lock.ts';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Source archives have no Git worktree metadata; the ordinary app store is the protected folder.
@@ -117,7 +118,7 @@ const interrupted = JSON.parse(await readFile(join(interruptedDirectory, 'rehear
 assert.equal(interrupted.reason, 'interrupted');
 assert.ok(interrupted.ends.length > 0, 'Ctrl+C flushes and ends the recording');
 assert.equal(await stat(interrupted.temporary).then(() => true, () => false), false);
-assert.equal(await stat(join(interruptedDirectory, 'server.lock')).then(() => true, () => false), false);
+lockDataDirectory(interruptedDirectory)(); // Throws while a server still owns the folder.
 assert.deepEqual(await snapshot(), beforeSignal);
 assert.deepEqual(ps().filter(p => p.command.includes(interrupted.temporary) || (p.parent === process.pid && !p.command.startsWith('ps '))), []);
 await writeFile(join(interruptedDirectory, 'signal-check-evidence.json'), JSON.stringify({ ctrlC: true, sourceEnded: true, profileRemoved: true, serverClosed: true, dataUnchanged: true, noProcesses: true }, null, 2));

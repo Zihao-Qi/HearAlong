@@ -66,6 +66,7 @@ for (const method of ['close', 'shutdown'] as const) {
     assert.match(String(reply.headers['keep-alive']), /\btimeout=65\b/);
     assert.ok(Object.values(agent.freeSockets).flat().includes(reply.socket), 'the connection is idle in the agent');
     assert.equal(reply.socket.destroyed, false);
+    reply.socket.ref(); // The agent unrefs idle sockets: without this the process may end before the close arrives.
     const closed = once(reply.socket, 'close');
     const started = performance.now();
     await app[method]();

@@ -16,7 +16,6 @@ if (!source) throw new Error('Usage: layout-check.ts <storeDir> [outDir]');
 const chrome = testBrowser();
 const directory = await mkdtemp(join(tmpdir(), 'meeting-layout-'));
 await cp(resolve(source), directory, { recursive: true });
-await rm(join(directory, 'server.lock'), { force: true });
 const outDir = resolve(out);
 await mkdir(outDir, { recursive: true });
 await dashboardSetup(directory);

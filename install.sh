@@ -26,13 +26,11 @@ APP="$ROOT/app"
 DATA="$ROOT/data"
 HELPER="$APPLICATIONS/HearAlong Helper.app"
 server_running() {
-  # server.ts writes String(process.pid), without a newline, and keeps it until shutdown finishes.
-  # Read only this PID; never modify the lock or any other meeting data.
-  [ -f "$DATA/server.lock" ] && [ ! -L "$DATA/server.lock" ] || return 1
-  server_pid=''
-  IFS= read -r server_pid < "$DATA/server.lock" || true
-  case "$server_pid" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$server_pid" -gt 0 ] && kill -0 "$server_pid" 2>/dev/null
+  # The server holds a system lock on this file until shutdown finishes; the file itself stays (app/src/data-lock.ts).
+  # Only ask for the lock; never change the file or any other meeting data. Any answer but "free" counts as running.
+  [ -e "$DATA/server.lock" ] || [ -L "$DATA/server.lock" ] || return 1
+  [ -f "$DATA/server.lock" ] && [ ! -L "$DATA/server.lock" ] || return 0
+  ! /usr/bin/lockf -k -s -n -t 0 "$DATA/server.lock" /usr/bin/true
 }
 not_running() {
   # One TCP attempt, not an HTTP request: even a non-HTTP listener must block replacement.
