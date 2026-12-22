@@ -8,6 +8,7 @@ export { lostMarks };
 import { extractJson } from './pi-task.ts';
 import { RATE_LIMIT, type Cooldowns } from './quota.ts';
 import { INITIAL, TEXT_LIMIT, allowedStatus, transaction, type Change, type Item, type ItemType, type Memory, type Source, type Status } from './memory.ts';
+import { settleAll } from './settle.ts';
 
 /**
  * Changes from a meeting (docs/design/M6-memory.md §4). One model call proposes, for every note, `new`, `same as` (raised
@@ -775,7 +776,7 @@ export class Proposals {
     for (const controller of this.briefControllers) controller.abort();
     const slots = [...this.running.values()];
     for (const slot of slots) slot.controller.abort();
-    await Promise.all([...slots.map(s => s.done), ...this.briefBusy.values()]);
+    await settleAll([...slots.map(s => s.done), ...this.briefBusy.values()]);
   }
 }
 

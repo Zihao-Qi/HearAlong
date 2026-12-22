@@ -1793,8 +1793,10 @@ export async function startServer(options: {
       const aiClosing = ai.close(); // Abort probes before waiting for HTTP handlers that may be awaiting those probes.
       aiClosing.catch(() => {}); // Observe now; its own step below reports it.
       const failures = await runSteps('Shutdown', [
-        () => speechSetup.stopSwitches(),
-        () => speechSetup.download.close().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`)),
+        () => {
+          speechSetup.stopSwitches();
+          return speechSetup.download.close().catch(error => console.warn(`Could not close speech download: ${(error as Error).message}`));
+        },
         () => {
           audioRetention.close();
           clearInterval(retentionLoop);

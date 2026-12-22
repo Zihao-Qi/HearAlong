@@ -20,8 +20,10 @@ const recognizer = { available: () => true, close() {}, async transcribe() {
   return { text: 'We met the Castral team today.', backend: 'test', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, words: [], timestampKind: 'none' as const }; } };
 async function start(t: TestContext, extra: Parameters<typeof startServer>[0] = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'close-steps-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const app = await startServer({ directory, port: 0, quick: null, heavy: null, drafts: null, recognizer, ...extra });
+  let app: Awaited<ReturnType<typeof startServer>> | undefined;
+  t.after(async () => { await app?.close().catch(() => {}); await rm(directory, { recursive: true, force: true }); });
+  app = await startServer({ directory, port: 0, quick: null, heavy: null, drafts: null, recognizer,
+    setup: { scan: { home: directory, hfHome: null, envModelPath: null }, ffmpeg: async () => ({ found: true }) }, ...extra });
   return { app, directory };
 }
 
@@ -30,11 +32,15 @@ test('a shutdown step that fails does not skip the ones after it, and close stil
   t.mock.method(console, 'warn', (message: string) => { warnings.push(message); });
   const { app, directory } = await start(t);
   const ran: string[] = [];
-  const fail = (name: string, prototype: { close(): unknown }) => t.mock.method(prototype, 'close', async function () { ran.push(name); throw new Error(`fictional ${name} failure`); });
-  const watch = (name: string, prototype: { close(): unknown }) => {
+  // The real close runs in both, so that nothing outlives the test; `fail` then reports a failure.
+  const watch = (name: string, prototype: { close(): unknown }, failure?: string) => {
     const close = prototype.close;
-    t.mock.method(prototype, 'close', async function (this: unknown) { ran.push(name); await close.call(this as { close(): unknown }); });
+    t.mock.method(prototype, 'close', async function (this: unknown) {
+      ran.push(name); await close.call(this as { close(): unknown });
+      if (failure) throw new Error(failure);
+    });
   };
+  const fail = (name: string, prototype: { close(): unknown }) => watch(name, prototype, `fictional ${name} failure`);
   // The first and one in the middle fail, one of them throws at once, and one starts long before its own step.
   fail('ai', AiSetup.prototype); fail('explorations', Explorations.prototype); fail('boards', Boards.prototype);
   t.mock.method(AudioRetention.prototype, 'observe', () => { throw new Error('fictional full disk'); });
@@ -45,7 +51,7 @@ test('a shutdown step that fails does not skip the ones after it, and close stil
   assert.throws(() => app.store.db.prepare('SELECT 1'), 'the database is closed');
   assert.equal(dataFolderFree(directory), true);
   assert.doesNotThrow(() => piLaunch([], { model: 'fictional/model', env: {} }), 'Pi admission is released');
-  for (const name of ['ai', 'explorations', 'boards']) assert.ok(warnings.includes(`Shutdown: fictional ${name} failure`), name);
+  for (const what of ['ai failure', 'explorations failure', 'boards failure', 'full disk']) assert.ok(warnings.includes(`Shutdown: fictional ${what}`), what);
   await assert.rejects(app.close(), /fictional explorations failure/, 'a second close gets the same answer');
   assert.equal(ran.length, 6, 'and closes nothing twice');
 });
