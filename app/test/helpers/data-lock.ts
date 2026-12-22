@@ -21,7 +21,7 @@ export async function lockHolder(directory: string, sleeper = false) {
   const line = await new Promise<string>((resolve, reject) => {
     let text = '';
     child.stdout.on('data', data => { text += data; if (text.includes('\n')) resolve(text.trim()); });
-    child.once('error', reject); child.once('exit', () => resolve(text.trim()));
+    child.once('error', reject); child.once('close', () => resolve(text.trim())); // close, not exit: its output has all arrived
   });
   return { pid: child.pid!, held: line.startsWith('held'), line, childPid: Number(line.split(' ')[1]) || null,
     async kill() { child.kill('SIGKILL'); await exited; } };

@@ -191,7 +191,7 @@ test('a server holding its lock refuses fresh install, upgrade and uninstall; da
   mkdirSync(f.data, { recursive: true });
   const lock = join(f.data, 'server.lock'), marker = join(f.data, 'meeting.txt');
   writeFileSync(marker, 'fictional meeting');
-  let holder = await lockHolder(f.data);
+  let holder = await lockHolder(f.data); assert.equal(holder.held, true, holder.line);
   t.after(() => holder.kill());
   const inode = lstatSync(lock).ino;
   const untouched = () => {
@@ -225,7 +225,7 @@ test('a server.lock that is not a plain file is never taken for a free one', () 
   const f = fixture();
   mkdirSync(f.data, { recursive: true });
   symlinkSync(join(f.root, 'outside'), join(f.data, 'server.lock'));
-  const result = f.run(); assert.notEqual(result.status, 0); assert.ok(!existsSync(f.app));
+  const result = f.run(); assert.notEqual(result.status, 0); assert.match(result.output, /Nothing was stopped/); assert.ok(!existsSync(f.app));
 });
 test('unmanaged app appearing during download is preserved before activation', () => {
   for (const kind of ['file', 'directory', 'symlink']) {
