@@ -123,7 +123,9 @@ export class MeetingStore {
   constructor(directory: string) {
     this.directory = resolve(directory);
     this.db = new DatabaseSync(join(this.directory, 'meetings.sqlite'));
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    // fullfsync: a commit reaches the disk itself, as the audio files' own sync does. Without it a power loss could keep a frame's
+    // file but lose its row, and the next start would remove that file as an orphan. Before journal_mode, so every sync has it.
+    this.db.exec(`PRAGMA fullfsync=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, title TEXT NOT NULL, createdAt INTEGER NOT NULL,
         mode TEXT NOT NULL DEFAULT 'periodic', intervalSeconds INTEGER NOT NULL DEFAULT 60);
       CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY, meetingId TEXT NOT NULL REFERENCES meetings(id),
@@ -509,8 +511,9 @@ export class MeetingStore {
   queuedCount(): number {
     return Number((this.db.prepare("SELECT COUNT(*) AS count FROM chunks WHERE status IN ('queued','running')").get() as { count: number }).count);
   }
+  /** Recorded audio first (an import's blocks have no sample rate), so a long import never holds up a meeting's final text. */
   nextChunk(now = Date.now()): Chunk | undefined {
-    return this.db.prepare("SELECT * FROM chunks WHERE status='queued' AND (retryAt IS NULL OR retryAt <= ?) AND path <> '' AND meetingId NOT IN (SELECT id FROM meetings WHERE audioRemovedAt IS NOT NULL) ORDER BY rowid LIMIT 1").get(now) as Chunk | undefined;
+    return this.db.prepare("SELECT * FROM chunks WHERE status='queued' AND (retryAt IS NULL OR retryAt <= ?) AND path <> '' AND meetingId NOT IN (SELECT id FROM meetings WHERE audioRemovedAt IS NOT NULL) ORDER BY sampleRate IS NULL, rowid LIMIT 1").get(now) as Chunk | undefined;
   }
   nextRetryAt(): number | null {
     return (this.db.prepare("SELECT MIN(retryAt) AS at FROM chunks WHERE status='queued' AND path <> '' AND meetingId NOT IN (SELECT id FROM meetings WHERE audioRemovedAt IS NOT NULL)").get() as { at: number | null }).at;

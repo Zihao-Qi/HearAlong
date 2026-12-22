@@ -96,7 +96,8 @@ test('round 2 item 2: server cleanup survives a throwing download close', async 
     ModelDownload.prototype.close = async () => { throw new Error('Example close failure'); };
     let closed = true; try { await app.close(); } catch { closed = false; }
     let databaseClosed = false; try { app.store.db.prepare('SELECT 1'); } catch { databaseClosed = true; }
-    const lockReleased = !await fs.stat(join(directory, 'server.lock')).catch(() => null);
+    const { dataFolderFree } = await import(${JSON.stringify(new URL('./helpers/data-lock.ts', import.meta.url).href)});
+    const lockReleased = dataFolderFree(directory);
     console.log(JSON.stringify({ closed, databaseClosed, lockReleased }));
     ModelDownload.prototype.close = original;
     if (!databaseClosed) app.store.close(); await fs.rm(directory, { recursive: true, force: true }); process.exit(0);

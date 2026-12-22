@@ -37,7 +37,7 @@ flowchart LR
   PI -- "excerpts, when AI is on" --> PRV
 ```
 
-The entry point is [`startServer`](../app/src/server.ts); a lock file ensures one server per data folder ([`lock`](../app/src/server.ts)).
+The entry point is [`startServer`](../app/src/server.ts); a system lock on `data/server.lock` ensures one server per data folder ([`lockDataDirectory`](../app/src/data-lock.ts)). macOS drops it when the process ends, however it ends, so a file left by a crash never blocks a start. The file itself stays; the offline delete tool takes the same lock and `install.sh` asks for it.
 
 ## 1. Audio capture and durability
 
@@ -104,7 +104,7 @@ Saved frames are held until they are grouped into a transcription window. Once 2
 
 [`MeetingStore.sealWindow`](../app/src/store.ts) writes and syncs the window's audio and, if AEC changed its samples, an original `<chunk>.raw.f32` sidecar in the same folder. It then inserts the chunk, the sidecar's `chunk_originals` path/hash and the frame links in one transaction. Originals are listed and integrity-checked with retained audio, but never used for recognition or playback. A crash leaves either held frames, which are sealed again, or a complete window. Frame files are deleted only after the commit; [`removeSealedFrameFiles`](../app/src/store.ts) finishes interrupted cleanup at startup, and only if the window file exists and any original sidecar is intact. Failed writes remove their unpublished files. Before starting jobs or accepting capture, startup also reconciles generated audio files with frame/chunk references and removes unreferenced files left by interrupted writes. A post-save sealing error leaves frames held for a later seal rather than revoking their acknowledgement.
 
-[`JobManager`](../app/src/jobs.ts) transcribes queued chunks one at a time. A recognition failure is retried after 15 seconds and again after 60; after three attempts the chunk stays failed and shows as a gap the user can retry. A queue storage failure instead pauses the queue, reports its error to the page, and retries with backoff capped at 60 seconds. Completed recognition results stay in memory until their database write succeeds, without rerunning recognition; a server restart still recovers the persisted running chunk. [`LocalRecognizer`](../app/src/recognizer.ts) runs recognition in a forked [`stt-worker.ts`](../app/src/stt-worker.ts), so a crash in the native library ends that process, not the server. Each chunk has a 120-second limit. [`completeChunk`](../app/src/store.ts) publishes the text and its timed segments in one transaction.
+[`JobManager`](../app/src/jobs.ts) transcribes queued chunks one at a time, recorded audio before imports. Imports stop at 1,000 waiting chunks; live audio has no such limit, so a backlog never refuses a recording. A recognition failure is retried after 15 seconds and again after 60; after three attempts the chunk stays failed and shows as a gap the user can retry. A queue storage failure instead pauses the queue, reports its error to the page, and retries with backoff capped at 60 seconds. Completed recognition results stay in memory until their database write succeeds, without rerunning recognition; a server restart still recovers the persisted running chunk. [`LocalRecognizer`](../app/src/recognizer.ts) runs recognition in a forked [`stt-worker.ts`](../app/src/stt-worker.ts), so a crash in the native library ends that process, not the server. Each chunk has a 120-second limit. [`completeChunk`](../app/src/store.ts) publishes the text and its timed segments in one transaction.
 
 ### Gaps and sleep
 
@@ -120,14 +120,14 @@ A browser recording can continue across a server restart while the page is still
 
 ### The guarantee, precisely
 
-**Once the server has answered `201` to a frame, that second of audio has been handed to the disk (file `fsync`ed, row committed with `synchronous=FULL`). It will be transcribed, once a speech model is available, or shown as a failed gap, even if the server is killed right after.**
+**Once the server has answered `201` to a frame, that second of audio has been handed to the disk (file `fsync`ed, row committed with `synchronous=FULL` and `fullfsync`). It will be transcribed, once a speech model is available, or shown as a failed gap, even if the server is killed right after.**
 
 It does not cover:
 
 - audio still in the page or capture process: capture buffers and frames queued or retrying (at most 30 per source). If the page or capture process closes, or a source gives up, unsaved audio can be lost. The page reports source failures while it remains open.
 - the last part of a second when a source ends, if the worklet does not hand it over within 1.5 seconds.
 - time when nothing was captured, such as a sleeping Mac. It is shown as a gap, not recovered.
-- sudden power loss, fully. The audio file is flushed through the drive's write cache (Node's `fsync` uses `F_FULLFSYNC` on macOS), but SQLite's commit uses a plain `fsync` because its `fullfsync` pragma is off by default, so the frame's row could be lost with the drive cache. The directory sync is best effort.
+- sudden power loss, fully. The audio file and then its row are each flushed through the drive's write cache (`F_FULLFSYNC`: Node's `fsync` on macOS, and SQLite's `fullfsync` pragma), but the directory sync is best effort.
 - disk failure: there is no second copy.
 - audio removed by the retention setting.
 

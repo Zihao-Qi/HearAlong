@@ -19,6 +19,7 @@ import { JobManager } from '../src/jobs.ts';
 import { Boards } from '../src/board.ts';
 import { NotesJobs } from '../src/notes.ts';
 import { ActionJobs } from '../src/actions.ts';
+import { dataFolderFree, lockHolder } from './helpers/data-lock.ts';
 
 const recognition = { text: 'The other meeting still decodes.', backend: 'test', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, words: [], timestampKind: 'none' as const };
 async function file(directory: string, path: string, content = 'saved meeting data') {
@@ -32,7 +33,7 @@ async function snapshot(directory: string): Promise<Record<string, string>> {
     for (const entry of await readdir(join(directory, path), { withFileTypes: true })) {
       const child = path ? `${path}/${entry.name}` : entry.name;
       if (entry.isDirectory()) await visit(child);
-      else if (entry.isFile() && !child.startsWith('meetings.sqlite')) out[child] = (await readFile(join(directory, child))).toString('base64');
+      else if (entry.isFile() && !child.startsWith('meetings.sqlite') && child !== 'server.lock') out[child] = (await readFile(join(directory, child))).toString('base64');
     }
   }
   await visit(''); return out;
@@ -404,15 +405,15 @@ test('CLI refuses an occupied configured port, a live server.lock, and a SQLite 
     const port = (listener.address() as { port: number }).port;
     const occupied = await cli(['--data', f.directory, f.meeting.id, '--yes'], { PORT: String(port) });
     assert.notEqual(occupied.code, 0); assert.match(occupied.text, /port .*in use or unavailable/);
-    await file(f.directory, 'server.lock', String(process.pid));
-    const locked = await cli(['--data', f.directory, f.meeting.id, '--yes']); assert.notEqual(locked.code, 0); assert.match(locked.text, /data folder is in use/);
-    await rm(join(f.directory, 'server.lock'));
+    const holder = await lockHolder(f.directory); assert.equal(holder.held, true, holder.line);
+    const locked = await cli(['--data', f.directory, f.meeting.id, '--yes']); assert.notEqual(locked.code, 0); assert.match(locked.text, new RegExp(`data folder is in use by process ${holder.pid}`));
+    await holder.kill();
     f.store.db.exec('BEGIN IMMEDIATE');
     try {
       const busy = await cli(['--data', f.directory, f.meeting.id, '--yes']); assert.notEqual(busy.code, 0); assert.match(busy.text, /database is locked/);
     } finally { f.store.db.exec('ROLLBACK'); }
     assert.equal(f.store.meeting(f.meeting.id).title, f.meeting.title);
-    assert.equal(existsSync(join(f.directory, 'server.lock')), false);
+    assert.equal(dataFolderFree(f.directory), true);
   } finally { await new Promise<void>(resolve => listener.close(() => resolve())); await f.close(); }
 });
 

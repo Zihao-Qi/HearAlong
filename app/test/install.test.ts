@@ -6,6 +6,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { lockHolder } from './helpers/data-lock.ts';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const directory = mkdtempSync(join(tmpdir(), 'hearalong-install-'));
@@ -185,29 +186,46 @@ for (const running of ['app', 'helper', 'server']) {
     assert.doesNotMatch(f.calls(), /download|unpack|open/);
   });
 }
-test('live server.lock PID without a newline refuses fresh install, upgrade and uninstall; data stays untouched', () => {
+test('a server holding its lock refuses fresh install, upgrade and uninstall; data stays untouched', async t => {
   const f = fixture();
   mkdirSync(f.data, { recursive: true });
   const lock = join(f.data, 'server.lock'), marker = join(f.data, 'meeting.txt');
-  const pid = String(process.pid); // Only probe our own live test process, never signal it.
-  writeFileSync(marker, 'fictional meeting'); writeFileSync(lock, pid);
-  let lockInode = lstatSync(lock).ino;
+  writeFileSync(marker, 'fictional meeting');
+  let holder = await lockHolder(f.data);
+  t.after(() => holder.kill());
+  const inode = lstatSync(lock).ino;
+  const untouched = () => {
+    assert.equal(readFileSync(lock, 'utf8'), String(holder.pid)); assert.equal(lstatSync(lock).ino, inode);
+    assert.equal(readFileSync(marker, 'utf8'), 'fictional meeting');
+  };
   const refused = () => {
     const calls = f.calls().length;
     for (const args of [[], ['--uninstall']]) {
       const result = f.run({}, args);
-      assert.notEqual(result.status, 0); assert.match(result.output, /Nothing was stopped/);
-      assert.equal(readFileSync(lock, 'utf8'), pid); assert.equal(lstatSync(lock).ino, lockInode);
-      assert.equal(readFileSync(marker, 'utf8'), 'fictional meeting');
+      assert.notEqual(result.status, 0); assert.match(result.output, /Nothing was stopped/); untouched();
     }
     assert.doesNotMatch(f.calls().slice(calls), /download|unpack|open/);
   };
   refused(); assert.ok(!existsSync(f.app));
-  rmSync(lock); // Fixture setup only; the installer never removes this file.
-  f.ok(); writeFileSync(lock, pid);
-  lockInode = lstatSync(lock).ino;
+  await holder.kill();
+  f.ok(); untouched(); // The file it left behind does not count.
+  rmSync(join(f.root, 'started'), { force: true });
+  holder = await lockHolder(f.data); assert.equal(holder.held, true, holder.line);
   const appInode = lstatSync(f.app).ino;
   refused(); assert.equal(lstatSync(f.app).ino, appInode);
+});
+test('a left-behind server.lock naming a live process does not block an install', () => {
+  const f = fixture();
+  mkdirSync(f.data, { recursive: true });
+  writeFileSync(join(f.data, 'server.lock'), String(process.pid));
+  f.ok(); assert.ok(existsSync(f.app));
+  assert.equal(readFileSync(join(f.data, 'server.lock'), 'utf8'), String(process.pid));
+});
+test('a server.lock that is not a plain file is never taken for a free one', () => {
+  const f = fixture();
+  mkdirSync(f.data, { recursive: true });
+  symlinkSync(join(f.root, 'outside'), join(f.data, 'server.lock'));
+  const result = f.run(); assert.notEqual(result.status, 0); assert.ok(!existsSync(f.app));
 });
 test('unmanaged app appearing during download is preserved before activation', () => {
   for (const kind of ['file', 'directory', 'symlink']) {

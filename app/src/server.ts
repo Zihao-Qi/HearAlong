@@ -7,6 +7,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { numberInRange } from './config.ts';
 import { dataDirectory, LEGACY_DATA_NOTICE } from './data-directory.ts';
+import { lockDataDirectory } from './data-lock.ts';
 import { sessionToken } from './session-token.ts';
 import { CaptureConflict } from './capture-error.ts';
 import { downloadDisposition } from './download.ts';
@@ -80,28 +81,6 @@ function send(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
-async function lock(directory: string) {
-  const path = join(directory, 'server.lock');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const handle = await open(path, 'wx', 0o600);
-      try { await handle.writeFile(String(process.pid)); } finally { await handle.close(); }
-      return () => rm(path, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const pid = Number(await readFile(path, 'utf8'));
-      if (!Number.isInteger(pid) || pid <= 0) throw new Error('The data-directory lock is invalid; inspect server.lock before removing it.');
-      try { process.kill(pid, 0); }
-      catch (killError) {
-        if ((killError as NodeJS.ErrnoException).code === 'ESRCH') { await rm(path); continue; }
-        throw killError;
-      }
-      throw new Error(`Another process (${pid}) owns this data directory. Stop it first.`);
-    }
-  }
-  throw new Error('Could not acquire the data-directory lock.');
-}
-
 export async function startServer(options: {
   directory?: string; port?: number; recognizer?: Recognizer | null;
   /** Bounded discovery and injectable OS/network boundaries for setup tests. */
@@ -131,7 +110,7 @@ export async function startServer(options: {
 } = {}) {
   const directory = dataDirectory(ROOT, options.directory ?? process.env.MEETING_DATA_DIR);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const release = await lock(directory);
+  const release = lockDataDirectory(directory);
   let store: MeetingStore | undefined;
   let jobs: JobManager | undefined;
   let sweep: NodeJS.Timeout | undefined;
@@ -1609,7 +1588,7 @@ export async function startServer(options: {
         }
         if (req.method === 'POST' && action === 'pcm') {
           if (!modelAvailable()) throw new HttpError(400, 'No local model is available.');
-          if (appStore.queuedCount() >= 1000) throw new HttpError(429, 'The transcription queue is full. Stop recording and wait for processing.');
+          // No queue limit here (imports have one): saving live audio must not depend on how far transcription has got.
           const source = String(req.headers['x-audio-source'] ?? '');
           if (!/^(mic|tab|app):[a-f0-9-]{36}$/.test(source)) throw new HttpError(400, 'Invalid audio source ID.');
           const appFrameAllowed = () => {
@@ -1847,7 +1826,7 @@ export async function startServer(options: {
       appStore.close();
       releasePiAdmission?.();
       ai.releaseAgentDir(); // last: a Pi run still ending during shutdown kept HearAlong's folder
-      await release();
+      release();
     }
     audioRetention.runInBackground();
     return app;

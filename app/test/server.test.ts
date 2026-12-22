@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startServer } from '../src/server.ts';
+import { dataFolderFree } from './helpers/data-lock.ts';
 
 async function setup(extra: Parameters<typeof startServer>[0] = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'meeting-server-'));
@@ -40,11 +41,11 @@ test('server close aborts and awaits glossary builds before releasing the store 
     await new Promise(r => setTimeout(r, 100));
     assert.equal(signal?.aborted, true, 'the running Pi task receives cancellation');
     assert.equal(closed, false, 'close waits for the task cleanup');
-    assert.equal(existsSync(join(fixture.directory, 'server.lock')), true);
+    assert.equal(dataFolderFree(fixture.directory), false);
     assert.equal(fixture.app.store.meetings().length, 1, 'the store stays open until the build settles');
     finish();
     await closing;
-    assert.equal(existsSync(join(fixture.directory, 'server.lock')), false);
+    assert.equal(dataFolderFree(fixture.directory), true);
   } finally { finish(); await closing; await fixture.close(); }
 });
 

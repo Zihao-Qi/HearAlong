@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Server } from 'node:net';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/server.ts';
@@ -21,6 +21,7 @@ import { SpeechSetup } from '../src/setup/service.ts';
 import { JobManager } from '../src/jobs.ts';
 import { LiveCapture } from '../src/live.ts';
 import { dashboardSetup } from './helpers/dashboard-setup.ts';
+import { dataFolderFree } from './helpers/data-lock.ts';
 
 test('late startup failure leaves no lock, recognizer, Pi admission or repeating worker after restarting the same directory', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'late-startup-cleanup-'));
@@ -73,7 +74,7 @@ test('late startup failure leaves no lock, recognizer, Pi admission or repeating
   let app: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
     await assert.rejects(startServer(options), error => error === failure);
-    await assert.rejects(stat(join(directory, 'server.lock')), { code: 'ENOENT' });
+    assert.equal(dataFolderFree(directory), true);
     assert.doesNotThrow(() => piLaunch([], { model: 'fictional/model', env: {} }), 'failed startup released process-global Pi admission');
     assert.equal(piLaunch([], { mode: 'cloud', env: { PI_CODING_AGENT_DIR: '/fictional/user-pi' } }).env.PI_CODING_AGENT_DIR, '/fictional/user-pi', 'failed startup released HearAlong’s Pi folder');
     const failureEvents = [...events], survivingFailureLoops = [...live.values()];
@@ -83,7 +84,7 @@ test('late startup failure leaves no lock, recognizer, Pi admission or repeating
     const response = await fetch(app.url);
     assert.equal(response.status, 200); await response.text();
     await app.close(); await app.close(); // Normal close is still idempotent.
-    await assert.rejects(stat(join(directory, 'server.lock')), { code: 'ENOENT' });
+    assert.equal(dataFolderFree(directory), true);
     assert.doesNotThrow(() => piLaunch([], { model: 'fictional/model', env: {} }));
     assert.deepEqual(survivingFailureLoops, [], 'failed startup must clear every repeating handle');
     assert.deepEqual([...live.values()], [], 'no failed-start worker may survive restart and normal close');

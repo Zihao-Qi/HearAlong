@@ -2,10 +2,11 @@
 // Previously committed deletions are ALWAYS finished, even during a dry run of additional meetings.
 import { DatabaseSync } from 'node:sqlite';
 import { createServer, createConnection } from 'node:net';
-import { lstatSync, realpathSync, readFileSync, openSync, writeFileSync, closeSync, unlinkSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deleteMeeting, inspectMeetingDeletion, ownedPath, finishPendingMeetingDeletions, unreferencedImports, type MeetingDeletion } from '../src/delete-meeting.ts';
+import { DATA_LOCK, DataFolderInUse, lockDataDirectory } from '../src/data-lock.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export function parseDeleteArguments(args: string[]) {
@@ -31,28 +32,14 @@ function regular(directory: string, name: string, required = false) {
     if (!s.isFile() || s.isSymbolicLink()) throw new Error(`Not a regular data file: ${name}`);
   } catch (error) { if (required || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
-/** Same ownership token as the server: holding it prevents a server starting during the offline operation. */
+/** The server's own lock: holding it prevents a server starting during the offline operation. */
 function lock(directory: string) {
-  const path = ownedPath(directory, 'server.lock');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(path, 'wx', 0o600);
-      try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
-      return () => unlinkSync(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      regular(directory, 'server.lock', true);
-      const pid = Number(readFileSync(path, 'utf8'));
-      if (!Number.isInteger(pid) || pid <= 0) throw new Error('Invalid server.lock; inspect it before removing it.');
-      try { process.kill(pid, 0); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ESRCH') { unlinkSync(path); continue; }
-        throw error;
-      }
-      throw new Error(`The data folder is in use by process ${pid} (server.lock). Stop the HearAlong server first.`);
-    }
+  ownedPath(directory, DATA_LOCK);
+  try { return lockDataDirectory(directory); }
+  catch (error) {
+    if (!(error instanceof DataFolderInUse)) throw error;
+    throw new Error(`The data folder is in use${error.pid ? ` by process ${error.pid}` : ''} (${DATA_LOCK}). Stop the HearAlong server first.`);
   }
-  throw new Error('Could not acquire server.lock.');
 }
 async function reservePort(port: number) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer from 1 to 65535 (default 4318).');
