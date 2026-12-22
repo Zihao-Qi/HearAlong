@@ -418,6 +418,7 @@ export class Explorations {
       this.active = active;
       Object.assign(job, { state: 'running', startedAt: this.options.clock() });
       active.done = this.run(job, work, active).finally(() => { this.active = null; this.work.delete(id); this.pump(); });
+      active.done.catch(error => console.warn(`Exploration: ${(error as Error).message}`)); // never the end of the server
       return;
     }
     if (this.queue.length) {

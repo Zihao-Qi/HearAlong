@@ -1815,8 +1815,7 @@ export async function startServer(options: {
         // First, so that no waiting run is admitted as the jobs it waits for close; a running one is stopped (its process
         // groups ended) and keeps what it saved.
         () => explorations.close(),
-        () => startup.stopAppCapture?.(), // a lost call source being sealed; its result is saved here, not by capture.close()
-        () => capture.close(), // waits for saves and seals in progress, before the store closes
+        () => capture.close(), // waits for saves and seals in progress (also a lost call source's), before the store closes
         // Unended recordings stay durable and get the reconnect/abandonment protocol on the next start.
         () => { recording.clear(); audioRetention.observe(true); },
         () => drafts?.close(),

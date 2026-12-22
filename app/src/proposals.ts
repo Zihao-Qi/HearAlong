@@ -336,6 +336,8 @@ export class Proposals {
         this.drain();
       }
     })();
+    // Without this, a failure that could not be saved either (a full disk) would end the whole server, also while recording.
+    slot.done.catch(error => console.warn(`Memory update: ${(error as Error).message}`));
     await ready;
     return { run: id };
   }

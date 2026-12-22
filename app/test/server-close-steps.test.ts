@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer } from '../src/server.ts';
 import { piLaunch } from '../src/pi-command.ts';
 import { MeetingStore } from '../src/store.ts';
@@ -36,17 +37,22 @@ test('a shutdown step that fails does not skip the ones after it, and close stil
   const watch = (name: string, prototype: { close(): unknown }, failure?: string) => {
     const close = prototype.close;
     t.mock.method(prototype, 'close', async function (this: unknown) {
-      ran.push(name); await close.call(this as { close(): unknown });
+      ran.push(name); await sleep(2); await close.call(this as { close(): unknown }); // a real step takes a moment
       if (failure) throw new Error(failure);
     });
   };
   const fail = (name: string, prototype: { close(): unknown }) => watch(name, prototype, `fictional ${name} failure`);
-  // Several fail along the way: one started long before its own step, and one that throws at once.
-  fail('ai', AiSetup.prototype); fail('explorations', Explorations.prototype); fail('boards', Boards.prototype);
+  // Several fail along the way. Closing the AI setup starts, and fails, long before its own step: it must not go unhandled until then.
+  const closeAi = AiSetup.prototype.close;
+  t.mock.method(AiSetup.prototype, 'close', async function (this: AiSetup) { ran.push('ai'); closeAi.call(this).catch(() => {}); throw new Error('fictional ai failure'); });
+  fail('explorations', Explorations.prototype); fail('boards', Boards.prototype);
   t.mock.method(AudioRetention.prototype, 'observe', () => { throw new Error('fictional full disk'); });
   watch('capture', LiveCapture.prototype); watch('actions', ActionJobs.prototype); watch('jobs', JobManager.prototype);
 
+  const unhandled: unknown[] = [], record = (error: unknown) => { unhandled.push(error); };
+  process.on('unhandledRejection', record); t.after(() => { process.off('unhandledRejection', record); });
   await assert.rejects(app.close(), /fictional explorations failure/, 'the first failure, once everything is closed');
+  assert.deepEqual(unhandled, []);
   assert.deepEqual(ran, ['ai', 'explorations', 'capture', 'boards', 'actions', 'jobs']);
   assert.throws(() => app.store.db.prepare('SELECT 1'), 'the database is closed');
   assert.equal(dataFolderFree(directory), true);

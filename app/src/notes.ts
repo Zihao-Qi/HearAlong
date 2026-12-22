@@ -950,6 +950,7 @@ export class NotesJobs {
         release();
       }
     })();
+    job.done.catch(error => console.warn(`Notes: ${(error as Error).message}`)); // never the end of the server
     await ready;
   }
   async status(meetingId: string) {

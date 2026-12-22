@@ -814,6 +814,7 @@ export class ActionJobs {
       job.state = 'running';
       job.startedAt = this.options.clock();
       slot.done = this.run(job, controller).finally(() => { this.running.delete(id); this.dispatch(); });
+      slot.done.catch(error => console.warn(`Action: ${(error as Error).message}`)); // never the end of the server
     }
     const paused = Math.min(...this.queue.map(id => this.paused(this.jobs.get(id)!.action) ?? Infinity));
     if (Number.isFinite(paused) && this.queue.length && !this.wake) {
