@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Meeting, MeetingStore } from './store.ts';
 
 export const AUDIO_RETENTION = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000, always: Infinity } as const;
@@ -14,6 +14,8 @@ export class AudioRetention {
   private running: Promise<void> | null = null;
   private again = false;
   private timer?: NodeJS.Timeout;
+  /** After a sweep that failed, observe() starts none before this; the hourly pass and a changed setting still do. */
+  private retryAt = 0;
   notice: Notice | null = null;
   private store: MeetingStore;
   private options: {
@@ -42,7 +44,7 @@ export class AudioRetention {
         continue;
       }
       if (m.audioDoneAt === null) {
-        if (m.audioLegacy) { if (!markOnly) this.runInBackground(); continue; }
+        if (m.audioLegacy) { if (!markOnly && this.now() >= this.retryAt) this.runInBackground(); continue; }
         if (!this.store.chunks(m.id).length) continue;
         this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(this.now(), m.id);
         m.audioDoneAt = this.now();
@@ -53,7 +55,7 @@ export class AudioRetention {
     if (markOnly) return;
     clearTimeout(this.timer);
     if (Number.isFinite(next)) {
-      this.timer = setTimeout(() => { this.runInBackground(); }, Math.min(2_147_483_647, Math.max(1, next - this.now())));
+      this.timer = setTimeout(() => { this.runInBackground(); }, Math.min(2_147_483_647, Math.max(1, next - this.now(), this.retryAt - this.now())));
       this.timer.unref();
     }
   }
@@ -75,7 +77,10 @@ export class AudioRetention {
   }
   run(): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    return this.running ??= this.sweep().catch(error => this.options.log?.(`Audio retention: ${(error as Error).message}`))
+    return this.running ??= this.sweep().catch(error => {
+      this.retryAt = this.now() + 60 * 60_000;
+      this.options.log?.(`Audio retention: ${(error as Error).message}`);
+    })
       .finally(() => { this.running = null; if (this.again) { this.again = false; this.runInBackground(); } });
   }
   /** A meeting was deleted: sweep again, also when a sweep is running (it may have counted that meeting already). */
@@ -95,15 +100,17 @@ export class AudioRetention {
   }
   private async files(id: string, generation?: number) {
     const path = await this.folder(id);
-    if (!path) return { count: 0, bytes: 0, newest: 0 };
+    const written = new Map<string, number>(); // each file's modification time
+    if (!path) return { count: 0, bytes: 0, newest: 0, written };
     let count = 0, bytes = 0, newest = 0;
     for (const name of await this.names(path)) {
-      const s = await lstat(join(path, name)).catch(() => null);
+      // Gone meanwhile is fine; any other failure ends this sweep rather than overlook a file.
+      const s = await lstat(join(path, name)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
       if ((generation === undefined ? name.endsWith('.f32') : this.inGeneration(name, generation)) && s?.isFile()) {
-        count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs);
+        count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs); written.set(name, s.mtimeMs);
       }
     }
-    return { count, bytes, newest };
+    return { count, bytes, newest, written };
   }
   /** A folder's names; none once the meeting was deleted meanwhile (its folder goes with it). */
   private async names(path: string) {
@@ -134,6 +141,20 @@ export class AudioRetention {
     return (this.store.db.prepare(`SELECT (SELECT COUNT(*) FROM chunks WHERE meetingId=?) +
       (SELECT COUNT(*) FROM frames WHERE meetingId=?) AS count`).get(id, id) as { count: number }).count;
   }
+  /** Recorded audio of the current generation; the rows of a removed one have no path. */
+  private hasRecordingRows(id: string) {
+    return Boolean(this.store.db.prepare(`SELECT 1 FROM chunks WHERE meetingId=? AND sampleRate IS NOT NULL AND path<>''
+      UNION ALL SELECT 1 FROM frames WHERE meetingId=? AND path<>'' LIMIT 1`).get(id, id));
+  }
+  /** When the newest of these files without a row was written; 0 without any. No disk work, so the meeting cannot change meanwhile. */
+  private newestWithoutRow(id: string, generation: number, written: Map<string, number>) {
+    const known = new Set((this.store.db.prepare(`SELECT path FROM chunks WHERE meetingId=? UNION SELECT path FROM frames WHERE meetingId=?
+      UNION SELECT path FROM chunk_originals WHERE meetingId=?`).all(id, id, id) as { path: string }[]).map(row => basename(row.path)));
+    const latest = this.now() + 5 * 60_000; // the clock may have been set back a little since; a date further ahead says nothing
+    let newest = 0;
+    for (const [name, time] of written) if (time <= latest && this.inGeneration(name, generation) && !known.has(name)) newest = Math.max(newest, time);
+    return newest;
+  }
   private async sweep() {
     let count = 0, bytes = 0;
     const removals = this.store.db.prepare('SELECT meetingId,generation FROM audio_removals').all() as { meetingId: string; generation: number }[];
@@ -149,26 +170,25 @@ export class AudioRetention {
       let m: Meeting = meeting;
       // Committed removals above are finished even if the setting is now Always or a new generation records.
       if (m.audioRemovedAt !== null || m.audioEmpty || m.audioKept || !this.ready(m)) continue;
-      const generation = m.audioGeneration, rows = this.audioRowCount(m.id);
+      const generation = m.audioGeneration, rows = this.audioRowCount(m.id), doneAt = m.audioDoneAt;
       const owned = await this.files(m.id); // Ownership is independent of transcript rows and covers every generation, never imports.
       if (this.stopped) return;
       const current = this.current(m.id);
       if (!current) continue; // deleted meanwhile
       m = current;
-      if (!this.ready(m) || m.audioGeneration !== generation || this.audioRowCount(m.id) !== rows) continue;
-      if (!owned.count) {
+      if (!this.ready(m) || m.audioKept || m.audioGeneration !== generation || m.audioDoneAt !== doneAt || this.audioRowCount(m.id) !== rows) continue;
+      // From here to the removal nothing waits (but for the size of older audio), so what was just checked still holds.
+      // Files without any recording here are what a crash left before its first row, or belong to a newer database. They are not
+      // this meeting's recorded audio: removing them would call it removed, and block its imports. They go with the meeting.
+      if (!owned.count || (!m.audioLegacy && !this.hasRecordingRows(m.id))) {
         this.store.db.prepare('UPDATE meetings SET audioEmpty=1 WHERE id=?').run(m.id);
         continue;
       }
       if (m.audioDoneAt === null) {
         let done = this.latestTime(m.id);
         // Legacy startMs is a position within the audio, not a wall-clock timestamp (meetings can be resumed days later).
-        if (!done) done = (await this.files(m.id, m.audioGeneration)).newest;
-        if (this.stopped) return;
-        const again = this.current(m.id);
-        if (!again || !this.ready(again)) continue;
+        if (!done) for (const [name, time] of owned.written) if (this.inGeneration(name, m.audioGeneration)) done = Math.max(done, time);
         if (!done) continue;
-        done = Math.max(done, this.latestTime(m.id)); // capture/transcription may have finished during the file scan
         // A new meeting interrupted without an explicit Stop starts conservatively at recovery.
         const ended = this.store.db.prepare('SELECT recordingEndedAt FROM meetings WHERE id=?').get(m.id) as { recordingEndedAt: number | null };
         if (!m.audioLegacy && ended.recordingEndedAt === null) done = this.now();
@@ -176,6 +196,12 @@ export class AudioRetention {
         m = this.store.meeting(m.id);
       }
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
+      // Files newer than all this database knows (it was put back from an older copy) get their full time as well.
+      const newest = this.newestWithoutRow(m.id, m.audioGeneration, owned.written);
+      if (newest > m.audioDoneAt!) {
+        this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(newest, m.id);
+        if (this.now() < newest + AUDIO_RETENTION[this.options.setting()]) continue;
+      }
       if (m.audioLegacy && !this.decision()) {
         const size = await this.files(m.id, m.audioGeneration);
         if (size.bytes && this.current(m.id)) { count++; bytes += size.bytes; } // not one deleted during the scan
@@ -199,6 +225,7 @@ export class AudioRetention {
       } catch (error) { this.store.db.exec('ROLLBACK'); throw error; }
       await this.erase(m.id, m.audioGeneration);
     }
+    this.retryAt = 0;
     if (!this.stopped) { this.notice = !this.decision() && count ? { count, bytes } : null; this.observe(); }
   }
   /** The meeting as saved now, or undefined once it has been deleted (the sweep awaits file scans in between). */

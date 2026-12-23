@@ -48,35 +48,15 @@ for (const operation of ['frame', 'window', 'pcm'] as const) for (const stage of
   });
 }
 
-test('startup reconciliation removes only generated unreferenced audio, preserving committed frames/windows and outside files', async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), 'recording-orphans-'));
+test('recording folders without a meeting are named; symlinks, other names and empty folders are not', async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'recording-unknown-'));
   const store = new MeetingStore(directory), meeting = store.createMeeting();
   try {
-    const { frame } = await store.addFrame(meeting.id, 'mic:held', 0, 0, Buffer.alloc(64000));
-    const chunk = await store.addPcm(meeting.id, 'mic:chunk', 0, 1000, 16000, Buffer.alloc(64000));
-    const dir = join(directory, 'audio', meeting.id), orphan = join(dir, `${randomUUID()}.frame.f32`);
-    const window = join(dir, `g2-${randomUUID()}.f32`);
-    await fs.writeFile(orphan, Buffer.alloc(16)); await fs.writeFile(window, Buffer.alloc(32000));
-    const unexpected = join(dir, 'user-file.f32'); await fs.writeFile(unexpected, 'keep');
-    const outside = join(directory, 'outside'); await fs.mkdir(outside);
-    const outsideFile = join(outside, `${randomUUID()}.f32`); await fs.writeFile(outsideFile, 'keep outside');
-    await fs.symlink(outside, join(directory, 'audio', randomUUID()));
-    const link = join(dir, `${randomUUID()}.f32`); await fs.symlink(outsideFile, link);
-    await (store as MeetingStore & { removeOrphanAudioFiles(): Promise<void> }).removeOrphanAudioFiles();
-    await assert.rejects(fs.access(orphan)); await assert.rejects(fs.access(window));
-    for (const path of [store.resolvePath(frame.path), store.resolvePath(chunk.path), unexpected, outsideFile, link]) await fs.access(path);
-  } finally { store.close(); await fs.rm(directory, { recursive: true, force: true }); }
-});
-
-test('reconciliation through a data-folder alias preserves relative recording references', async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), 'recording-alias-'));
-  const data = join(directory, 'real-data'), alias = join(directory, 'data-alias');
-  await fs.mkdir(data); await fs.symlink(data, alias);
-  const store = new MeetingStore(alias), meeting = store.createMeeting();
-  try {
-    const { frame } = await store.addFrame(meeting.id, 'mic:fictional', 0, 0, Buffer.alloc(64000));
-    const chunk = await store.addPcm(meeting.id, 'mic:other', 0, 0, 16000, Buffer.alloc(64000));
-    await store.removeOrphanAudioFiles();
-    await fs.access(store.resolvePath(frame.path)); await fs.access(store.resolvePath(chunk.path));
+    assert.deepEqual(await store.audioWithoutMeeting(), [], 'no audio folder yet');
+    await store.addFrame(meeting.id, 'mic:held', 0, 0, Buffer.alloc(64000));
+    const unknown = randomUUID(), empty = randomUUID(), outside = join(directory, 'outside');
+    for (const path of [join(directory, 'audio', unknown), join(directory, 'audio', 'notes'), outside]) { await fs.mkdir(path); await fs.writeFile(join(path, 'a.f32'), 'audio'); }
+    await fs.mkdir(join(directory, 'audio', empty)); await fs.symlink(outside, join(directory, 'audio', randomUUID()));
+    assert.deepEqual(await store.audioWithoutMeeting(), [unknown]);
   } finally { store.close(); await fs.rm(directory, { recursive: true, force: true }); }
 });

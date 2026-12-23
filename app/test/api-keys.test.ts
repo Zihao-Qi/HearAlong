@@ -155,7 +155,7 @@ test('saving a key: rejected and unreachable save nothing; a good key is stored,
   response = await s.call('/api/setup/ai/keys/google', 'PUT', { key: GEMINI });
   assert.equal(response.status, 502); assert.equal(response.body.error, 'Couldn’t reach Google. Check the connection.');
   s.f.env.MEETING_GOOGLE_API_BASE = s.providers.env.MEETING_GOOGLE_API_BASE;
-  assert.deepEqual(await s.security.store(), {}); assert.equal((await s.settings()).apiKeys, undefined);
+  assert.deepEqual(await s.security.store(), {}); assert.deepEqual((await s.settings()).apiKeys, []);
   assert.equal((await s.call('/api/setup/ai/keys/google', 'PUT', { key: 'short' })).status, 400);
   assert.equal((await s.call('/api/setup/ai/keys/mistral', 'PUT', { key: GEMINI })).status, 404);
 

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
-import { access, lstat, mkdir, open, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { dataRelativeRecordingPath, repairedRecordingPath } from './recording-paths.ts';
 import { CHUNK_SECONDS } from './audio.ts';
@@ -51,7 +51,7 @@ export function resolveRecordingPath(directory: string, path: string): string {
 }
 
 /** Makes a new file's name durable, not just its bytes (power loss). Not every platform can sync a directory. */
-async function syncDirectory(directory: string) {
+export async function syncDirectory(directory: string) {
   try { const handle = await open(directory, 'r'); try { await handle.sync(); } finally { await handle.close(); } }
   catch { /* best effort */ }
 }
@@ -124,7 +124,7 @@ export class MeetingStore {
     this.directory = resolve(directory);
     this.db = new DatabaseSync(join(this.directory, 'meetings.sqlite'));
     // fullfsync: a commit reaches the disk itself, as the audio files' own sync does. Without it a power loss could keep a frame's
-    // file but lose its row, and the next start would remove that file as an orphan. Before journal_mode, so every sync has it.
+    // file but lose its row, and the audio would be missing from the meeting. Before journal_mode, so every sync has it.
     this.db.exec(`PRAGMA fullfsync=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, title TEXT NOT NULL, createdAt INTEGER NOT NULL,
         mode TEXT NOT NULL DEFAULT 'periodic', intervalSeconds INTEGER NOT NULL DEFAULT 60);
@@ -266,9 +266,9 @@ export class MeetingStore {
       await syncDirectory(directory);
       publish();
     } catch (error) {
-      // Never delete a file whose publication did commit. If the database cannot be read, startup reconciliation decides.
+      // Never delete a file whose publication did commit. If the database cannot be read, the file stays.
       try { if (!this.db.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) await Promise.all(created.map(file => rm(file, { force: true }))); }
-      catch { /* Best effort while storage is failing; removeOrphanAudioFiles retries at startup. */ }
+      catch { /* Best effort while storage is failing; what stays goes with the meeting's other audio. */ }
       throw error;
     }
   }
@@ -704,22 +704,15 @@ export class MeetingStore {
     await Promise.allSettled(frames.map(f => rm(this.resolvePath(f.path), { force: true })));
     return this.chunk(id)!;
   }
-  /** Startup only, under the server lock and before jobs/capture: reclaim writes interrupted before publication. */
-  async removeOrphanAudioFiles() {
-    const data = await realpath(this.directory), root = join(data, 'audio');
-    if (!(await lstat(root).catch(() => null))?.isDirectory() || await realpath(root) !== root) return;
-    const referenced = new Set((this.db.prepare("SELECT path FROM frames WHERE path<>'' UNION SELECT path FROM chunks WHERE path<>'' UNION SELECT path FROM chunk_originals WHERE path<>''").all() as { path: string }[])
-      .map(row => { const path = resolve(this.resolvePath(row.path)), relative = this.relativePath(path); return relative === null ? path : join(data, relative); }));
-    for (const meeting of await readdir(root)) {
-      if (!/^[a-f0-9-]{36}$/.test(meeting)) continue;
-      const folder = join(root, meeting);
-      if (!(await lstat(folder)).isDirectory() || await realpath(folder) !== folder) continue;
-      for (const name of await readdir(folder)) {
-        if (!/^(?:g[1-9]\d*-)?[a-f0-9-]{36}(?:\.frame|\.raw)?\.f32$/.test(name)) continue;
-        const path = join(folder, name);
-        if (!referenced.has(path) && (await lstat(path)).isFile()) await rm(path, { force: true });
-      }
+  /** Recording folders of no meeting here: the database is missing or older than they are. Run after pending deletions finish. */
+  async audioWithoutMeeting(): Promise<string[]> {
+    const root = join(this.directory, 'audio'), known = new Set(this.meetings().map(m => m.id)), unknown: string[] = [];
+    const absent = (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error; };
+    for (const entry of await readdir(root, { withFileTypes: true }).catch(absent)) {
+      if (!entry.isDirectory() || known.has(entry.name) || !/^[a-f0-9-]{36}$/.test(entry.name)) continue;
+      if ((await readdir(join(root, entry.name)).catch(absent)).some(name => name.endsWith('.f32'))) unknown.push(entry.name);
     }
+    return unknown;
   }
   /** Removes frame files whose audio is already in a window (a crash between the seal and the cleanup). */
   async removeSealedFrameFiles() {
@@ -812,7 +805,7 @@ export class MeetingStore {
   }
   /** Both exports share entries and paragraph boundaries; only their presentation differs. */
   private transcriptParagraphs(id: string, mode: 'corrected' | 'raw', locale?: string, plain = false) {
-    const prefix = (ms: number) => plain ? '' : `[${new Date(ms).toISOString().slice(11, 19)}] `;
+    const prefix = (ms: number) => plain ? '' : `[${String(Math.floor(ms / 3_600_000)).padStart(2, '0')}${new Date(ms).toISOString().slice(13, 19)}] `;
     // Exports use the same sentence-aware, per-speaker grouping as both transcript views.
     const { labelled, roleOf } = this.speakers(id);
     const segments = this.segments(id);
