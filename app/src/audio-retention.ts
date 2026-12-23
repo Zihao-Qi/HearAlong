@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Meeting, MeetingStore } from './store.ts';
 
 export const AUDIO_RETENTION = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000, always: Infinity } as const;
@@ -134,6 +134,20 @@ export class AudioRetention {
     return (this.store.db.prepare(`SELECT (SELECT COUNT(*) FROM chunks WHERE meetingId=?) +
       (SELECT COUNT(*) FROM frames WHERE meetingId=?) AS count`).get(id, id) as { count: number }).count;
   }
+  private hasRecordingRows(id: string) {
+    return Boolean(this.store.db.prepare(`SELECT 1 FROM chunks WHERE meetingId=? AND sampleRate IS NOT NULL
+      UNION ALL SELECT 1 FROM frames WHERE meetingId=? LIMIT 1`).get(id, id));
+  }
+  /** When the newest audio file without a row was written; 0 without any. */
+  private async newestWithoutRow(id: string) {
+    const path = await this.folder(id);
+    if (!path) return 0;
+    const known = new Set((this.store.db.prepare(`SELECT path FROM chunks WHERE meetingId=? UNION SELECT path FROM frames WHERE meetingId=?
+      UNION SELECT path FROM chunk_originals WHERE meetingId=?`).all(id, id, id) as { path: string }[]).map(row => basename(row.path)));
+    let newest = 0;
+    for (const name of await this.names(path)) if (name.endsWith('.f32') && !known.has(name)) newest = Math.max(newest, (await lstat(join(path, name)).catch(() => null))?.mtimeMs ?? 0);
+    return newest;
+  }
   private async sweep() {
     let count = 0, bytes = 0;
     const removals = this.store.db.prepare('SELECT meetingId,generation FROM audio_removals').all() as { meetingId: string; generation: number }[];
@@ -156,7 +170,9 @@ export class AudioRetention {
       if (!current) continue; // deleted meanwhile
       m = current;
       if (!this.ready(m) || m.audioGeneration !== generation || this.audioRowCount(m.id) !== rows) continue;
-      if (!owned.count) {
+      // Files without any recording here are what a crash left before its first row, or belong to a newer database. They are not
+      // this meeting's recorded audio: removing them would call it removed, and block its imports. They go with the meeting.
+      if (!owned.count || (!m.audioLegacy && !this.hasRecordingRows(m.id))) {
         this.store.db.prepare('UPDATE meetings SET audioEmpty=1 WHERE id=?').run(m.id);
         continue;
       }
@@ -176,6 +192,15 @@ export class AudioRetention {
         m = this.store.meeting(m.id);
       }
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
+      // Files newer than all this database knows (it was put back from an older copy) get their full time as well.
+      const newest = await this.newestWithoutRow(m.id);
+      if (this.stopped) return;
+      if (newest > m.audioDoneAt! && newest <= this.now()) {
+        if (!this.current(m.id)) continue;
+        this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(newest, m.id);
+        m.audioDoneAt = newest;
+        if (this.now() < newest + AUDIO_RETENTION[this.options.setting()]) continue;
+      }
       if (m.audioLegacy && !this.decision()) {
         const size = await this.files(m.id, m.audioGeneration);
         if (size.bytes && this.current(m.id)) { count++; bytes += size.bytes; } // not one deleted during the scan

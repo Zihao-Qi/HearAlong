@@ -55,21 +55,22 @@ export async function openSettings(directory: string, options: { hasRecordings: 
   /** One at a time; applied only once saved. Each change applies to the settings as the save before it left them. */
   const save = async (change: Partial<Settings>) => {
     const write = writing.catch(() => {}).then(async () => {
-      // A file that could not be read is moved aside, never overwritten: it may still hold the user's choices.
-      if (unreadable) {
-        const aside = join(directory, `settings.unreadable-${randomUUID()}.json`);
-        await rename(path, aside); unreadable = false;
-        log(`The settings file that could not be read was kept as ${aside}`);
-      }
       const candidate = { ...settings, ...change }, tmp = `${path}.${randomUUID()}.tmp`;
       try {
         const file = await open(tmp, 'wx', 0o600);
         // On the disk before it takes the old file's place, so a power loss cannot leave an empty settings file.
         try { await file.writeFile(JSON.stringify(candidate)); await file.sync(); } finally { await file.close(); }
+        // A file that could not be read is moved aside, never overwritten: it may still hold the user's choices.
+        if (unreadable) {
+          const aside = join(directory, `settings.unreadable-${randomUUID()}.json`);
+          const moved = await rename(path, aside).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+          unreadable = false;
+          if (moved) log(`The settings file that could not be read was kept as ${aside}`);
+        }
         await rename(tmp, path);
       } catch (error) { await rm(tmp, { force: true }).catch(() => {}); throw error; }
-      settings = candidate;
       await syncDirectory(directory);
+      settings = candidate;
     });
     writing = write;
     await write;

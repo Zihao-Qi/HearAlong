@@ -232,9 +232,9 @@ export async function startServer(options: {
     finishPendingMeetingDeletions(store, message => console.log(message));
     // Audio files are never removed here for want of a row: the database may be missing or older than they are. Retention and
     // "Delete this meeting" remove a meeting's whole folder, files without a row included.
-    const unknown = await store.audioWithoutMeeting();
-    if (unknown.length) console.warn(`${unknown.length} recording folder(s) belong to no meeting in the database; they are kept: ${unknown.join(', ')}`);
-    const settingsFile = await openSettings(directory, { hasRecordings: store.meetings().length > 0 || unknown.length > 0 });
+    const unknown = await store.audioWithoutMeeting().catch(error => { console.warn(`The recordings folder could not be read: ${errorText(error)}`); return null; });
+    if (unknown?.length) console.warn(`${unknown.length} recording folder(s) belong to no meeting in the database; they are kept: ${unknown.join(', ')}`);
+    const settingsFile = await openSettings(directory, { hasRecordings: store.meetings().length > 0 || unknown?.length !== 0 });
     let settings = settingsFile.current();
     startup.settings = settingsFile.settled;
     const saveSettings = async (change: Partial<Settings>) => { await settingsFile.save(change); settings = settingsFile.current(); };

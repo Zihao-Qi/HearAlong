@@ -707,9 +707,10 @@ export class MeetingStore {
   /** Recording folders of no meeting here: the database is missing or older than they are. Run after pending deletions finish. */
   async audioWithoutMeeting(): Promise<string[]> {
     const root = join(this.directory, 'audio'), known = new Set(this.meetings().map(m => m.id)), unknown: string[] = [];
-    for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    const absent = (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error; };
+    for (const entry of await readdir(root, { withFileTypes: true }).catch(absent)) {
       if (!entry.isDirectory() || known.has(entry.name) || !/^[a-f0-9-]{36}$/.test(entry.name)) continue;
-      if ((await readdir(join(root, entry.name)).catch(() => [])).some(name => name.endsWith('.f32'))) unknown.push(entry.name);
+      if ((await readdir(join(root, entry.name)).catch(absent)).some(name => name.endsWith('.f32'))) unknown.push(entry.name);
     }
     return unknown;
   }
@@ -804,7 +805,7 @@ export class MeetingStore {
   }
   /** Both exports share entries and paragraph boundaries; only their presentation differs. */
   private transcriptParagraphs(id: string, mode: 'corrected' | 'raw', locale?: string, plain = false) {
-    const prefix = (ms: number) => plain ? '' : `[${new Date(ms).toISOString().slice(11, 19)}] `;
+    const prefix = (ms: number) => plain ? '' : `[${String(Math.floor(ms / 3_600_000)).padStart(2, '0')}${new Date(ms).toISOString().slice(13, 19)}] `;
     // Exports use the same sentence-aware, per-speaker grouping as both transcript views.
     const { labelled, roleOf } = this.speakers(id);
     const segments = this.segments(id);

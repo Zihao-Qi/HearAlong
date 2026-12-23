@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -99,6 +99,41 @@ test('audio newer than the database stays with its meeting, and goes with it', a
   } finally { await f.close(); }
 });
 
+test('audio newer than an older copy of the database gets its own full time', async () => {
+  const f = await fixture();
+  try {
+    await f.start(); const { meeting } = await f.record(), newer = join(f.directory, 'audio', meeting.id, `${randomUUID()}.f32`);
+    await f.stop(); // the copy of the database knows only the first recording, long done
+    f.advance(3 * AUDIO_RETENTION.day); await writeFile(newer, Buffer.alloc(64000));
+    const written = (START + 3 * AUDIO_RETENTION.day - 3_600_000) / 1000; await utimes(newer, written, written);
+    await f.start(); assert.ok(await exists(newer)); assert.equal(f.app.store.meeting(meeting.id).audioRemovedAt, null);
+    f.advance(AUDIO_RETENTION.day); await f.app.audioRetention.run(); assert.equal(await exists(newer), false);
+  } finally { await f.close(); }
+});
+
+test('a file left by a crash before the first recording row does not mark the meeting as removed; it goes with the meeting', async () => {
+  const f = await fixture();
+  try {
+    await f.start(); const meeting = f.app.store.createMeeting('Fictional'), folder = join(f.directory, 'audio', meeting.id), left = join(folder, `${randomUUID()}.frame.f32`);
+    await mkdir(folder, { recursive: true }); await writeFile(left, Buffer.alloc(64000));
+    await f.stop(); f.advance(3 * AUDIO_RETENTION.day); await f.start();
+    const { audioRemovedAt, audioEmpty } = f.app.store.meeting(meeting.id);
+    assert.deepEqual([audioRemovedAt, audioEmpty], [null, 1]); assert.ok(await exists(left));
+    f.app.store.deleteMeeting(meeting.id); assert.equal(await exists(folder), false);
+  } finally { await f.close(); }
+});
+
+test('a recordings folder that cannot be read counts as recordings', async t => {
+  if (process.getuid?.() === 0) return t.skip('root ignores folder permissions');
+  for (const inner of [false, true]) {
+    const f = await fixture(), audio = join(f.directory, 'audio'), locked = inner ? join(audio, randomUUID()) : audio;
+    try {
+      await mkdir(locked, { recursive: true }); await chmod(locked, 0o000);
+      await f.start(); assert.equal(await f.retention(), 'always');
+    } finally { await chmod(locked, 0o700); await f.close(); }
+  }
+});
+
 test('an unreadable settings file is never overwritten while it cannot be moved aside', async t => {
   if (process.getuid?.() === 0) return t.skip('root ignores folder permissions');
   const directory = await mkdtemp(join(tmpdir(), 'settings-')), path = join(directory, 'settings.json'), log: string[] = [];
@@ -111,6 +146,11 @@ test('an unreadable settings file is never overwritten while it cannot be moved 
     assert.equal(await readFile(path, 'utf8'), '{"cut');
     await chmod(directory, 0o700); await settings.save({ audioRetention: 'week' });
     assert.equal(JSON.parse(await readFile(path, 'utf8')).audioRetention, 'week'); assert.equal((await aside(directory)).length, 1);
+    // Removed by hand meanwhile: nothing to keep, and saving works.
+    await writeFile(path, '{"cut'); await chmod(directory, 0o500);
+    const again = await openSettings(directory, { hasRecordings: true, log: () => {} });
+    await chmod(directory, 0o700); await rm(path); await again.save({ audioRetention: 'month' });
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).audioRetention, 'month'); assert.equal((await aside(directory)).length, 1);
   } finally { await chmod(directory, 0o700); await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -130,10 +170,18 @@ test('a meeting continued past 8 hours keeps recording; a nonsense start is stil
   const f = await fixture();
   try {
     await f.start(); const meeting = f.app.store.createMeeting('Fictional'), source = `mic:${randomUUID()}`, hours = 3_600_000;
-    const frame = (sequence: number, startMs: number) => f.request(`/api/meetings/${meeting.id}/pcm`, 'POST', Buffer.alloc(64000),
-      { 'Content-Type': 'application/octet-stream', 'X-Audio-Source': source, 'X-Sequence': String(sequence), 'X-Sample-Rate': '16000', 'X-Start-Ms': String(startMs) });
+    const frame = (sequence: number, startMs: number, from = source) => f.request(`/api/meetings/${meeting.id}/pcm`, 'POST', Buffer.alloc(64000),
+      { 'Content-Type': 'application/octet-stream', 'X-Audio-Source': from, 'X-Sequence': String(sequence), 'X-Sample-Rate': '16000', 'X-Start-Ms': String(startMs) });
     for (const [sequence, start] of [[0, 8 * hours - 1000], [1, 8 * hours], [2, 8 * hours + 1000]]) { const reply = await frame(sequence, start); assert.equal(reply.status, 201, await reply.text()); }
     assert.equal(f.app.store.audioEndMs(meeting.id), 8 * hours + 2000);
     assert.equal((await frame(3, 1e12)).status, 400);
+    // Past a day the export counts on, and past what a WAV header can state (37 hours) the audio still plays.
+    const later = `mic:${randomUUID()}`, end = (from: string, lastSequence: number) => f.request(`/api/meetings/${meeting.id}/pcm/end`, 'POST', JSON.stringify({ source: from, lastSequence }));
+    assert.equal((await end(source, 2)).status, 200); assert.equal((await frame(0, 38 * hours, later)).status, 201); assert.equal((await end(later, 0)).status, 200);
+    await f.app.jobs!.wait(); assert.match(f.app.store.markdown(meeting.id), /\[38:00:00\]/); assert.match(f.app.store.markdown(meeting.id), /\[07:59:59\]/);
+    const cookie = (await fetch(f.app.url)).headers.get('set-cookie')!.split(';')[0];
+    const audio = await fetch(`${f.app.url}/api/meetings/${meeting.id}/audio`, { headers: { Cookie: cookie, Range: 'bytes=0-43' } });
+    assert.equal(audio.status, 206); const header = Buffer.from(await audio.arrayBuffer());
+    assert.deepEqual([header.length, header.readUInt32LE(4), header.readUInt32LE(40)], [44, 0xFFFFFFFF, 0xFFFFFFFF]);
   } finally { await f.close(); }
 });
