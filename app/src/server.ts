@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, readdir, open, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
@@ -17,12 +17,12 @@ import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
 import { SpeechSetup, type SetupOptions } from './setup/service.ts';
 import { AiSetup } from './setup/ai.ts';
 import { ChatGptSignIn, type ChatGptOptions } from './setup/chatgpt.ts';
-import type { ModeSettings } from './setup/ai-settings.ts';
-import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, setPiAdmission, stopPiRuns, type KeyProvider } from './pi-command.ts';
+import { isKeyProvider, RECOMMENDED_LOCAL_MODEL, setPiAdmission, stopPiRuns } from './pi-command.ts';
 import { ApiKeys, Keychain } from './setup/api-keys.ts';
 import { probeDuration, CHUNK_SECONDS } from './audio.ts';
 import { serveMeetingAudio } from './listen.ts';
-import { AudioRetention, isAudioRetention, type AudioRetentionSetting } from './audio-retention.ts';
+import { AudioRetention, isAudioRetention } from './audio-retention.ts';
+import { isBoardModel, openSettings, type Settings } from './settings.ts';
 import { MeetingStore, type Chunk, type Mode } from './store.ts';
 import { finishPendingMeetingDeletions, inspectMeetingDeletion } from './delete-meeting.ts';
 import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
@@ -63,6 +63,11 @@ type Quick = { ask(prompt: string): Promise<{ text: string }>; close?(): Promise
 type Heavy = (prompt: string, options: { cwd: string; readRoots: string[]; sessionDir: string; signal: AbortSignal }) => Promise<{ text: string; provider?: string; model?: string }>;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+/**
+ * Refuses only a nonsense start (over 11 days into a meeting). Positions add up each time a meeting is continued, and a refused
+ * frame ends the recording, so this is no limit on how long a meeting may be.
+ */
+const MAX_AUDIO_START_MS = 1_000_000 * 1000;
 class HttpError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 async function body(req: IncomingMessage, maxBytes: number) {
   const chunks: Buffer[] = [];
@@ -225,45 +230,14 @@ export async function startServer(options: {
     store = new MeetingStore(directory);
     // A committed deletion must finish before recognition, notes/actions, boards or plans load their job records.
     finishPendingMeetingDeletions(store, message => console.log(message));
-    await store.removeOrphanAudioFiles(); // Under the lock, before any job or incoming recording can create files.
-    const settingsPath = join(directory, 'settings.json');
-    type BoardModel = 'quick' | 'main';
-    const isBoardModel = (v: unknown): v is BoardModel => v === 'quick' || v === 'main';
-    let settings: ModeSettings & { boardModel: BoardModel; autoAnswers: boolean; miniOpensItself: boolean; audioRetention: AudioRetentionSetting; speechModelPath: string | null; setupSeen: boolean; mainModel: string | null; quickModel: string | null;
-      /** Providers with a key in the Keychain, and those whose key a failed change may have altered: names only, never a key. */
-      apiKeys: KeyProvider[]; apiKeysUnconfirmed: KeyProvider[] } = {
-      boardModel: 'quick', autoAnswers: true, miniOpensItself: false, audioRetention: 'day', speechModelPath: null, setupSeen: false, mainModel: null, quickModel: null, apiKeys: [], apiKeysUnconfirmed: [],
-    };
-    try {
-      const saved = JSON.parse(await readFile(settingsPath, 'utf8'));
-      if (isAudioRetention(saved.audioRetention)) settings.audioRetention = saved.audioRetention;
-      if (isBoardModel(saved.boardModel)) settings.boardModel = saved.boardModel;
-      else if (saved.boardModel === 'luna') settings.boardModel = 'quick';
-      else if (saved.boardModel === 'sol') settings.boardModel = 'main';
-      for (const key of ['mainModel', 'quickModel'] as const) if (typeof saved[key] === 'string' && saved[key].trim()) settings[key] = saved[key];
-      if (typeof saved.autoAnswers === 'boolean') settings.autoAnswers = saved.autoAnswers;
-      if (typeof saved.miniOpensItself === 'boolean') settings.miniOpensItself = saved.miniOpensItself;
-      if (typeof saved.speechModelPath === 'string' && saved.speechModelPath.trim()) settings.speechModelPath = saved.speechModelPath;
-      if (typeof saved.setupSeen === 'boolean') settings.setupSeen = saved.setupSeen;
-      if (['local', 'cloud', 'off'].includes(saved.aiMode)) settings.aiMode = saved.aiMode;
-      for (const key of ['localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel'] as const) if (typeof saved[key] === 'string') settings[key] = saved[key];
-      if (Array.isArray(saved.cloudConsent?.providers) && saved.cloudConsent.providers.every((p: unknown) => typeof p === 'string') && Number.isFinite(saved.cloudConsent.time)) settings.cloudConsent = saved.cloudConsent;
-      if (typeof saved.cloudNotice === 'boolean') settings.cloudNotice = saved.cloudNotice;
-      for (const key of ['apiKeys', 'apiKeysUnconfirmed'] as const) if (Array.isArray(saved[key])) settings[key] = [...new Set((saved[key] as unknown[]).filter(isKeyProvider))];
-    } catch { /* defaults */ }
-    let settingsWrite: Promise<unknown> = Promise.resolve();
-    startup.settings = () => settingsWrite;
-    const saveSettings = async (change: Partial<typeof settings>) => {
-      const write = settingsWrite.catch(() => {}).then(async () => {
-        const candidate = { ...settings, ...change };
-        const tmp = `${settingsPath}.${randomUUID()}.tmp`;
-        await writeFile(tmp, JSON.stringify(candidate), { mode: 0o600 });
-        await rename(tmp, settingsPath);
-        settings = candidate;
-      });
-      settingsWrite = write;
-      await write;
-    };
+    // Audio files are never removed here for want of a row: the database may be missing or older than they are. Retention and
+    // "Delete this meeting" remove a meeting's whole folder, files without a row included.
+    const unknown = await store.audioWithoutMeeting();
+    if (unknown.length) console.warn(`${unknown.length} recording folder(s) belong to no meeting in the database; they are kept: ${unknown.join(', ')}`);
+    const settingsFile = await openSettings(directory, { hasRecordings: store.meetings().length > 0 || unknown.length > 0 });
+    let settings = settingsFile.current();
+    startup.settings = settingsFile.settled;
+    const saveSettings = async (change: Partial<Settings>) => { await settingsFile.save(change); settings = settingsFile.current(); };
     const speechSetup = new SpeechSetup(directory, () => settings, saveSettings, options.setup);
     setup = speechSetup;
     await speechSetup.initialize();
@@ -1611,7 +1585,7 @@ export async function startServer(options: {
           if (source.startsWith('app:') && [...recording.get(meetingId) ?? []].some(other => other !== source && isRemote(other))) throw new HttpError(409, 'Only one call source can record at a time.');
           const sequence = numberInRange(req.headers['x-sequence'], 0, 1_000_000, 'Sequence');
           const sampleRate = numberInRange(req.headers['x-sample-rate'], 8000, 96000, 'Sample rate');
-          const startMs = numberInRange(req.headers['x-start-ms'], 0, 8 * 3600 * 1000, 'Audio start');
+          const startMs = numberInRange(req.headers['x-start-ms'], 0, MAX_AUDIO_START_MS, 'Audio start');
           if (!Number.isInteger(sequence) || !Number.isInteger(sampleRate)) throw new HttpError(400, 'Sequence and sample rate must be integers.');
           if (sampleRate !== 16000) throw new HttpError(400, 'Live audio must be 16 kHz mono.');
           // Admitted headers prove the helper is alive even while its body or source queue is waiting.
@@ -1835,7 +1809,7 @@ export async function startServer(options: {
         () => appJobs.close(),
         // Restore process-global decoder settings only after the existing audio work has stopped.
         () => speechSetup.close().catch(error => console.warn(`Could not close speech setup: ${(error as Error).message}`)),
-        () => settingsWrite.catch(error => console.warn(`Could not save settings: ${(error as Error).message}`)),
+        () => settingsFile.settled().catch(error => console.warn(`Could not save settings: ${(error as Error).message}`)),
         () => audioRetention.observe(true), // persist completed meetings' stop time, without scheduling any deletion
         () => appStore.close(),
         () => releasePiAdmission?.(),
