@@ -95,15 +95,16 @@ export class AudioRetention {
   }
   private async files(id: string, generation?: number) {
     const path = await this.folder(id);
-    if (!path) return { count: 0, bytes: 0, newest: 0 };
+    const written = new Map<string, number>(); // each file's modification time
+    if (!path) return { count: 0, bytes: 0, newest: 0, written };
     let count = 0, bytes = 0, newest = 0;
     for (const name of await this.names(path)) {
       const s = await lstat(join(path, name)).catch(() => null);
       if ((generation === undefined ? name.endsWith('.f32') : this.inGeneration(name, generation)) && s?.isFile()) {
-        count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs);
+        count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs); written.set(name, s.mtimeMs);
       }
     }
-    return { count, bytes, newest };
+    return { count, bytes, newest, written };
   }
   /** A folder's names; none once the meeting was deleted meanwhile (its folder goes with it). */
   private async names(path: string) {
@@ -138,14 +139,12 @@ export class AudioRetention {
     return Boolean(this.store.db.prepare(`SELECT 1 FROM chunks WHERE meetingId=? AND sampleRate IS NOT NULL
       UNION ALL SELECT 1 FROM frames WHERE meetingId=? LIMIT 1`).get(id, id));
   }
-  /** When the newest audio file without a row was written; 0 without any. */
-  private async newestWithoutRow(id: string) {
-    const path = await this.folder(id);
-    if (!path) return 0;
+  /** When the newest of these files without a row was written; 0 without any. No disk work, so the meeting cannot change meanwhile. */
+  private newestWithoutRow(id: string, generation: number, written: Map<string, number>) {
     const known = new Set((this.store.db.prepare(`SELECT path FROM chunks WHERE meetingId=? UNION SELECT path FROM frames WHERE meetingId=?
       UNION SELECT path FROM chunk_originals WHERE meetingId=?`).all(id, id, id) as { path: string }[]).map(row => basename(row.path)));
     let newest = 0;
-    for (const name of await this.names(path)) if (name.endsWith('.f32') && !known.has(name)) newest = Math.max(newest, (await lstat(join(path, name)).catch(() => null))?.mtimeMs ?? 0);
+    for (const [name, time] of written) if (this.inGeneration(name, generation) && !known.has(name)) newest = Math.max(newest, time);
     return newest;
   }
   private async sweep() {
@@ -193,12 +192,10 @@ export class AudioRetention {
       }
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
       // Files newer than all this database knows (it was put back from an older copy) get their full time as well.
-      const newest = await this.newestWithoutRow(m.id);
-      if (this.stopped) return;
-      if (newest > m.audioDoneAt! && newest <= this.now()) {
-        if (!this.current(m.id)) continue;
+      // The clock may have been set back a little since; a date far ahead says nothing.
+      const newest = this.newestWithoutRow(m.id, m.audioGeneration, owned.written);
+      if (newest > m.audioDoneAt! && newest <= this.now() + 5 * 60_000) {
         this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(newest, m.id);
-        m.audioDoneAt = newest;
         if (this.now() < newest + AUDIO_RETENTION[this.options.setting()]) continue;
       }
       if (m.audioLegacy && !this.decision()) {

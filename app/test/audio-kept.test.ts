@@ -99,15 +99,21 @@ test('audio newer than the database stays with its meeting, and goes with it', a
   } finally { await f.close(); }
 });
 
-test('audio newer than an older copy of the database gets its own full time', async () => {
+for (const [name, offset, generation, kept] of [
+  ['an hour ago', -3_600_000, '', true], ['a moment ahead of a clock that was set back', 60_000, '', true],
+  ['far in the future', 365 * AUDIO_RETENTION.day, '', false], ['by a later recording after a removal', -3_600_000, 'g1-', true],
+] as const) test(`audio an older copy of the database does not know, written ${name}`, async () => {
   const f = await fixture();
   try {
-    await f.start(); const { meeting } = await f.record(), newer = join(f.directory, 'audio', meeting.id, `${randomUUID()}.f32`);
-    await f.stop(); // the copy of the database knows only the first recording, long done
+    await f.start(); const { meeting, path } = await f.record(), newer = join(f.directory, 'audio', meeting.id, `${generation}${randomUUID()}.f32`);
+    await f.stop(); // the database knows only the first recording, done long ago
     f.advance(3 * AUDIO_RETENTION.day); await writeFile(newer, Buffer.alloc(64000));
-    const written = (START + 3 * AUDIO_RETENTION.day - 3_600_000) / 1000; await utimes(newer, written, written);
-    await f.start(); assert.ok(await exists(newer)); assert.equal(f.app.store.meeting(meeting.id).audioRemovedAt, null);
-    f.advance(AUDIO_RETENTION.day); await f.app.audioRetention.run(); assert.equal(await exists(newer), false);
+    const written = (START + 3 * AUDIO_RETENTION.day + offset) / 1000; await utimes(newer, written, written);
+    await f.start(); assert.equal(await exists(newer), kept);
+    // A later generation is not this one's: it neither holds back the removal of the known audio nor goes with it.
+    assert.equal(await exists(path), kept && !generation);
+    f.advance(AUDIO_RETENTION.day + 120_000); await f.app.audioRetention.run();
+    assert.equal(await exists(newer), Boolean(generation), 'removed after its full time');
   } finally { await f.close(); }
 });
 
@@ -182,6 +188,6 @@ test('a meeting continued past 8 hours keeps recording; a nonsense start is stil
     const cookie = (await fetch(f.app.url)).headers.get('set-cookie')!.split(';')[0];
     const audio = await fetch(`${f.app.url}/api/meetings/${meeting.id}/audio`, { headers: { Cookie: cookie, Range: 'bytes=0-43' } });
     assert.equal(audio.status, 206); const header = Buffer.from(await audio.arrayBuffer());
-    assert.deepEqual([header.length, header.readUInt32LE(4), header.readUInt32LE(40)], [44, 0xFFFFFFFF, 0xFFFFFFFF]);
+    assert.deepEqual([header.length, header.readUInt32LE(4), header.readUInt32LE(40)], [44, 0xFFFFFFFE, 0xFFFFFFFE]);
   } finally { await f.close(); }
 });
