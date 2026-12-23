@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { MeetingStore } from '../src/store.ts';
 import { AudioRetention } from '../src/audio-retention.ts';
+import { Projects } from '../src/projects.ts';
 import { startServer } from '../src/server.ts';
 
 async function withStore(work: (store: MeetingStore, directory: string) => void | Promise<void>) {
@@ -78,7 +79,11 @@ test('looking for waiting audio and blocks reads only those, also in a database 
       const plan = (sql: string) => (again.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(sql.match(/\?/g) ?? []).map(() => 'x')) as { detail: string }[]).map(row => row.detail).join('; ');
       assert.equal(frames.length, 6); assert.equal(asked.length, 3);
       for (const sql of frames) assert.match(plan(sql), /^(SCAN|SEARCH) frames USING (COVERING )?INDEX frames_waiting\b[^;]*$/, sql);
-      for (const sql of asked) { assert.match(plan(sql), /chunk_queue \(status/, sql); assert.doesNotMatch(plan(sql), /SCAN|autoindex/, sql); }
+      assert.match(plan(asked[0]), /^SEARCH chunks USING (COVERING )?INDEX chunks_unfinished \(meetingId=\?\)$/);
+      assert.match(plan(asked[1]), /^SEARCH chunks USING (COVERING )?INDEX chunks_unfinished \(meetingId=\?\)$/);
+      assert.match(plan(asked[2]), /^SEARCH chunks USING COVERING INDEX chunk_queue \(status=\?\)$/);
+      // What SQLite itself looks up for every block it deletes.
+      assert.match(plan('SELECT 1 FROM frames WHERE windowChunkId=?'), /^SEARCH frames USING COVERING INDEX frames_window\b/);
     } finally { again.close(); }
   });
 });
@@ -121,5 +126,41 @@ test('working: recent audio, waiting audio, a transcription and a replay count; 
     assert.equal(await working(), true, 'the replay plays');
     now += 5000;
     assert.equal(await working(), false, 'the replay ended');
+    for (const none of ['', 'null']) {
+      app.store.db.prepare('UPDATE meetings SET replay=? WHERE id=?').run(none, id);
+      assert.equal(await working(), false, `no replay: ${JSON.stringify(none)}`);
+    }
   } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('working: a running glossary build counts; a failed one does not, and looks up no meeting', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'status-build-')), materials = await mkdtemp(join(tmpdir(), 'status-materials-'));
+  let fail: (() => void) | undefined;
+  const app = await startServer({ directory, port: 0, recognizer: null, drafts: null, quick: null, actions: null, board: null,
+    heavy: () => new Promise((_, reject) => { fail = () => reject(new Error('fixture failed')); }) });
+  try {
+    const cookie = (await fetch(app.url)).headers.get('set-cookie')!.split(';')[0];
+    const call = (path: string, body?: unknown) => fetch(app.url + path, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
+      headers: { Cookie: cookie, Origin: app.url, 'Content-Type': 'application/json' } });
+    const working = async () => (await (await call('/api/helper/status')).json()).working as boolean;
+    const until = async (done: () => boolean | Promise<boolean>) => { for (let i = 0; i < 300 && !await done(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(await done()); };
+    const { id: other } = app.store.createMeeting('Weekly sync'), { id } = app.store.createMeeting('Planning');
+    const build = async (meetingId: string) => {
+      fail = undefined;
+      assert.equal((await call(`/api/meetings/${meetingId}/materials`, { path: materials })).status, 201);
+      assert.equal((await call(`/api/meetings/${meetingId}/glossary/build`, {})).status, 202);
+      await until(() => Boolean(fail));
+    };
+    await build(id);
+    assert.equal(await working(), true);
+    fail!();
+    await until(async () => !await working());
+    const scope = t.mock.method(Projects.prototype, 'scope');
+    assert.equal(await working(), false);
+    assert.equal(scope.mock.callCount(), 0);
+    assert.ok((await (await call(`/api/meetings/${id}/glossary`)).json()).building?.error, 'the failed build is still listed');
+    await build(other);
+    app.store.db.prepare('UPDATE meetings SET createdAt=createdAt+1000 WHERE id=?').run(id); // the failed one is asked first
+    assert.equal((await (await call('/api/helper/status')).json()).title, 'Weekly sync');
+  } finally { fail?.(); await app.close(); for (const path of [directory, materials]) await rm(path, { recursive: true, force: true }); }
 });

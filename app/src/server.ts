@@ -556,7 +556,13 @@ export async function startServer(options: {
       models: async kind => ai.allow(await planModel(kind, () => ai.require('main'))),
       materialEvidence: (path, blocks) => files.evidenceAllowed(path, blocks),
       final: id => !stillComing(id), stale: id => notesJobs.status(id).then(s => s.stale), changed: id => changed(id), published: id => syncAnswers(id) });
-    /** The jobs running for a meeting, in words; without a glossary build, all of it is answered from memory. */
+    // A failed build stays listed with its error, so only a running one is worth looking up each meeting's glossary.
+    const buildingNow = (meetingId: string) => {
+      if (![...building.values()].some(build => !build.error)) return false;
+      const build = building.get(projects.scope(meetingId).glossaryScope);
+      return Boolean(build && !build.error);
+    };
+    /** The jobs running for a meeting, in words; all of it from memory unless a glossary is being built. */
     const jobsOf = (meetingId: string) => [
       ...(notesJobs.busy(meetingId) ? ['the notes'] : []),
       ...(proposals.busy(meetingId) ? ['the memory update'] : []),
@@ -564,7 +570,7 @@ export async function startServer(options: {
       ...(explorations.busy(meetingId) ? ['the plans'] : []),
       ...(boards.busy(meetingId) ? ['a board scan'] : []),
       ...(corrector?.isBusy(meetingId) ? ['the glossary corrections'] : []),
-      ...(building.size && [building.get(projects.scope(meetingId).glossaryScope)].some(build => build && !build.error) ? ['the glossary build'] : []),
+      ...(buildingNow(meetingId) ? ['the glossary build'] : []),
     ];
     /** What is running for a meeting, in words; a move waits for all of it (§8.2). Synchronous, so the caller can move right after. */
     const busy = (meetingId: string) => [

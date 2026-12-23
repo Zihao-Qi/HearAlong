@@ -134,6 +134,7 @@ export class MeetingStore {
         text TEXT NOT NULL DEFAULT '', error TEXT, metrics TEXT, hash TEXT NOT NULL,
         UNIQUE(meetingId, source, sequence));
       CREATE INDEX IF NOT EXISTS chunk_queue ON chunks(status, startMs);
+      CREATE INDEX IF NOT EXISTS chunks_unfinished ON chunks(meetingId) WHERE status<>'completed';
       CREATE TABLE IF NOT EXISTS chunk_originals (id TEXT PRIMARY KEY REFERENCES chunks(id),
         meetingId TEXT NOT NULL REFERENCES meetings(id), path TEXT NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS segments (id TEXT PRIMARY KEY, meetingId TEXT NOT NULL REFERENCES meetings(id),
@@ -149,6 +150,8 @@ export class MeetingStore {
       -- The full index before it goes: SQLite would still pick that one.
       CREATE INDEX IF NOT EXISTS frames_waiting ON frames(meetingId, source, sequence) WHERE windowChunkId IS NULL;
       DROP INDEX IF EXISTS frames_held;
+      -- Deleting a block checks that no frame still points to it: without this, every frame of every meeting is read per block.
+      CREATE INDEX IF NOT EXISTS frames_window ON frames(windowChunkId) WHERE windowChunkId IS NOT NULL;
       CREATE TABLE IF NOT EXISTS capture_gaps (meetingId TEXT NOT NULL REFERENCES meetings(id), source TEXT NOT NULL,
         atMs REAL NOT NULL, fromWallMs REAL NOT NULL, toWallMs REAL NOT NULL, reason TEXT,
         PRIMARY KEY (meetingId, source, atMs));
@@ -409,8 +412,8 @@ export class MeetingStore {
   }
   /** Any meeting's replay still playing. */
   replaying(now = Date.now()): boolean {
-    return (this.db.prepare('SELECT replay FROM meetings WHERE replay IS NOT NULL').all() as { replay: string }[])
-      .some(row => { const replay = JSON.parse(row.replay) as Replay; return this.replayPositionMs(replay, now) < replay.durationMs; });
+    return (this.db.prepare('SELECT id FROM meetings WHERE replay IS NOT NULL').all() as { id: string }[])
+      .some(({ id }) => { const replay = this.replay(id); return Boolean(replay && this.replayPositionMs(replay, now) < replay.durationMs); });
   }
   /** The single answer to "what has been said so far" for the UI, corrections and later agents. */
   visibleSegments(meetingId: string, now = Date.now()): Segment[] {
@@ -516,15 +519,15 @@ export class MeetingStore {
     return Boolean(this.db.prepare(`SELECT 1 FROM chunks WHERE sampleRate IS NOT NULL AND path <> ''
       AND ((status='queued' AND attempts=0) OR (status='running' AND attempts=1)) LIMIT 1`).get());
   }
-  /* The checks below run for every meeting, several times a second in all: each reads only the rows it looks for. The "+" keeps
-   * SQLite on the status index, where unfinished blocks are few, and off the meeting's own blocks, which are many. */
+  // The checks below run for every meeting, some several times a second: each reads only the rows it looks for (chunks_unfinished,
+  // frames_waiting), never a whole meeting's.
   /** A block of this meeting waiting for transcription or in it. */
   transcribing(meetingId: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE +meetingId=? AND status IN ('queued','running') LIMIT 1").get(meetingId));
+    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE meetingId=? AND status<>'completed' AND status IN ('queued','running') LIMIT 1").get(meetingId));
   }
   /** Any block of this meeting not completed, whatever else its status says: also failed and cancelled ones. */
   hasUnfinishedChunk(meetingId: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE +meetingId=? AND (status<'completed' OR status>'completed') LIMIT 1").get(meetingId));
+    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE meetingId=? AND status<>'completed' LIMIT 1").get(meetingId));
   }
   hasChunk(meetingId: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM chunks WHERE meetingId=? LIMIT 1').get(meetingId));
