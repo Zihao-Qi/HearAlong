@@ -23,7 +23,7 @@ import { probeDuration, CHUNK_SECONDS } from './audio.ts';
 import { serveMeetingAudio } from './listen.ts';
 import { AudioRetention, isAudioRetention } from './audio-retention.ts';
 import { isBoardModel, openSettings, type Settings } from './settings.ts';
-import { MeetingStore, type Chunk, type Mode } from './store.ts';
+import { MeetingStore, type Mode } from './store.ts';
 import { finishPendingMeetingDeletions, inspectMeetingDeletion } from './delete-meeting.ts';
 import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
@@ -486,16 +486,16 @@ export async function startServer(options: {
     // Unvalidated bodies need a temporary guard, not a durable recording claim or a fresh activity timestamp.
     const receivingPcm = new Map<string, number>();
     const importing = new Set<string>();
-    const isRecording = (meetingId: string) => Boolean(appStoreRef.heldFrames(meetingId).length
-      || (recording.get(meetingId)?.size && clock() - (lastPcmAt.get(meetingId) ?? 0) < 60_000));
-    const stillComing = (meetingId: string, chunks?: Chunk[]) => {
+    const recentAudio = (meetingId: string) => Boolean(recording.get(meetingId)?.size && clock() - (lastPcmAt.get(meetingId) ?? 0) < 60_000);
+    const isRecording = (meetingId: string) => recentAudio(meetingId) || appStoreRef.hasHeldFrame(meetingId);
+    const stillComing = (meetingId: string) => {
       const replay = appStoreRef.replay(meetingId);
       return receivingPcm.has(meetingId) || isRecording(meetingId) || Boolean(replay && appStoreRef.replayPositionMs(replay, clock()) < replay.durationMs)
-        || (chunks ?? appStoreRef.chunks(meetingId)).some(c => c.status === 'queued' || c.status === 'running');
+        || appStoreRef.transcribing(meetingId);
     };
     // Explorations (M7b): the plan pass and Explore further, one at a time across the app, after any recording or replay and
     // after the meeting's own notes, memory update and actions. What a run computes comes with its request; this is its runtime.
-    const replaying = () => appStoreRef.meetings().some(m => { const replay = appStoreRef.replay(m.id); return Boolean(replay && appStoreRef.replayPositionMs(replay, clock()) < replay.durationMs); });
+    const replaying = () => appStoreRef.replaying(clock());
     // In-flight bodies count for admission immediately, but only accepted frames publish lasting recording activity.
     const recordingAnywhere = () => receivingPcm.size > 0 || capture.recording() || [...recording.keys()].some(id => isRecording(id));
     const localLiveUnavailable = () => ai.mode() === 'local' && recordingAnywhere() ? 'The local Board and corrections wait until recording stops.' : null;
@@ -556,17 +556,21 @@ export async function startServer(options: {
       models: async kind => ai.allow(await planModel(kind, () => ai.require('main'))),
       materialEvidence: (path, blocks) => files.evidenceAllowed(path, blocks),
       final: id => !stillComing(id), stale: id => notesJobs.status(id).then(s => s.stale), changed: id => changed(id), published: id => syncAnswers(id) });
-    /** What is running for a meeting, in words; a move waits for all of it (§8.2). Synchronous, so the caller can move right after. */
-    const busy = (meetingId: string) => [
-      ...(isRecording(meetingId) || receivingPcm.has(meetingId) ? ['the recording'] : []),
-      ...((() => { const replay = appStoreRef.replay(meetingId); return replay && appStoreRef.replayPositionMs(replay, clock()) < replay.durationMs; })() ? ['the replay'] : []),
+    /** The jobs running for a meeting, in words; without a glossary build, all of it is answered from memory. */
+    const jobsOf = (meetingId: string) => [
       ...(notesJobs.busy(meetingId) ? ['the notes'] : []),
       ...(proposals.busy(meetingId) ? ['the memory update'] : []),
       ...(actionJobs.busy(meetingId) ? ['an action'] : []),
       ...(explorations.busy(meetingId) ? ['the plans'] : []),
       ...(boards.busy(meetingId) ? ['a board scan'] : []),
       ...(corrector?.isBusy(meetingId) ? ['the glossary corrections'] : []),
-      ...(building.get(projects.scope(meetingId).glossaryScope) && !building.get(projects.scope(meetingId).glossaryScope)!.error ? ['the glossary build'] : []),
+      ...(building.size && [building.get(projects.scope(meetingId).glossaryScope)].some(build => build && !build.error) ? ['the glossary build'] : []),
+    ];
+    /** What is running for a meeting, in words; a move waits for all of it (§8.2). Synchronous, so the caller can move right after. */
+    const busy = (meetingId: string) => [
+      ...(isRecording(meetingId) || receivingPcm.has(meetingId) ? ['the recording'] : []),
+      ...((() => { const replay = appStoreRef.replay(meetingId); return replay && appStoreRef.replayPositionMs(replay, clock()) < replay.durationMs; })() ? ['the replay'] : []),
+      ...jobsOf(meetingId),
     ];
     /** Materials being added, by meeting: their row is written after a file-system check. */
     const addingMaterial = new Map<string, number>();
@@ -590,8 +594,8 @@ export async function startServer(options: {
     };
     // Drain the tail once nothing more is coming: replay finished, or no audio for a minute and nothing queued.
     const finished = (meetingId: string) => {
-      if (appStoreRef.chunks(meetingId).some(c => c.status === 'queued' || c.status === 'running')) return false;
-      if (appStoreRef.heldFrames(meetingId).length) return false; // Saved live audio not yet in a window.
+      if (appStoreRef.transcribing(meetingId)) return false;
+      if (appStoreRef.hasHeldFrame(meetingId)) return false; // Saved live audio not yet in a window.
       const replay = appStoreRef.replay(meetingId);
       if (replay) return appStoreRef.replayPositionMs(replay, clock()) >= replay.durationMs;
       return clock() - (lastPcmAt.get(meetingId) ?? 0) > 60_000;
@@ -644,7 +648,7 @@ export async function startServer(options: {
         const replay = appStoreRef.replay(meetingId);
         // Saved live audio not yet in a window keeps a live meeting open.
         const ended = replay ? appStoreRef.replayPositionMs(replay, clock()) >= replay.durationMs
-          : clock() - (lastPcmAt.get(meetingId) ?? 0) > 60_000 && !appStoreRef.heldFrames(meetingId).length;
+          : clock() - (lastPcmAt.get(meetingId) ?? 0) > 60_000 && !appStoreRef.hasHeldFrame(meetingId);
         if (ended && !endedAt.has(meetingId)) endedAt.set(meetingId, clock());
         if (!ended) endedAt.delete(meetingId);
         // "ended" already means 60 s without audio for a live meeting; a replay gets 60 s after its end for the tail.
@@ -688,7 +692,11 @@ export async function startServer(options: {
     let seenPage = false;
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    const working = () => admissions > 0 || uploading || importing.size > 0 || speechSetup.preparingSpeech || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording() || appStoreRef.queuedCount() > 0 || appStoreRef.meetings().some(m => stillComing(m.id) || busy(m.id).length > 0) || Boolean(startup.proposals?.briefPending());
+    const working = () => admissions > 0 || uploading || importing.size > 0 || speechSetup.preparingSpeech || ['downloading', 'checking'].includes(speechSetup.download.state.state) || capture.recording()
+      // Asked several times a second: what the database knows takes one small query over all meetings, never one per meeting.
+      || appStoreRef.queuedCount() > 0 || appStoreRef.hasHeldFrame() || replaying()
+      || (meetingIds.all() as { id: string }[]).some(({ id }) => receivingPcm.has(id) || recentAudio(id) || jobsOf(id).length > 0)
+      || Boolean(startup.proposals?.briefPending());
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
@@ -1399,7 +1407,7 @@ export async function startServer(options: {
             // While the transcript is empty, what its pane should say: whether the meeting has audio, and whether more text can still come.
             ...(visible.length ? {} : (() => {
               const chunks = appStore.chunks(meetingId); // read once; an import still uploading or probing has no pieces yet
-              return { audio: { pieces: chunks.length, coming: importing.has(meetingId) || stillComing(meetingId, chunks), failed: chunks.some(c => c.status === 'failed') } };
+              return { audio: { pieces: chunks.length, coming: importing.has(meetingId) || stillComing(meetingId), failed: chunks.some(c => c.status === 'failed') } };
             })()),
             ...delta,
             correction: { enabled: Boolean(corrector) && (options.quick !== undefined || ai.mode() !== 'off'), canBuild, glossary: glossary ? { version: glossary.version, origin: glossary.origin, terms: glossary.terms.length } : null,

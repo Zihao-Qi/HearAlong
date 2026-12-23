@@ -31,7 +31,7 @@ export class AudioRetention {
   private ready(m: Meeting) {
     const replay = this.store.replay(m.id);
     return !this.options.pending?.(m.id) && !this.store.recordingUnended(m.id) && !this.options.active(m.id) && !(replay && this.store.replayPositionMs(replay, this.now()) < replay.durationMs)
-      && !this.store.chunks(m.id).some(c => c.status !== 'completed') && !this.store.heldFrames(m.id).length;
+      && !this.store.hasUnfinishedChunk(m.id) && !this.store.hasHeldFrame(m.id);
   }
   /** Called by the existing live loop: notices completion and arms the next meeting's expiry, without disk work. */
   observe(markOnly = false) {
@@ -45,7 +45,7 @@ export class AudioRetention {
       }
       if (m.audioDoneAt === null) {
         if (m.audioLegacy) { if (!markOnly && this.now() >= this.retryAt) this.runInBackground(); continue; }
-        if (!this.store.chunks(m.id).length) continue;
+        if (!this.store.hasChunk(m.id)) continue;
         this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(this.now(), m.id);
         m.audioDoneAt = this.now();
       }

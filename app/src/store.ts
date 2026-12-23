@@ -145,7 +145,10 @@ export class MeetingStore {
       CREATE TABLE IF NOT EXISTS frames (id TEXT PRIMARY KEY, meetingId TEXT NOT NULL REFERENCES meetings(id), source TEXT NOT NULL,
         sequence INTEGER NOT NULL, path TEXT NOT NULL, startMs REAL NOT NULL, samples INTEGER NOT NULL, hash TEXT NOT NULL,
         windowChunkId TEXT REFERENCES chunks(id), UNIQUE(meetingId, source, sequence));
-      CREATE INDEX IF NOT EXISTS frames_held ON frames(meetingId, source, windowChunkId);
+      -- Only the frames not yet in a window (a few seconds of audio), so looking for them never reads a whole recording's rows.
+      -- The full index before it goes: SQLite would still pick that one.
+      CREATE INDEX IF NOT EXISTS frames_waiting ON frames(meetingId, source, sequence) WHERE windowChunkId IS NULL;
+      DROP INDEX IF EXISTS frames_held;
       CREATE TABLE IF NOT EXISTS capture_gaps (meetingId TEXT NOT NULL REFERENCES meetings(id), source TEXT NOT NULL,
         atMs REAL NOT NULL, fromWallMs REAL NOT NULL, toWallMs REAL NOT NULL, reason TEXT,
         PRIMARY KEY (meetingId, source, atMs));
@@ -404,6 +407,11 @@ export class MeetingStore {
   replayPositionMs(replay: Replay, now = Date.now()) {
     return Math.min(replay.durationMs, Math.max(0, (now - replay.startedAt) * replay.speed));
   }
+  /** Any meeting's replay still playing. */
+  replaying(now = Date.now()): boolean {
+    return (this.db.prepare('SELECT replay FROM meetings WHERE replay IS NOT NULL').all() as { replay: string }[])
+      .some(row => { const replay = JSON.parse(row.replay) as Replay; return this.replayPositionMs(replay, now) < replay.durationMs; });
+  }
   /** The single answer to "what has been said so far" for the UI, corrections and later agents. */
   visibleSegments(meetingId: string, now = Date.now()): Segment[] {
     const replay = this.replay(meetingId);
@@ -508,6 +516,25 @@ export class MeetingStore {
     return Boolean(this.db.prepare(`SELECT 1 FROM chunks WHERE sampleRate IS NOT NULL AND path <> ''
       AND ((status='queued' AND attempts=0) OR (status='running' AND attempts=1)) LIMIT 1`).get());
   }
+  /* The checks below run for every meeting, several times a second in all: each reads only the rows it looks for. The "+" keeps
+   * SQLite on the status index, where unfinished blocks are few, and off the meeting's own blocks, which are many. */
+  /** A block of this meeting waiting for transcription or in it. */
+  transcribing(meetingId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE +meetingId=? AND status IN ('queued','running') LIMIT 1").get(meetingId));
+  }
+  /** Any block of this meeting not completed, whatever else its status says: also failed and cancelled ones. */
+  hasUnfinishedChunk(meetingId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM chunks WHERE +meetingId=? AND (status<'completed' OR status>'completed') LIMIT 1").get(meetingId));
+  }
+  hasChunk(meetingId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM chunks WHERE meetingId=? LIMIT 1').get(meetingId));
+  }
+  /** Saved live audio not yet in a window, of this meeting or, without one, of any. */
+  hasHeldFrame(meetingId?: string, source?: string): boolean {
+    return Boolean(meetingId === undefined ? this.db.prepare('SELECT 1 FROM frames WHERE windowChunkId IS NULL LIMIT 1').get()
+      : source === undefined ? this.db.prepare('SELECT 1 FROM frames WHERE meetingId=? AND windowChunkId IS NULL LIMIT 1').get(meetingId)
+        : this.db.prepare('SELECT 1 FROM frames WHERE meetingId=? AND source=? AND windowChunkId IS NULL LIMIT 1').get(meetingId, source));
+  }
   queuedCount(): number {
     return Number((this.db.prepare("SELECT COUNT(*) AS count FROM chunks WHERE status IN ('queued','running')").get() as { count: number }).count);
   }
@@ -590,7 +617,7 @@ export class MeetingStore {
   recoverRecordings() { this.db.exec("UPDATE recording_sources SET state='recovering' WHERE state='open'"); }
   finishRecordingSource(meetingId: string, source: string, state: 'ended' | 'abandoned', now: number) {
     this.db.prepare('UPDATE recording_sources SET state=? WHERE meetingId=? AND source=?').run(state, meetingId, source);
-    if (!this.recordingUnended(meetingId) && !this.heldFrames(meetingId).length) this.recordingEnded(meetingId, now);
+    if (!this.recordingUnended(meetingId) && !this.hasHeldFrame(meetingId)) this.recordingEnded(meetingId, now);
   }
   recordingEnded(meetingId: string, now = Date.now()) {
     this.db.prepare('UPDATE meetings SET recordingEndedAt=? WHERE id=?').run(now, meetingId);
