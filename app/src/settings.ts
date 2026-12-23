@@ -47,9 +47,10 @@ export async function openSettings(directory: string, options: { hasRecordings: 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { unreadable = true; log(`Settings could not be read: ${errorText(error)}`); }
   }
+  const keep = options.hasRecordings || unreadable; // a file that was there is no new installation
   let settings: Settings = {
     boardModel: 'quick', autoAnswers: true, miniOpensItself: false, speechModelPath: null, setupSeen: false, mainModel: null, quickModel: null,
-    apiKeys: [], apiKeysUnconfirmed: [], audioRetention: options.hasRecordings ? 'always' : 'day', ...saved,
+    apiKeys: [], apiKeysUnconfirmed: [], audioRetention: keep ? 'always' : 'day', ...saved,
   };
   let writing: Promise<unknown> = Promise.resolve();
   /** One at a time; applied only once saved. Each change applies to the settings as the save before it left them. */
@@ -76,7 +77,7 @@ export async function openSettings(directory: string, options: { hasRecordings: 
     await write;
   };
   if (saved.audioRetention === undefined) {
-    if (options.hasRecordings) log('The choice of how long to keep audio was not found: audio is kept until it is chosen again.');
+    if (keep) log('The choice of how long to keep audio was not found: audio is kept until it is chosen again.');
     await save({}).catch(error => { log(`Settings could not be saved: ${errorText(error)}`); writing = Promise.resolve(); }); // reported here, once
   }
   return { current: () => settings, save, settled: () => writing };

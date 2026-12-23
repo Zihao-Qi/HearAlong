@@ -14,6 +14,8 @@ export class AudioRetention {
   private running: Promise<void> | null = null;
   private again = false;
   private timer?: NodeJS.Timeout;
+  /** After a sweep that failed, observe() starts none before this; the hourly pass and a changed setting still do. */
+  private retryAt = 0;
   notice: Notice | null = null;
   private store: MeetingStore;
   private options: {
@@ -42,7 +44,7 @@ export class AudioRetention {
         continue;
       }
       if (m.audioDoneAt === null) {
-        if (m.audioLegacy) { if (!markOnly) this.runInBackground(); continue; }
+        if (m.audioLegacy) { if (!markOnly && this.now() >= this.retryAt) this.runInBackground(); continue; }
         if (!this.store.chunks(m.id).length) continue;
         this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(this.now(), m.id);
         m.audioDoneAt = this.now();
@@ -53,7 +55,7 @@ export class AudioRetention {
     if (markOnly) return;
     clearTimeout(this.timer);
     if (Number.isFinite(next)) {
-      this.timer = setTimeout(() => { this.runInBackground(); }, Math.min(2_147_483_647, Math.max(1, next - this.now())));
+      this.timer = setTimeout(() => { this.runInBackground(); }, Math.min(2_147_483_647, Math.max(1, next - this.now(), this.retryAt - this.now())));
       this.timer.unref();
     }
   }
@@ -75,7 +77,10 @@ export class AudioRetention {
   }
   run(): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    return this.running ??= this.sweep().catch(error => this.options.log?.(`Audio retention: ${(error as Error).message}`))
+    return this.running ??= this.sweep().catch(error => {
+      this.retryAt = this.now() + 60 * 60_000;
+      this.options.log?.(`Audio retention: ${(error as Error).message}`);
+    })
       .finally(() => { this.running = null; if (this.again) { this.again = false; this.runInBackground(); } });
   }
   /** A meeting was deleted: sweep again, also when a sweep is running (it may have counted that meeting already). */
@@ -145,8 +150,9 @@ export class AudioRetention {
   private newestWithoutRow(id: string, generation: number, written: Map<string, number>) {
     const known = new Set((this.store.db.prepare(`SELECT path FROM chunks WHERE meetingId=? UNION SELECT path FROM frames WHERE meetingId=?
       UNION SELECT path FROM chunk_originals WHERE meetingId=?`).all(id, id, id) as { path: string }[]).map(row => basename(row.path)));
+    const latest = this.now() + 5 * 60_000; // the clock may have been set back a little since; a date further ahead says nothing
     let newest = 0;
-    for (const [name, time] of written) if (this.inGeneration(name, generation) && !known.has(name)) newest = Math.max(newest, time);
+    for (const [name, time] of written) if (time <= latest && this.inGeneration(name, generation) && !known.has(name)) newest = Math.max(newest, time);
     return newest;
   }
   private async sweep() {
@@ -191,9 +197,8 @@ export class AudioRetention {
       }
       if (this.options.setting() === 'always' || this.now() < m.audioDoneAt! + AUDIO_RETENTION[this.options.setting()]) continue;
       // Files newer than all this database knows (it was put back from an older copy) get their full time as well.
-      // The clock may have been set back a little since; a date far ahead says nothing.
       const newest = this.newestWithoutRow(m.id, m.audioGeneration, owned.written);
-      if (newest > m.audioDoneAt! && newest <= this.now() + 5 * 60_000) {
+      if (newest > m.audioDoneAt!) {
         this.store.db.prepare('UPDATE meetings SET audioDoneAt=? WHERE id=?').run(newest, m.id);
         if (this.now() < newest + AUDIO_RETENTION[this.options.setting()]) continue;
       }
@@ -220,6 +225,7 @@ export class AudioRetention {
       } catch (error) { this.store.db.exec('ROLLBACK'); throw error; }
       await this.erase(m.id, m.audioGeneration);
     }
+    this.retryAt = 0;
     if (!this.stopped) { this.notice = !this.decision() && count ? { count, bytes } : null; this.observe(); }
   }
   /** The meeting as saved now, or undefined once it has been deleted (the sweep awaits file scans in between). */

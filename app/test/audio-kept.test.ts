@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { AUDIO_RETENTION } from '../src/audio-retention.ts';
 import { openSettings } from '../src/settings.ts';
 import { startServer } from '../src/server.ts';
@@ -108,6 +109,8 @@ for (const [name, offset, generation, kept] of [
     await f.start(); const { meeting, path } = await f.record(), newer = join(f.directory, 'audio', meeting.id, `${generation}${randomUUID()}.f32`);
     await f.stop(); // the database knows only the first recording, done long ago
     f.advance(3 * AUDIO_RETENTION.day); await writeFile(newer, Buffer.alloc(64000));
+    const nonsense = join(f.directory, 'audio', meeting.id, `${randomUUID()}.f32`); // a senseless date beside it hides nothing
+    await writeFile(nonsense, ''); await utimes(nonsense, START / 1000 + 9e8, START / 1000 + 9e8);
     const written = (START + 3 * AUDIO_RETENTION.day + offset) / 1000; await utimes(newer, written, written);
     await f.start(); assert.equal(await exists(newer), kept);
     // A later generation is not this one's: it neither holds back the removal of the known audio nor goes with it.
@@ -152,7 +155,10 @@ test('a file that cannot be examined ends the sweep instead of counting as absen
     f.app.audioRetention.observe(); await chmod(folder, 0o400);
     try { f.advance(3 * AUDIO_RETENTION.day); await f.app.audioRetention.run(); } finally { await chmod(folder, 0o700); }
     const { audioRemovedAt, audioEmpty } = f.app.store.meeting(meeting.id); assert.deepEqual([audioRemovedAt, audioEmpty], [null, 0]);
-    await f.app.audioRetention.run(); assert.equal(await exists(path), false);
+    // The live loop, every 2 s, does not try again at once; an hour later it does.
+    f.app.audioRetention.observe(); await delay(50); assert.ok(await exists(path));
+    f.advance(3_600_000); f.app.audioRetention.observe(); for (let i = 0; i < 100 && await exists(path); i++) await delay(20);
+    assert.equal(await exists(path), false);
   } finally { await f.close(); }
 });
 
@@ -185,6 +191,14 @@ test('an unreadable settings file is never overwritten while it cannot be moved 
     await chmod(directory, 0o700); await rm(path); await again.save({ audioRetention: 'month' });
     assert.equal(JSON.parse(await readFile(path, 'utf8')).audioRetention, 'month'); assert.equal((await aside(directory)).length, 1);
   } finally { await chmod(directory, 0o700); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a damaged settings file means Always even without recordings: it is no new installation', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'settings-'));
+  try {
+    await writeFile(join(directory, 'settings.json'), '{"cut');
+    assert.equal((await openSettings(directory, { hasRecordings: false, log: () => {} })).current().audioRetention, 'always');
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('changes made together are all saved, privately, and leave no temporary file', async () => {
