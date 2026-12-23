@@ -7,10 +7,10 @@ import type { MeetingStore } from './store.ts';
 type Window = { id: string; source: string; path: string; startMs: number; seconds: number; sampleRate: number | null; decodeStart: number };
 const RATE = SAMPLE_RATE, BLOCK = RATE, HEADER = 44;
 function header(samples: number) {
-  const b = Buffer.alloc(HEADER), size = (bytes: number) => Math.min(bytes, 0xFFFFFFFE); // WAV can state at most 4 GiB (37 hours), in whole samples
-  b.write('RIFF'); b.writeUInt32LE(size(36 + samples * 2), 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  const b = Buffer.alloc(HEADER), size = Math.min(samples * 2, 0xFFFFFFFE - 36); // WAV can state at most 4 GiB (37 hours)
+  b.write('RIFF'); b.writeUInt32LE(36 + size, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(RATE, 24); b.writeUInt32LE(RATE * 2, 28);
-  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(size(samples * 2), 40);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(size, 40);
   return b;
 }
 function rangeOf(value: string | undefined, length: number) {

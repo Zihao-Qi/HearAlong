@@ -77,7 +77,7 @@ export async function openSettings(directory: string, options: { hasRecordings: 
   };
   if (saved.audioRetention === undefined) {
     if (options.hasRecordings) log('The choice of how long to keep audio was not found: audio is kept until it is chosen again.');
-    await save({}).catch(error => log(`Settings could not be saved: ${errorText(error)}`));
+    await save({}).catch(error => { log(`Settings could not be saved: ${errorText(error)}`); writing = Promise.resolve(); }); // reported here, once
   }
   return { current: () => settings, save, settled: () => writing };
 }

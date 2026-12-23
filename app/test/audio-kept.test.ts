@@ -88,14 +88,14 @@ test('without its database, audio stays, and putting the database back restores 
   } finally { await f.close(); }
 });
 
-test('audio newer than the database stays with its meeting, and goes with it', async () => {
+test('a file a crash left beside recorded audio stays with it, and goes with it', async () => {
   const f = await fixture();
   try {
-    await f.start(); const { meeting, path } = await f.record(), newer = join(f.directory, 'audio', meeting.id, `${randomUUID()}.f32`);
-    await writeFile(newer, Buffer.alloc(64000));
-    await f.stop(); await f.start(); assert.ok(await exists(newer));
+    await f.start(); const { meeting, path } = await f.record(), left = join(f.directory, 'audio', meeting.id, `${randomUUID()}.f32`);
+    await writeFile(left, Buffer.alloc(64000));
+    await f.stop(); await f.start(); assert.ok(await exists(left));
     f.advance(AUDIO_RETENTION.day + 1); await f.app.audioRetention.run();
-    assert.equal(await exists(path), false); assert.equal(await exists(newer), false);
+    assert.equal(await exists(path), false); assert.equal(await exists(left), false);
   } finally { await f.close(); }
 });
 
@@ -126,6 +126,33 @@ test('a file left by a crash before the first recording row does not mark the me
     const { audioRemovedAt, audioEmpty } = f.app.store.meeting(meeting.id);
     assert.deepEqual([audioRemovedAt, audioEmpty], [null, 1]); assert.ok(await exists(left));
     f.app.store.deleteMeeting(meeting.id); assert.equal(await exists(folder), false);
+  } finally { await f.close(); }
+});
+
+test('a resumed recording that never reached the database is not taken for the removed one before it', async () => {
+  const f = await fixture();
+  try {
+    await f.start(); const { meeting, path } = await f.record();
+    f.advance(AUDIO_RETENTION.day + 1000); await f.app.audioRetention.run();
+    f.advance(AUDIO_RETENTION.day + 1000); await f.app.audioRetention.run(); assert.equal(await exists(path), false);
+    f.app.store.recordingStarted(meeting.id); f.app.store.recordingEnded(meeting.id, START); // as an import or a cut-off recording does
+    const folder = join(f.directory, 'audio', meeting.id), left = join(folder, `g1-${randomUUID()}.frame.f32`);
+    await mkdir(folder, { recursive: true }); await writeFile(left, Buffer.alloc(64000));
+    f.advance(3 * AUDIO_RETENTION.day); await f.app.audioRetention.run();
+    const { audioRemovedAt, audioEmpty, audioGeneration } = f.app.store.meeting(meeting.id);
+    assert.deepEqual([audioRemovedAt, audioEmpty, audioGeneration], [null, 1, 1]); assert.ok(await exists(left));
+  } finally { await f.close(); }
+});
+
+test('a file that cannot be examined ends the sweep instead of counting as absent', async t => {
+  if (process.getuid?.() === 0) return t.skip('root ignores folder permissions');
+  const f = await fixture();
+  try {
+    await f.start(); const { meeting, path } = await f.record(), folder = join(f.directory, 'audio', meeting.id);
+    f.app.audioRetention.observe(); await chmod(folder, 0o400);
+    try { f.advance(3 * AUDIO_RETENTION.day); await f.app.audioRetention.run(); } finally { await chmod(folder, 0o700); }
+    const { audioRemovedAt, audioEmpty } = f.app.store.meeting(meeting.id); assert.deepEqual([audioRemovedAt, audioEmpty], [null, 0]);
+    await f.app.audioRetention.run(); assert.equal(await exists(path), false);
   } finally { await f.close(); }
 });
 
@@ -188,6 +215,6 @@ test('a meeting continued past 8 hours keeps recording; a nonsense start is stil
     const cookie = (await fetch(f.app.url)).headers.get('set-cookie')!.split(';')[0];
     const audio = await fetch(`${f.app.url}/api/meetings/${meeting.id}/audio`, { headers: { Cookie: cookie, Range: 'bytes=0-43' } });
     assert.equal(audio.status, 206); const header = Buffer.from(await audio.arrayBuffer());
-    assert.deepEqual([header.length, header.readUInt32LE(4), header.readUInt32LE(40)], [44, 0xFFFFFFFE, 0xFFFFFFFE]);
+    assert.deepEqual([header.length, header.readUInt32LE(4), header.readUInt32LE(40)], [44, 0xFFFFFFFE, 0xFFFFFFFE - 36]);
   } finally { await f.close(); }
 });

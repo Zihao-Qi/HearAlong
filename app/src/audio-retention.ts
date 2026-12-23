@@ -99,7 +99,8 @@ export class AudioRetention {
     if (!path) return { count: 0, bytes: 0, newest: 0, written };
     let count = 0, bytes = 0, newest = 0;
     for (const name of await this.names(path)) {
-      const s = await lstat(join(path, name)).catch(() => null);
+      // Gone meanwhile is fine; any other failure ends this sweep rather than overlook a file.
+      const s = await lstat(join(path, name)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
       if ((generation === undefined ? name.endsWith('.f32') : this.inGeneration(name, generation)) && s?.isFile()) {
         count++; bytes += s.size; newest = Math.max(newest, s.mtimeMs); written.set(name, s.mtimeMs);
       }
@@ -135,9 +136,10 @@ export class AudioRetention {
     return (this.store.db.prepare(`SELECT (SELECT COUNT(*) FROM chunks WHERE meetingId=?) +
       (SELECT COUNT(*) FROM frames WHERE meetingId=?) AS count`).get(id, id) as { count: number }).count;
   }
+  /** Recorded audio of the current generation; the rows of a removed one have no path. */
   private hasRecordingRows(id: string) {
-    return Boolean(this.store.db.prepare(`SELECT 1 FROM chunks WHERE meetingId=? AND sampleRate IS NOT NULL
-      UNION ALL SELECT 1 FROM frames WHERE meetingId=? LIMIT 1`).get(id, id));
+    return Boolean(this.store.db.prepare(`SELECT 1 FROM chunks WHERE meetingId=? AND sampleRate IS NOT NULL AND path<>''
+      UNION ALL SELECT 1 FROM frames WHERE meetingId=? AND path<>'' LIMIT 1`).get(id, id));
   }
   /** When the newest of these files without a row was written; 0 without any. No disk work, so the meeting cannot change meanwhile. */
   private newestWithoutRow(id: string, generation: number, written: Map<string, number>) {
@@ -162,13 +164,14 @@ export class AudioRetention {
       let m: Meeting = meeting;
       // Committed removals above are finished even if the setting is now Always or a new generation records.
       if (m.audioRemovedAt !== null || m.audioEmpty || m.audioKept || !this.ready(m)) continue;
-      const generation = m.audioGeneration, rows = this.audioRowCount(m.id);
+      const generation = m.audioGeneration, rows = this.audioRowCount(m.id), doneAt = m.audioDoneAt;
       const owned = await this.files(m.id); // Ownership is independent of transcript rows and covers every generation, never imports.
       if (this.stopped) return;
       const current = this.current(m.id);
       if (!current) continue; // deleted meanwhile
       m = current;
-      if (!this.ready(m) || m.audioGeneration !== generation || this.audioRowCount(m.id) !== rows) continue;
+      if (!this.ready(m) || m.audioKept || m.audioGeneration !== generation || m.audioDoneAt !== doneAt || this.audioRowCount(m.id) !== rows) continue;
+      // From here to the removal nothing waits (but for the size of older audio), so what was just checked still holds.
       // Files without any recording here are what a crash left before its first row, or belong to a newer database. They are not
       // this meeting's recorded audio: removing them would call it removed, and block its imports. They go with the meeting.
       if (!owned.count || (!m.audioLegacy && !this.hasRecordingRows(m.id))) {
@@ -178,12 +181,8 @@ export class AudioRetention {
       if (m.audioDoneAt === null) {
         let done = this.latestTime(m.id);
         // Legacy startMs is a position within the audio, not a wall-clock timestamp (meetings can be resumed days later).
-        if (!done) done = (await this.files(m.id, m.audioGeneration)).newest;
-        if (this.stopped) return;
-        const again = this.current(m.id);
-        if (!again || !this.ready(again)) continue;
+        if (!done) for (const [name, time] of owned.written) if (this.inGeneration(name, m.audioGeneration)) done = Math.max(done, time);
         if (!done) continue;
-        done = Math.max(done, this.latestTime(m.id)); // capture/transcription may have finished during the file scan
         // A new meeting interrupted without an explicit Stop starts conservatively at recovery.
         const ended = this.store.db.prepare('SELECT recordingEndedAt FROM meetings WHERE id=?').get(m.id) as { recordingEndedAt: number | null };
         if (!m.audioLegacy && ended.recordingEndedAt === null) done = this.now();
