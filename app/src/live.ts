@@ -242,7 +242,7 @@ export class LiveCapture {
     // Forget sources that are finished and fully sealed.
     for (const [source, state] of this.sources) {
       // Never while work is queued or running on it: a later request would get a second owner.
-      if (!state.busy && this.clock() - state.lastFrameAt > 10 * 60_000 && !this.store.heldFrames(state.meetingId, source).length) {
+      if (!state.busy && this.clock() - state.lastFrameAt > 10 * 60_000 && !this.store.hasHeldFrame(state.meetingId, source)) {
         // Do not cross an await between checking busy and forgetting the owner: a reconnect may arrive then.
         this.sources.delete(source);
         this.echo?.end(state.meetingId, source).catch(error => this.options.log?.(`AEC retirement failed: ${(error as Error).message}`));
