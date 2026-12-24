@@ -103,7 +103,12 @@ function pruneModules(modules) {
     ...['AppAudio.swift', 'AudioPipeline.swift', 'AppCaptureClient.swift', 'capture-main.swift'].map(file => join(source, 'launcher', file))]);
   const iconset = join(out, 'AppIcon.iconset'); mkdirSync(iconset);
   for (const size of [16, 32, 128, 256, 512]) {
-    for (const scale of [1, 2]) run('/usr/bin/sips', ['-z', String(size * scale), String(size * scale), join(source, 'public/icons/icon-1024.png'), '--out', join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`)]);
+    for (const scale of [1, 2]) {
+      const pixels = size * scale; const file = join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`);
+      // 16 and 32 pixels have their own drawings; every other size is the large one, scaled.
+      if (pixels <= 32) cpSync(join(source, `public/icons/icon-${pixels}.png`), file);
+      else run('/usr/bin/sips', ['-z', String(pixels), String(pixels), join(source, 'public/icons/icon-1024.png'), '--out', file]);
+    }
   }
   const icon = join(out, 'AppIcon.icns'); run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', icon]);
   const [folder] = await packager({ dir: shell, out: join(out, 'packaged'), name: 'HearAlong', executableName: 'HearAlong',

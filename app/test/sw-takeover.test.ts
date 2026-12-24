@@ -9,7 +9,7 @@ const source = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8
 test('the worker takes over an open tab and removes old caches', async () => {
   const listeners: Record<string, ((event: unknown) => void)[]> = {};
   const calls: string[] = [];
-  const kept = new Set(['starting-v2', 'starting-v3']);
+  const kept = new Set(['starting-v3', 'starting-v4']);
   const self = {
     addEventListener: (type: string, listener: (event: unknown) => void) => { (listeners[type] ??= []).push(listener); },
     skipWaiting: async () => { calls.push('skipWaiting'); },
@@ -26,5 +26,5 @@ test('the worker takes over an open tab and removes old caches', async () => {
   assert.deepEqual(calls, ['skipWaiting'], 'install asks to activate at once, without waiting for the tab to close');
   await fire('activate');
   assert.deepEqual(calls, ['skipWaiting', 'claim'], 'activation claims the open tab');
-  assert.deepEqual([...kept], ['starting-v3'], 'old caches are removed');
+  assert.deepEqual([...kept], ['starting-v4'], 'old caches are removed');
 });
