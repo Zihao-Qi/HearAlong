@@ -1,6 +1,6 @@
 // Browser-only offline recovery: explains npm start instead of the browser's error page.
 // Everything else goes to the server as usual; no app shell is cached.
-const CACHE = 'starting-v3';
+const CACHE = 'starting-v4';
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/starting.html', '/starting.css', '/starting.js', '/icons/icon-192.png'])).then(() => self.skipWaiting()));
 });
