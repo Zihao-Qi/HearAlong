@@ -345,13 +345,6 @@ async function refreshSegments() {
 }
 
 function renderUpdate(force = false) {
-  const upgrade = !window.hearalong?.desktop && document.documentElement.dataset.chromeUpgrade;
-  if (upgrade) {
-    $('update-bar').hidden = false;
-    $('update-text').textContent = upgrade;
-    for (const id of ['update-later', 'update-restart', 'update-spinner']) $(id).hidden = true;
-    return;
-  }
   const restarting = updateView.phase === 'restarting', failed = updateView.phase === 'failed';
   const canRestart = Boolean(status?.update?.canRestart);
   $('update-bar').hidden = !restarting && !failed && (updateView.dismissed || !status?.update?.ready || (!force && status?.working));
@@ -372,7 +365,7 @@ $('update-restart').onclick = async () => {
     await apiWithin(10_000, '/api/restart', { method: 'POST' });
     updateView.accepted = true;
     // Fetch (not navigation) bypasses the offline fallback. Only navigate once the old server is gone;
-    // development then explains npm start; a packaged browser page points to the Mac app.
+    // the offline page then explains npm start.
     const until = Date.now() + 10_000;
     while (Date.now() < until) {
       const controller = new AbortController();

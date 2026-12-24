@@ -1,4 +1,4 @@
-// Development-only offline page. Wait for a manually started server; never launch a removed helper.
+// Offline page for source checkouts in a browser. Waits for a manually started server.
 const title = document.getElementById('title'), detail = document.getElementById('detail'), retry = document.getElementById('retry');
 let timer;
 function stopTimers() { clearInterval(timer); }

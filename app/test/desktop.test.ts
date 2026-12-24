@@ -189,8 +189,7 @@ test('port conflicts identify only an owned HearAlong executable, recheck before
     assert.equal(error.message, `Another program is using port ${unrelated.port}, which HearAlong needs. Quit that program, then open HearAlong again.`);
     assert.equal(error.owner, null); return true;
   });
-  for (const [bundle, id] of [['HearAlong.app', undefined], ['HearAlong Helper.app', undefined],
-    ['Fictional.app', 'io.github.zihao-qi.hearalong.fixture'], ['Legacy.app', 'local.meeting-research-assistant.fixture']]) {
+  for (const [bundle, id] of [['HearAlong.app', undefined], ['Fictional.app', 'io.github.zihao-qi.hearalong.fixture']]) {
     const fake = await listener(bundle!, false, id);
     const owner = await identifyListener(fake.port);
     assert.equal(owner?.pid, fake.child.pid);
