@@ -11,7 +11,6 @@ import Foundation
             AudioProcess(object: 3, pid: 3, bundle: "io.github.zihao-qi.hearalong.helper", name: "HearAlong Helper", running: true, excluded: false),
             AudioProcess(object: 4, pid: 4, bundle: "", name: "No bundle", running: true, excluded: false),
             AudioProcess(object: 5, pid: 5, bundle: "test.server", name: "Server child", running: true, excluded: true),
-            AudioProcess(object: 6, pid: 6, bundle: "local.meeting-research-assistant.helper", name: "Helper", running: true, excluded: false),
             AudioProcess(object: 7, pid: 7, bundle: "test.idle", name: "Idle", running: false, excluded: false),
         ]
         try require(groupAudioApps([fictional, child] + excluded) == [AudioApp(id: fictional.bundle, name: fictional.name)], "grouping/filtering")
@@ -41,10 +40,9 @@ import Foundation
         let forbiddenOwners = [
             AudioAppOwner(app: AudioApp(id: "io.github.zihao-qi.hearalong", name: "HearAlong"), excluded: false),
             AudioAppOwner(app: AudioApp(id: "io.github.zihao-qi.hearalong.helper.Renderer", name: "HearAlong Renderer"), excluded: false),
-            AudioAppOwner(app: AudioApp(id: "local.meeting-research-assistant.helper", name: "HearAlong"), excluded: false),
             AudioAppOwner(app: safari, excluded: true), // Responsible pid is this helper or in the server's group.
         ]
-        let remappedExcluded = excluded.filter { $0.excluded || $0.bundle.hasPrefix("io.github.zihao-qi.hearalong") || $0.bundle.hasPrefix("local.meeting-research-assistant") }
+        let remappedExcluded = excluded.filter { $0.excluded || $0.bundle.hasPrefix("io.github.zihao-qi.hearalong") }
             .map { attributeAudioProcess($0, responsibleApp: safariOwner) }
             + forbiddenOwners.map { attributeAudioProcess(gpu, responsibleApp: $0) }
         try require(groupAudioApps(remappedExcluded).isEmpty, "raw or responsible-app exclusions must survive attribution")

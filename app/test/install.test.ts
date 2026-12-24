@@ -112,6 +112,7 @@ test('fresh streamed install, rerun and uninstall use only the test home and kee
   assert.ok(!existsSync(f.app)); assert.ok(!existsSync(join(f.appRoot, 'Electron')));
   assert.equal(readFileSync(join(f.data, 'meeting.txt'), 'utf8'), 'fictional meeting');
   assert.match(removed.output, /meetings are kept/);
+  assert.equal(f.run({}, ['--uninstall']).status, 0, 'uninstalling again is harmless');
   assert.doesNotMatch(result.output, /127\.0\.0\.1|helper|Homebrew|Node|npm|Xcode/i);
   assert.match(result.output, /Downloading HearAlong\./);
   assert.doesNotMatch(result.output, /% Total|% Received|Dload|Upload|Average Speed/);
