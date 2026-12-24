@@ -57,13 +57,13 @@ after(() => rmSync(directory, { recursive: true, force: true }));
 function fixture() {
   const root = mkdtempSync(join(directory, 'case-')), home = join(root, 'fictional home'), bin = join(root, 'bin'), log = join(root, 'calls');
   const appRoot = join(home, 'Library/Application Support/HearAlong'), app = join(home, 'Applications/HearAlong.app');
-  const data = join(appRoot, 'data'), helper = join(home, 'Applications/HearAlong Helper.app');
+  const data = join(appRoot, 'data');
   mkdirSync(bin); mkdirSync(home); writeFileSync(log, '');
   const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o755 });
-  for (const name of ['mkdir', 'rm', 'rmdir', 'readlink', 'awk', 'shasum', 'mktemp', 'zipinfo', 'grep']) symlinkSync(system(name), join(bin, name));
+  for (const name of ['mkdir', 'rm', 'rmdir', 'awk', 'shasum', 'mktemp', 'zipinfo', 'grep']) symlinkSync(system(name), join(bin, name));
   stub('uname', 'case "$1" in -s) echo "${TEST_OS:-Darwin}" ;; -m) echo "${TEST_ARCH:-arm64}" ;; esac');
   stub('sw_vers', 'echo "${TEST_MACOS:-26.0}"');
-  stub('pgrep', 'echo pgrep >> "$CALLS"; [ "${TEST_RUNNING:-}" = app ] || [ "${TEST_RUNNING:-}" = helper ]');
+  stub('pgrep', 'echo pgrep >> "$CALLS"; [ "${TEST_RUNNING:-}" = app ]');
   stub('nc', 'echo port-probe >> "$CALLS"; [ "${TEST_RUNNING:-}" = server ] || [ -f "$TEST_ROOT/started" ]');
   stub('curl', `echo download >> "$CALLS"
 case "$*" in *file://*) exec "${system('curl')}" "$@" ;; *) echo 'Internet curl refused by installer fixture' >&2; exit 90 ;; esac`);
@@ -96,14 +96,7 @@ exec "${system('mv')}" "$@"`);
     return { ...result, output: result.stdout + result.stderr };
   };
   const ok = (extra: Record<string, string> = {}) => { const result = run(extra); assert.equal(result.status, 0, result.output); return result; };
-  return { root, home, bin, appRoot, app, data, helper, run, ok, calls: () => readFileSync(log, 'utf8') };
-}
-function legacy(f: ReturnType<typeof fixture>) {
-  mkdirSync(join(f.appRoot, '.app-abc123/app'), { recursive: true });
-  symlinkSync('.app-abc123/app', join(f.appRoot, 'app'));
-  mkdirSync(f.helper, { recursive: true }); writeFileSync(join(f.helper, 'fictional'), 'old helper');
-  writeFileSync(join(f.appRoot, 'helper.json'), '{"fictional":"v0.2.0"}');
-  mkdirSync(f.data); writeFileSync(join(f.data, 'meeting.txt'), 'fictional meeting\0unchanged\n');
+  return { root, home, bin, appRoot, app, data, run, ok, calls: () => readFileSync(log, 'utf8') };
 }
 test('fresh streamed install, rerun and uninstall use only the test home and keep meetings', () => {
   const f = fixture();
@@ -119,33 +112,20 @@ test('fresh streamed install, rerun and uninstall use only the test home and kee
   assert.ok(!existsSync(f.app)); assert.ok(!existsSync(join(f.appRoot, 'Electron')));
   assert.equal(readFileSync(join(f.data, 'meeting.txt'), 'utf8'), 'fictional meeting');
   assert.match(removed.output, /meetings are kept/);
+  assert.equal(f.run({}, ['--uninstall']).status, 0, 'uninstalling again is harmless');
   assert.doesNotMatch(result.output, /127\.0\.0\.1|helper|Homebrew|Node|npm|Xcode/i);
   assert.match(result.output, /Downloading HearAlong\./);
   assert.doesNotMatch(result.output, /% Total|% Received|Dload|Upload|Average Speed/);
   assert.match(f.calls(), /open/);
 });
-test('v0.2.0 migration removes only owned old layout; data survives byte-identical', () => {
-  const f = fixture(); legacy(f);
-  const before = readFileSync(join(f.data, 'meeting.txt'));
-  const outside = join(f.root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'keep'), 'keep');
-  symlinkSync(outside, join(f.appRoot, '.app-def456'));
-  mkdirSync(join(f.appRoot, '.app-not-owned'));
-  f.ok();
-  for (const path of ['app', '.app-abc123', 'helper.json']) assert.ok(!existsSync(join(f.appRoot, path)), path);
-  assert.ok(!existsSync(f.helper));
-  assert.deepEqual(readFileSync(join(f.data, 'meeting.txt')), before);
-  assert.equal(readFileSync(join(outside, 'keep'), 'utf8'), 'keep');
-  assert.ok(lstatSync(join(f.appRoot, '.app-def456')).isSymbolicLink());
-  assert.ok(existsSync(join(f.appRoot, '.app-not-owned')));
-});
 for (const failure of ['TEST_SIGN_FAIL', 'TEST_FINAL_SIGN_FAIL', 'TEST_SWAP_FAIL', 'TEST_UNPACK_FAIL']) {
-  test(`${failure}: failed upgrade restores previous app and leaves legacy data untouched`, () => {
-    const f = fixture(); f.ok(); legacy(f);
+  test(`${failure}: failed upgrade restores previous app and leaves meetings untouched`, () => {
+    const f = fixture(); f.ok();
+    mkdirSync(f.data); writeFileSync(join(f.data, 'meeting.txt'), 'fictional meeting\0unchanged\n');
     writeFileSync(join(f.app, 'previous-marker'), 'fictional previous bundle');
     const result = f.run({ [failure]: '1' });
     assert.notEqual(result.status, 0, result.output);
     assert.equal(readFileSync(join(f.app, 'previous-marker'), 'utf8'), 'fictional previous bundle');
-    assert.ok(existsSync(f.helper)); assert.equal(readlinkSync(join(f.appRoot, 'app')), '.app-abc123/app');
     assert.equal(readFileSync(join(f.data, 'meeting.txt'), 'utf8'), 'fictional meeting\0unchanged\n');
     assert.ok(!existsSync(join(f.appRoot, '.install-lock')));
   });
@@ -176,7 +156,7 @@ test('bad hash is refused before extraction; uppercase valid hash is accepted', 
   assert.doesNotMatch(f.calls(), /unpack|codesign|open/); assert.ok(!existsSync(f.data));
   writeFileSync(hashfile, original.toUpperCase()); f.ok({ HEARALONG_RELEASE_URL: pathToFileURL(broken).href });
 });
-for (const running of ['app', 'helper', 'server']) {
+for (const running of ['app', 'server']) {
   test(`running ${running} refuses install and uninstall without stopping anything`, () => {
     const f = fixture();
     for (const args of [[], ['--uninstall']]) {
@@ -291,19 +271,6 @@ test('install lock blocks both operations', () => {
   const f = fixture(); mkdirSync(join(f.appRoot, '.install-lock'), { recursive: true });
   for (const args of [[], ['--uninstall']]) assert.match(f.run({}, args).output, /Another HearAlong install/);
   assert.doesNotMatch(f.calls(), /download/);
-});
-test('arbitrary old app symlink and symlinked version are refused, not traversed', () => {
-  for (const target of ['/fictional/elsewhere', '.app-abc123/app']) {
-    const f = fixture(); mkdirSync(f.appRoot, { recursive: true }); symlinkSync(target, join(f.appRoot, 'app'));
-    if (target.startsWith('.app')) symlinkSync(f.root, join(f.appRoot, '.app-abc123'));
-    assert.match(f.run().output, /Unrecognized installation/); assert.equal(readlinkSync(join(f.appRoot, 'app')), target);
-  }
-});
-test('uninstall removes orphaned owned legacy folders even without app symlink', () => {
-  const f = fixture(); legacy(f); rmSync(join(f.appRoot, 'app'));
-  const result = f.run({}, ['--uninstall']); assert.equal(result.status, 0, result.output);
-  assert.ok(!existsSync(join(f.appRoot, '.app-abc123'))); assert.ok(existsSync(join(f.data, 'meeting.txt')));
-  assert.equal(f.run({}, ['--uninstall']).status, 0);
 });
 test('test release override is ignored without test mode; http is always refused', () => {
   const f = fixture();

@@ -26,10 +26,10 @@ async function identifyListener(port) {
     const executable = files.match(/^n(.+)$/m)?.[1];
     const bundle = executable?.match(/^(.*?\.app)\/Contents\//)?.[1];
     if (!bundle) return null;
-    let known = /\/(?:HearAlong|HearAlong Helper)\.app$/.test(bundle);
+    let known = /\/HearAlong\.app$/.test(bundle);
     if (!known) {
       const id = (await output('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(bundle, 'Contents/Info.plist')])).trim();
-      known = /^(?:io\.github\.zihao-qi\.hearalong|local\.meeting-research-assistant)/.test(id);
+      known = /^io\.github\.zihao-qi\.hearalong/.test(id);
     }
     return known ? { pid, uid: Number(match[1]), started: match[2], executable } : null;
   } catch { return null; } // Missing permissions, tools, or ambiguous identity: never offer to kill.

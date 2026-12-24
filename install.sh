@@ -22,9 +22,7 @@ case "$home" in /*) ;; *) fail 'Home folder must be an absolute path.' ;; esac
 ROOT="$home/Library/Application Support/HearAlong"
 APPLICATIONS="$home/Applications"
 BUNDLE="$APPLICATIONS/HearAlong.app"
-APP="$ROOT/app"
 DATA="$ROOT/data"
-HELPER="$APPLICATIONS/HearAlong Helper.app"
 server_running() {
   # The server holds a system lock on this file until shutdown finishes; the file itself stays (app/src/data-lock.ts).
   # Only ask for the lock; never change the file or any other meeting data. Any answer but "free" counts as running.
@@ -34,7 +32,7 @@ server_running() {
 }
 not_running() {
   # One TCP attempt, not an HTTP request: even a non-HTTP listener must block replacement.
-  if pgrep -f '/Contents/MacOS/HearAlong(Helper)?([[:space:]]|$)' >/dev/null 2>&1 ||
+  if pgrep -f '/Contents/MacOS/HearAlong([[:space:]]|$)' >/dev/null 2>&1 ||
      nc -z -G 2 127.0.0.1 4318 >/dev/null 2>&1 || server_running; then
     fail 'Please quit HearAlong and wait for it to exit, then run this command again. Nothing was stopped.'
   fi
@@ -42,17 +40,6 @@ not_running() {
 not_running
 [ ! -L "$ROOT" ] && [ ! -L "$APPLICATIONS" ] || fail 'The install folders must not be symbolic links; nothing was changed.'
 [ ! -d "$ROOT/.install-lock" ] || fail "Another HearAlong install/uninstall may be running. If not, remove $ROOT/.install-lock and retry."
-# Recognize only the old installer's relative .app-XXXXXX/app link. Never traverse arbitrary links.
-if [ -L "$APP" ]; then
-  previous=$(readlink "$APP")
-  version=${previous%/app}
-  suffix=${version#.app-}
-  case "$suffix" in *[!a-zA-Z0-9]*|'') fail "Unrecognized installation at $APP; leave it untouched." ;; esac
-  [ "$previous" = "$version/app" ] && [ "$version" = ".app-$suffix" ] && [ "${#suffix}" -eq 6 ] && [ ! -L "$ROOT/$version" ] ||
-    fail "Unrecognized installation at $APP; leave it untouched."
-elif [ -e "$APP" ]; then
-  fail "An unmanaged folder exists at $APP; leave it untouched."
-fi
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist"; }
 managed_bundle() {
   if [ -e "$BUNDLE" ] || [ -L "$BUNDLE" ]; then
@@ -96,24 +83,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-remove_legacy() {
-  rm -f "$APP" "$ROOT/helper.json"
-  rm -rf "$HELPER"
-  for dir in "$ROOT"/.app-*; do
-    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
-    base=${dir##*/}
-    suffix=${base#.app-}
-    case "$suffix" in *[!a-zA-Z0-9]*|'') continue ;; esac
-    [ "${#suffix}" -eq 6 ] || continue
-    rm -rf "$dir"
-    [ ! -e "$dir" ] || fail "Could not remove $dir; cleanup incomplete."
-  done
-}
 if [ "${1:-}" = --uninstall ]; then
   rm -rf "$BUNDLE" "$ROOT/Electron"
-  remove_legacy
   printf 'HearAlong removed. Your meetings are kept in %s\n' "$DATA"
-  echo 'The old Chrome version can be removed from Chrome.'
   complete=1
   exit 0
 fi
@@ -166,9 +138,7 @@ else
 fi
 codesign --verify --deep --strict "$BUNDLE" || fail 'The installed app could not be verified; restoring the previous app.'
 complete=1
-remove_legacy
 printf 'HearAlong is installed in %s\nYour meetings are kept in %s\n' "$BUNDLE" "$DATA"
-echo 'The old Chrome version can be removed from Chrome.'
 printf 'Uninstall: sh "%s/Contents/Resources/install.sh" --uninstall\n' "$BUNDLE"
 open "$BUNDLE"
 }

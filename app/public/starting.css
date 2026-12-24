@@ -1,4 +1,4 @@
-/* The installed app's "Starting…" page (M7); see starting.js. */
+/* The "Starting…" page: the desktop app's (desktop/starting.html) and the browser's offline page (starting.html). */
 :root { --ground: #F4F6F9; --panel: #FFFFFF; --ink: #18212F; --muted: #5A6577; --accent: #2F56C6; --line-strong: #C9D0DB; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

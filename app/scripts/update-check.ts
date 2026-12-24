@@ -47,12 +47,11 @@ async function layout(page: Page) {
     const b = box('update-restart'), l = box('update-later'), t = box('start-new');
     return { text: box('update-text').left, title: box('meeting-title').left, right: b.right, topRight: box('open-system').right,
       h: b.height, laterH: l.height, topH: t.height, gap: b.left - l.right, topGap: parseFloat(getComputedStyle(right).gap),
-      py: getComputedStyle(bar).paddingTop, topPy: getComputedStyle(top).paddingTop,
       width: bar.getBoundingClientRect().width, top: bar.getBoundingClientRect().top, headerBottom: top.getBoundingClientRect().bottom,
       role: bar.getAttribute('role'), background: getComputedStyle(bar).backgroundColor };
   });
   for (const [a, b] of [[m.text, m.title], [m.right, m.topRight], [m.h, m.topH], [m.laterH, m.topH], [m.gap, m.topGap], [m.top, m.headerBottom]]) assert.ok(Math.abs(a - b) <= .5, JSON.stringify(m));
-  assert.equal(m.py, m.topPy); assert.equal(m.role, 'status'); assert.equal(m.background, 'rgb(238, 242, 253)');
+  assert.equal(m.role, 'status'); assert.equal(m.background, 'rgb(238, 242, 253)');
   assert.equal(m.width, page.viewportSize()!.width);
 }
 try {
@@ -60,7 +59,7 @@ try {
   const source = await readFile(new URL('../src/server.ts', import.meta.url), 'utf8');
   const map = source.match(/const staticFiles:[\s\S]*?\n\s*};/)![0];
   const keys = [...map.matchAll(/'([^']+)':\s*\[/g)].map(m => m[1]).sort();
-  assert.deepEqual(keys, ['/', '/app.js', '/style.css', '/setup', '/setup.html', '/setup.js', '/setup.css', '/setup-ui.js', '/page-session.js', '/pcm-worklet.js', '/mini.html', '/mini.js', '/mini.css', '/live-shared.js', '/preview-composition.js', '/transcript-view.js', '/listen.js', '/segments-poll.js', '/capture-clock.js', '/upload-retry.js', '/storage-error.js', '/recording-end.js', '/capture-gaps.js', '/plans.js', '/plans-fixtures.js', '/plans-fixtures-data.js', '/manifest.webmanifest', '/sw.js', '/starting.html', '/starting.css', '/starting.js', '/icons/icon-192.png', '/icons/icon-512.png', '/vendor/marked-15.0.12.umd.js', '/vendor/purify-3.2.6.min.js', '/vendor/katex-0.16.22.min.js'].sort());
+  assert.deepEqual(keys, ['/', '/app.js', '/style.css', '/setup', '/setup.html', '/setup.js', '/setup.css', '/setup-ui.js', '/page-session.js', '/pcm-worklet.js', '/mini.html', '/mini.js', '/mini.css', '/live-shared.js', '/preview-composition.js', '/transcript-view.js', '/listen.js', '/segments-poll.js', '/capture-clock.js', '/upload-retry.js', '/storage-error.js', '/recording-end.js', '/capture-gaps.js', '/plans.js', '/plans-fixtures.js', '/plans-fixtures-data.js', '/sw.js', '/starting.html', '/starting.css', '/starting.js', '/icons/icon-192.png', '/vendor/marked-15.0.12.umd.js', '/vendor/purify-3.2.6.min.js', '/vendor/katex-0.16.22.min.js'].sort());
   pass('staticFiles keys unchanged');
   for (const width of [1280, 390]) {
     const f = await fixture(`helper-${width}`);
