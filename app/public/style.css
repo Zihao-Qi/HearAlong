@@ -303,10 +303,10 @@ body.layout-compact #notes-progress { margin: 14px 12px 12px; }
 .offtopic { margin: 16px 0; font-size: 14px; color: var(--muted); }
 .offtopic summary { cursor: pointer; }
 .offtopic-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-@keyframes flash { from { background: var(--mark); } to { background: transparent; } }
-.flash { animation: flash 2.4s ease-out; border-radius: 3px; }
-/* Every cited line stays marked after the first line's flash fades. */
-.cited { background: var(--mark); }
+/* The flash settles on the element's own background: a cited line simply stays marked, a card returns to its own colour. */
+@keyframes flash { from { background: var(--mark); } }
+.flash { animation: flash 2.4s ease-out; }
+.cited { background: var(--mark); border-radius: 3px; }
 .notes-empty { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
 .ranges { padding: 8px 12px; }
 .board-empty { margin: 8px 20px; padding: 18px; border-radius: 12px; background: var(--panel); border: 1px dashed var(--line-strong); line-height: 1.5; }

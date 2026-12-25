@@ -186,6 +186,12 @@ try {
           const multi = page.locator('.notes-group').last().locator('.note-sentence').last();
           await multi.click();
           assert.equal(await page.locator('#transcript .cited').count(), 2, 'every cited line highlights');
+          const during = await page.locator('#transcript .cited').first().evaluate(n => {
+            n.classList.remove('flash'); void (n as HTMLElement).offsetWidth; n.classList.add('flash');
+            const [flash] = n.getAnimations();
+            return [0, 600, 1200, 1800, 2390].map(ms => { flash.currentTime = ms; return getComputedStyle(n).backgroundColor; });
+          });
+          assert.deepEqual(during, during.map(() => 'rgb(255, 243, 196)'), 'the cited line never fades while it flashes');
           await page.waitForTimeout(2600);
           assert.ok(await page.locator('#transcript .cited').evaluateAll(nodes => nodes.every(n => getComputedStyle(n).backgroundColor === 'rgb(255, 243, 196)')), 'the cited lines stay highlighted after the flash');
           assert.ok(await page.locator('#transcript .cited').first().evaluate(n => {
