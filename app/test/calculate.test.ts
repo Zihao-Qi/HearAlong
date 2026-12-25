@@ -170,8 +170,9 @@ for (const racedSignal of ['SIGSTOP', 'SIGCONT'] as const) for (const ending of 
     return timeout(callback, ms, ...args);
   });
   const mockedSpawn = t.mock.method(childProcess, 'spawn', (...args: any[]) => {
-    // CONT can race even before stdin is sent. This fixed trusted fixture exits without waiting for stdin EOF.
-    child = racedSignal === 'SIGCONT' ? originalSpawn(process.execPath, ['-e', code], args[2]) : (originalSpawn as any)(...args);
+    // CONT can race even before stdin is sent. This fixed trusted fixture exits without waiting for stdin EOF, but not at once:
+    // on a busy machine spawn itself can take longer (44 ms seen) than a child that only exits, and then nothing is left to pause.
+    child = racedSignal === 'SIGCONT' ? originalSpawn(process.execPath, ['-e', `setTimeout(() => { ${code} }, 500)`], args[2]) : (originalSpawn as any)(...args);
     return child;
   });
   const mockedKill = t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
