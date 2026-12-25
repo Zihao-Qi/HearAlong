@@ -661,6 +661,15 @@ try {
   await page.locator('#tab-notes').click();
   await page.locator('#transcript .para-mark').first().click();
   await page.locator('.board-card.flash').first().waitFor();
+  const flashed = await page.locator('.board-card.flash').first().evaluate(n => {
+    n.classList.remove('flash'); void (n as HTMLElement).offsetWidth;
+    const own = getComputedStyle(n), before = [own.backgroundColor, own.borderRadius];
+    n.classList.add('flash');
+    const [flash] = n.getAnimations(), look = (ms: number) => { flash.currentTime = ms; const now = getComputedStyle(n); return [now.backgroundColor, now.borderRadius]; };
+    return { before, start: look(0), end: look(2399.99) };
+  });
+  assert.equal(flashed.start[0], 'rgb(255, 243, 196)', 'a revealed card flashes');
+  assert.deepEqual(flashed.end, flashed.before, 'the flash settles on the card\'s own colour and keeps its corners');
   await page.locator('#board-sort').click(); // Time → Type
   await page.locator('.board-group > summary', { hasText: 'Questions' }).waitFor();
   assert.equal(await page.evaluate(() => scrollY), 0, 'the page never scrolls');
