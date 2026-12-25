@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HearAlong: catch up without interrupting</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="HearAlong is a free Mac app that turns meetings and lectures into live text. Select what you missed and get it explained while people keep talking.">
+<link rel="icon" href="icon.png">
+<link rel="canonical" href="https://zihao-qi.github.io/HearAlong/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HearAlong">
+<meta property="og:title" content="HearAlong: catch up without interrupting">
+<meta property="og:description" content="HearAlong is a free Mac app that turns meetings and lectures into live text. Select what you missed and get it explained while people keep talking.">
+<meta property="og:url" content="https://zihao-qi.github.io/HearAlong/">
+<meta property="og:image" content="https://zihao-qi.github.io/HearAlong/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A line from a meeting, “So let’s move the review forward a week”, with its explanation, “One week earlier”, and a listening hare.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/hearalong-serif.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Fonts, both under the SIL Open Font License 1.1:
+   Schibsted Grotesk, Copyright 2023 The Schibsted-Grotesk Project Authors (fonts/schibsted-grotesk-license.txt)
+   HearAlong Serif, a renamed Latin-only copy of Source Serif 4, © 2014 - 2021 Adobe (fonts/hearalong-serif-license.txt) */
+@font-face{font-family:"Schibsted Grotesk";src:url(fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"HearAlong Serif";src:url(fonts/hearalong-serif.woff2) format("woff2");font-weight:400 500;font-display:swap}
+/* One rule for the whole page: the talk is soft, what you need is in focus.
+   Speech is always serif, HearAlong is always sans. Pale blue is what you select, yellow is where it came from. */
+:root{color-scheme:light;
+--ink:#121b2e;--soft:#4a566e;--navy:#0a1b47;--blue:#2f56c6;--deep:#1f3e99;--sel:#c9d8fb;--src:#ffe27a;--paper:#f6f8fb;--rule:#d5dce8;--mist:#dbe6fb;
+--sans:"Schibsted Grotesk",system-ui,-apple-system,sans-serif;--serif:"HearAlong Serif","Iowan Old Style",Charter,Georgia,serif;
+--pad:clamp(20px,6.9vw,132px);--gap:clamp(32px,6vw,104px);--air:clamp(68px,8vw,140px);--ease:cubic-bezier(.2,.7,.2,1)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;font:18px/1.5 var(--sans);color:var(--ink);background:var(--paper);-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,h4,p,ul,ol,figure{margin:0;padding:0}ul,ol{list-style:none}p{text-wrap:pretty}img{display:block;max-width:100%;height:auto}
+h1,h2,h3,h4{font-weight:600;text-wrap:balance}
+h2{font-size:clamp(42px,6.1vw,104px);line-height:.98;letter-spacing:-.045em}
+h3{font-size:clamp(30px,3.7vw,62px);line-height:1.04;letter-spacing:-.035em}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
+a{color:inherit;text-underline-offset:5px;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid currentColor;outline-offset:4px}
+.night :focus-visible,.ask :focus-visible,.mine :focus-visible,footer :focus-visible{outline-color:#fff}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;z-index:9;background:#fff;padding:12px 16px}
+.quiet{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.nb{white-space:nowrap}
+.band{padding:var(--air) var(--pad)}
+.lead{font-size:clamp(18px,1.55vw,24px);line-height:1.45;color:var(--soft);max-width:31em}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 24px;border-radius:10px;font-weight:600;font-size:18px;text-decoration:none;white-space:nowrap;background:#fff;color:#14213d;transition:transform .12s,background-color .15s}
+.btn:hover{background:#dfe9ff}.btn:active{transform:translateY(1px)}
+.away{display:none!important}
+@media (pointer:coarse){.here{display:none!important}.btn.away{display:inline-flex!important}p.away{display:block!important}}
+.pick{display:grid}.pick>*{grid-area:1/1;visibility:hidden;opacity:0}.pick>.on{visibility:visible;opacity:1}.pick>.new{animation:come .25s ease}
+@keyframes come{from{opacity:0}to{opacity:1}}
+.tabs{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:#e3e8ef}
+.tabs button{min-height:44px;padding:0 18px;border-radius:9px;font-size:17px;font-weight:500;transition:background-color .15s;white-space:nowrap}
+.tabs button:hover{background:#d3dbe7}.tabs button[aria-pressed=true]{background:#fff}
+
+/* ---------- first screen ---------- */
+.night{position:relative;isolation:isolate;overflow:hidden;color:#fff;background:linear-gradient(118deg,#0a1b47 4%,#143283 46%,#1b4aa8 66%,#0c6677 100%)}
+.light{position:absolute;z-index:-1;left:0;top:0;width:86vw;height:86vw;margin:-43vw 0 0 -43vw;border-radius:50%;background:radial-gradient(closest-side,rgba(38,150,170,.55),rgba(38,150,170,.2) 48%,transparent);transform:translate(var(--lx,30vw),var(--ly,70vh));transition:transform 1.1s var(--ease)}
+.night::after{content:"";position:absolute;inset:0;z-index:-1;opacity:.16;mix-blend-mode:soft-light;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E")}
+.first{min-height:max(100vh,620px);min-height:max(100svh,620px);display:flex;flex-direction:column}
+nav{display:flex;align-items:center;gap:clamp(12px,2.2vw,32px);padding:18px var(--pad);font-size:16px;font-weight:500}
+nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}nav a:hover{text-decoration:underline;text-decoration-thickness:1px}
+nav .brand{margin-right:auto;gap:10px;font-size:19px;font-weight:600;letter-spacing:-.01em}nav .brand:hover{text-decoration:none}nav .brand svg{width:35px;height:40px}nav .brand{gap:9px}
+.top{display:grid;grid-template-columns:1fr auto;align-items:start;gap:20px clamp(32px,5vw,80px);padding:clamp(20px,3.4vh,40px) var(--pad) 0}
+h1{font-size:clamp(38px,4.1vw,72px);line-height:1.04;letter-spacing:-.035em}
+.sub{margin-top:14px;max-width:33em;font-size:clamp(18px,1.45vw,22px);color:var(--mist)}
+.side{padding-top:6px}.side .btn{width:100%}.side p{margin-top:12px;font-size:15px;line-height:1.45;color:var(--mist)}
+.talk{--s:min(7vw,11.6vh);margin-top:auto;padding:clamp(20px,3.4vh,44px) var(--pad) 0;font:400 var(--s)/1.06 var(--serif);letter-spacing:-.035em}
+.line{position:relative;margin-bottom:.16em}
+.seg{display:inline-block;transition:filter .4s,opacity .4s;filter:blur(3px);opacity:.46}
+.line.on .seg,.line .seg.lit{filter:none;opacity:1}
+.picked .line:not(.on) .seg:not(.lit){opacity:.32}
+.line:not(.on) .seg:has(.ph:hover),.line:not(.on) .seg:has(.ph:focus-visible){filter:blur(.6px);opacity:.85}
+.lit{color:var(--src)}
+@keyframes under{from{background-size:0 4px}}
+.ph{white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;padding:0 .07em .03em;margin:0 -.07em;background:linear-gradient(var(--sel),var(--sel)) 0 92%/100% 4px no-repeat;animation:under .4s calc(var(--at,0ms) + 700ms) var(--ease) backwards}
+.ph:hover{background-size:100% 10px}
+.ph[aria-pressed=true]{color:#14213d;background-size:100% 74%;background-position:0 62%;transition:background-size .24s var(--ease),background-position .24s var(--ease),color .12s .06s}
+.w{animation:come .22s calc(var(--at,0ms) + var(--i)*105ms) both}
+.card{position:absolute;z-index:3;left:var(--gx);top:var(--gy);width:max-content;max-width:var(--gw);min-height:var(--gh);display:flex;flex-direction:column;justify-content:center;padding:.5em 1.3em .6em 1em;font:400 clamp(17px,1.4vw,24px)/1.35 var(--sans);letter-spacing:0;color:#14213d;background:#fff;clip-path:inset(0 100% 0 0);visibility:hidden;transition:clip-path .2s,visibility 0s .2s}
+.card b{display:block;font-weight:600;font-size:1.75em;line-height:1.12;letter-spacing:-.025em;margin-bottom:.12em}
+.picked .on .card{clip-path:inset(0);visibility:visible;transition:clip-path .42s .14s var(--ease),visibility 0s .14s}
+.hint{position:absolute;left:var(--gx);top:var(--gm);transform:translateY(-50%);font:500 clamp(17px,1.35vw,21px)/1.2 var(--sans);letter-spacing:0;white-space:nowrap;transition:opacity .15s}
+.picked .hint{opacity:0;visibility:hidden}
+.last{height:.86em;overflow:hidden;margin:0 calc(var(--pad)*-1) 0 0;white-space:nowrap}
+.talk:not(.picked):not(.stack) .last{visibility:hidden}.talk:not(.picked):not(.stack) .last .w{animation:none}.stack .last{--at:2300ms}.stack .line{transition:margin .35s var(--ease)}.first:has(.stack){min-height:0}.first:has(.stack) .talk{margin-top:0;padding-top:clamp(20px,4vh,56px)}
+
+/* ---------- what it does ---------- */
+.open .lead,.head .lead{text-wrap:balance}
+.open{display:grid;grid-template-columns:1fr minmax(0,.8fr);gap:20px var(--gap);align-items:end;margin-bottom:clamp(36px,4.4vw,72px)}
+.shot{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--rule);background:#fff}
+.shot svg{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:multiply}.shot .tall{display:none}.shot rect{fill:var(--src);transform-box:fill-box;transform-origin:0 50%;transition:transform .4s var(--ease)}.shot .n{fill:var(--sel);transition-delay:.25s}.shot .q{transition-delay:1s}.shot .q+.q{transition-delay:1.3s;transition-duration:.2s}.shot path{fill:none;stroke:var(--deep);stroke-width:2;stroke-dasharray:1.02;transition:stroke-dashoffset .5s .55s var(--ease)}.wait.shot rect{transform:scaleX(0)}.wait.shot path{stroke-dashoffset:1.02}
+
+/* speech anywhere below the first screen */
+.say{font-family:var(--serif);letter-spacing:-.022em}
+.live{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:36px var(--gap);align-items:start;padding-top:0}
+.live .lead,.pair .lead{margin-top:18px}
+.live .tabs{margin-top:clamp(24px,2.6vw,40px)}
+.how-heard{margin-top:14px;font-size:17px;color:var(--soft);max-width:26em}
+.heard p{display:grid;grid-template-columns:clamp(58px,4.8vw,80px) 1fr;align-items:baseline;font-size:clamp(27px,3.15vw,54px);line-height:1.16;margin-bottom:.5em}
+.heard b,.heard time,.lines time{font:500 15px/1 var(--sans);letter-spacing:0;color:var(--soft);font-variant-numeric:tabular-nums}
+.heard .grey{color:#6b768b}
+
+.ask{background:var(--blue);color:#fff}
+.ask .lead{color:#e6edff;margin-top:18px}
+.ask .head{display:grid;grid-template-columns:1fr minmax(0,.8fr);gap:0 var(--gap);align-items:end}
+.ask{padding-top:clamp(60px,6vw,110px);padding-bottom:clamp(60px,6vw,110px)}.ask .say{font-size:clamp(38px,6.05vw,112px);line-height:1.1;letter-spacing:-.037em;margin:clamp(32px,3.4vw,60px) 0 clamp(20px,1.8vw,32px)}
+.ask .say span{color:#14213d;padding:0 .07em;margin:0 -.07em;background:linear-gradient(var(--sel),var(--sel)) 0 72%/100% 82% no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.acts4{display:flex;flex-wrap:wrap;gap:8px}
+.acts4 button{min-height:48px;padding:0 20px;border-radius:10px;font-size:18px;font-weight:600;background:var(--deep);transition:background-color .15s}
+.acts4 button:hover{background:#17327f}.acts4 button[aria-pressed=true]{background:#fff;color:#14213d}
+.answer{margin-top:12px;border-radius:12px;background:#fff;color:var(--ink);padding:clamp(24px,2.8vw,48px)}
+.answer article{display:grid;grid-template-columns:1.2fr minmax(0,1fr);gap:16px var(--gap);align-items:start}
+.answer h4{font-size:clamp(28px,3.1vw,52px);line-height:1.06;letter-spacing:-.03em}
+.answer p{font-size:clamp(18px,1.45vw,22px)}
+.from{margin-top:14px;font-size:16px;color:var(--soft)}
+.from mark,.from code{display:block;width:fit-content;margin-bottom:6px;font:400 clamp(19px,1.5vw,24px)/1.35 var(--serif)}
+mark{color:var(--ink);background:var(--src);padding:.06em .2em}
+.from code{font:500 18px/1.4 var(--sans)}
+
+.trace .head{display:grid;grid-template-columns:1fr minmax(0,.8fr);gap:0 var(--gap);align-items:end;margin-bottom:clamp(36px,4.4vw,72px)}
+.trace .body{display:grid;grid-template-columns:minmax(0,.74fr) minmax(0,1.26fr);gap:36px var(--gap);align-items:start}
+.notes button{display:block;width:100%;min-height:72px;padding:16px 0 18px;border-top:1px solid var(--rule);font-size:clamp(20px,1.95vw,32px);font-weight:500;line-height:1.25;letter-spacing:-.015em}
+.notes small{display:block;font-size:15px;line-height:1.4;letter-spacing:0;color:var(--soft);margin-bottom:2px}
+.notes span{display:block;margin-left:-.16em}.notes i{font-style:normal;padding:.04em .16em;background:linear-gradient(var(--sel),var(--sel)) 0 0/0 100% no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:background-size .25s var(--ease)}
+.notes button:hover i{background-color:#e6edfd}.notes button[aria-pressed=true] i{background-size:100% 100%}
+.lines li{display:grid;grid-template-columns:clamp(58px,4.8vw,80px) 1fr;align-items:baseline;font-size:clamp(24px,2.55vw,46px);line-height:1.2;margin-bottom:.5em}
+.lines li{text-wrap:balance}
+.lines span{margin-left:-.1em}.lines span:not(:has(mark)){padding-left:.1em}
+.lines span{transition:filter .4s,opacity .4s;filter:blur(2.2px);opacity:.45}
+.lines mark{color:inherit;padding:.02em .1em;background:linear-gradient(var(--src),var(--src)) 0 0/0 100% no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.lines .on span{filter:none;opacity:1}.lines .on mark{background-size:100% 100%;transition:background-size .4s .15s var(--ease)}
+
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:clamp(56px,6vw,96px) var(--gap);padding-top:0}
+.pair h3{font-size:clamp(28px,2.9vw,48px)}
+.board{margin-top:clamp(24px,2.6vw,40px);background:#fff;border:1px solid var(--rule);border-radius:12px;padding:clamp(18px,1.8vw,30px) clamp(18px,1.8vw,30px) clamp(8px,.8vw,14px)}
+.board h4{font-size:15px;color:var(--soft);line-height:1.4}.board p+h4{margin-top:20px}
+.board p{padding:11px 0 12px;font-size:clamp(19px,1.6vw,26px);line-height:1.3;font-weight:500;letter-spacing:-.01em}.board p+p{border-top:1px solid var(--rule)}
+
+/* ---------- what is different ---------- */
+.diff{background:#fff}
+.diff ul{margin-top:clamp(36px,4.4vw,72px)}
+.diff li{display:grid;grid-template-columns:1.2fr minmax(0,1fr);gap:8px var(--gap);align-items:baseline;border-top:1px solid var(--rule);padding:clamp(22px,2.4vw,40px) 0}
+.diff li p{font-size:clamp(18px,1.55vw,24px);line-height:1.45;color:var(--soft);max-width:27em}
+.mine{background:var(--navy);color:#fff}
+.mine h2{font-size:clamp(46px,8.4vw,150px);line-height:.93;letter-spacing:-.055em;max-width:9.5em}
+.mine .body{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:40px var(--gap);align-items:start;margin-top:clamp(44px,5.6vw,96px)}
+.mine h3{font-size:clamp(25px,2.2vw,36px);letter-spacing:-.025em}
+.mine .tabs{margin:18px 0 16px;background:#1b2f66}.mine .tabs button:hover{background:#2a4181}.mine .tabs button[aria-pressed=true]{background:#fff;color:#14213d}
+.told p{color:var(--mist);max-width:27em}
+.mine a{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-weight:600}
+.map{container-type:inline-size;font-weight:500;font-size:clamp(17px,1.45vw,22px)}
+.map>div{--w:47cqw;--p:clamp(10px,2.6cqw,20px);--c:calc(var(--w) - 2*var(--p));--x:calc(100cqw - var(--c));position:relative;height:clamp(280px,25vw,400px)}
+.map .mac{position:absolute;inset:0 auto 0 0;width:var(--w);border:2px solid #8fa9e8;border-radius:16px}
+.map small{position:absolute;top:18px;left:calc(var(--p) + 4px);font-size:16px;font-weight:600;color:var(--mist);line-height:1.3}.map small.out{left:calc(var(--x) + 4px)}
+.map span{position:absolute;left:var(--p);width:var(--c);height:20%;display:grid;align-items:center;padding:0 clamp(12px,1.4vw,24px);border-radius:10px;background:#fff;color:#14213d;white-space:nowrap}
+.map .a{top:23%}.map .t{top:47%}.map .m{top:71%;transition:transform .55s var(--ease),background-color .3s,color .3s,box-shadow .3s}
+.map i{grid-area:1/1;font-style:normal;transition:opacity .2s}.map .no,.mine[data-m=off] .yes{opacity:0}.mine[data-m=off] .no{opacity:1}
+.map .stay{position:absolute;left:calc(var(--x) + 4px);top:47%;height:20%;width:calc(var(--c) - 4px);display:flex;align-items:center;font-size:.86em;line-height:1.3;color:var(--mist);transition:opacity .25s}
+.map .go{position:absolute;left:calc(var(--w) - var(--p));top:57%;width:calc(var(--x) - var(--w) + var(--p) + var(--c)/2);height:12.5%;border:solid var(--sel);border-width:2px 2px 0 0;border-radius:0 10px 0 0;clip-path:inset(-4px 100% -12px 0);transition:clip-path .45s var(--ease)}
+.map .go::after{content:"";position:absolute;right:-6px;bottom:0;width:10px;height:10px;border:solid var(--sel);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.map .text{position:absolute;left:calc(var(--x) + 4px);top:39%;font-size:.86em;color:#fff;opacity:0;transition:opacity .25s}
+.mine[data-m=cloud] .m{transform:translateX(calc(var(--x) - var(--p)))}.mine[data-m=cloud] .go{clip-path:inset(-4px -8px -12px 0);transition-delay:.3s}.mine[data-m=cloud] .text{opacity:1;transition-delay:.45s}.mine[data-m=cloud] .stay{opacity:0}
+.mine[data-m=off] .m{background:transparent;color:var(--mist);box-shadow:inset 0 0 0 2px #45609f}
+
+/* ---------- how to use it ---------- */
+.steps{margin-top:clamp(36px,4.4vw,72px)}
+.steps li{display:grid;grid-template-columns:clamp(44px,8.2vw,150px) minmax(0,1fr) minmax(0,1fr);gap:0 clamp(16px,2vw,36px);border-top:1px solid var(--rule);padding:clamp(24px,2.7vw,46px) 0;scroll-margin-top:24px}
+.steps .n{font-size:clamp(40px,5.2vw,92px);line-height:.86;font-weight:600;letter-spacing:-.05em;color:var(--blue)}
+.steps h3{font-size:clamp(26px,2.5vw,42px)}
+.steps p{color:var(--soft);margin-top:10px;max-width:26em}.steps strong{font-weight:600;color:var(--ink)}
+.show b{display:block;font-size:clamp(19px,1.5vw,24px);font-weight:600;line-height:1.35}.show strong{color:var(--ink)}.show small{display:block;font-size:16px;color:var(--soft);line-height:1.45}.show div+div{margin-top:16px}
+.steps .wide{grid-template-columns:clamp(44px,8.2vw,150px) 1fr}
+.cmd{display:flex;margin-top:22px;background:var(--navy);color:#fff;border-radius:12px;overflow:hidden}
+.cmd code{flex:1;padding:22px 24px;font:clamp(14px,1.08vw,18px)/1.55 ui-monospace,"SF Mono",Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.cmd button{min-width:124px;min-height:52px;text-align:center;font-weight:600;background:var(--blue);transition:background-color .15s}.cmd button:hover{background:#4169dc}.cmd button:focus-visible{outline-offset:-6px}
+.steps .need{font-size:16px;margin-top:12px}
+
+/* ---------- advanced ---------- */
+.adv{background:#fff}
+.tips{display:grid;grid-template-columns:1fr 1fr;gap:0 var(--gap);margin-top:clamp(36px,4.4vw,72px)}
+.tips li{border-top:1px solid var(--rule);padding:22px 0 30px}
+.tips h3{font-size:clamp(21px,1.75vw,29px);line-height:1.2;letter-spacing:-.02em}
+.tips p{color:var(--soft);margin-top:6px;max-width:31em}.tips .at{font-size:16px;color:var(--ink);font-weight:500}
+.tips code{font:15px/1.5 ui-monospace,"SF Mono",Menlo,monospace}
+summary{display:flex;align-items:center;gap:14px;min-height:72px;border-top:1px solid var(--rule);font-size:clamp(20px,1.6vw,26px);font-weight:600;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}summary:hover{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+summary::before{content:"";width:9px;height:9px;border:solid;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .2s var(--ease)}
+details[open] summary::before{transform:translateY(-3px) rotate(45deg)}details .tips{margin-top:0}
+
+/* ---------- last screen ---------- */
+.end{padding:clamp(72px,9vw,150px) var(--pad) clamp(72px,8vw,130px)}
+.end .say{font-size:min(9.4vw,190px);line-height:1;letter-spacing:-.045em;transition:filter .9s .1s,opacity .9s .1s}
+.end .say span{color:#14213d;white-space:nowrap;padding:0 .07em;margin-right:-.07em;background:linear-gradient(var(--sel),var(--sel)) 0 62%/100% 74% no-repeat}
+.end .out{display:grid;grid-template-columns:1fr auto;gap:28px var(--gap);align-items:end;margin-top:clamp(44px,5vw,84px)}
+.end h2{font-size:clamp(34px,4.1vw,72px);line-height:1.04;letter-spacing:-.035em}
+.end p:not(.say){margin-top:12px;color:var(--mist);max-width:31em;font-size:clamp(18px,1.45vw,22px)}
+footer{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;padding:22px var(--pad);font-size:16px;background:var(--navy);color:#fff}
+footer p{margin-right:auto;color:var(--mist)}footer a{display:inline-flex;align-items:center;min-height:44px}
+
+/* coming into focus once, as each scene is reached */
+.wait .haze{filter:blur(5px);opacity:.4}
+.haze{transition:filter .7s .1s,opacity .7s .1s}
+.wait .word{opacity:0}.word{transition:opacity .2s calc(var(--i)*70ms)}
+
+.wait .ask-sel{background-size:0 82%!important;color:#fff!important}.ask-sel{transition:background-size .7s .4s var(--ease),color .3s .5s}
+
+@media (min-width:821px){.side p{white-space:nowrap}}
+/* ---------- the hare: it hides, listens and writes ---------- */
+.hare{display:block;overflow:hidden}.hare .eyes{transform-box:fill-box;transform-origin:50% 50%;transform:translate(var(--ex,0),var(--ey,0));transition:transform .4s var(--ease)}
+.hare :is(.pen,.up,.hop){transform-box:view-box}.hare .pen{transform-origin:656px 1159px}.hare .up,.hare .hop{transform-origin:512px 924px}
+.hare .eyes{transition:transform var(--et,.4s) var(--ee,var(--ease))}.hare .eyes ellipse{transform-box:fill-box;transform-origin:50% 50%;animation:blink 5.7s 2s infinite}
+@keyframes blink{0%,96.5%,100%{transform:none}98%{transform:scaleY(.08)}}
+.peek{overflow:visible}.waves path{opacity:.5}:is(.alive,.keeping) .waves path{opacity:0}
+.peek{position:absolute;right:var(--pad);bottom:0;width:clamp(104px,min(13vw,22.4vh),260px);}.stage{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;will-change:transform}
+.talk.stack .line:nth-last-child(2){padding-bottom:104px}.last{-webkit-mask:linear-gradient(90deg,#000 55%,transparent 80%);mask:linear-gradient(90deg,#000 55%,transparent 80%)}.peek{transform:translateY(var(--dip,0px));transition:transform .45s var(--ease)}
+.map>div{--H:clamp(400px,32.5vw,520px);--hh:calc(var(--H)*.215);--q:clamp(50px,11.5cqw,82px);--at:calc(var(--p) + min(var(--c)*.34,var(--c) - var(--hh)*.74 - var(--q)*.68));height:var(--H)}
+.map .a{top:12%;height:13%}.map .t{top:53%;height:19%;align-content:center;gap:2px}.map .m{top:84%;height:13.5%}.map .stay{top:53%;height:19%}.map .text{top:51.5%}.map .go{top:62.5%;height:20%}
+.map .home{position:absolute;left:var(--at);bottom:calc(47% - 2px);width:calc(var(--hh)*524/718);height:var(--hh);overflow:visible;clip-path:inset(-34% -60% 0 -60%)}
+.bars{position:absolute;left:calc(clamp(12px,1.4vw,24px) + 3.4em);right:clamp(12px,1.4vw,24px);top:0;bottom:0;display:flex;align-items:center;gap:3px;overflow:hidden}.bars u{flex:none;width:3px;height:calc(var(--v)*56%);border-radius:2px;background:var(--blue)}.keeping .bars u{transform:scaleY(.25)}.waiting .quill{opacity:0}
+.said{quotes:none;justify-self:start;white-space:nowrap;font:400 clamp(13px,3.55cqw,1.12em)/1.25 var(--serif);letter-spacing:-.01em;color:#14213d}
+.quill{position:absolute;width:var(--q);aspect-ratio:1;left:calc(var(--at) + var(--hh)*.74);top:calc(53% + 7px);margin-top:calc(-1*var(--q));transition:opacity .25s;transform:rotate(-20deg);transform-origin:0 100%;pointer-events:none}.quill svg{display:block;width:100%;height:100%;overflow:visible}
+.slip{position:absolute;left:0;top:0;width:36px;height:26px;border-radius:5px;opacity:0;background:linear-gradient(#1f3e99,#1f3e99) 7px 7px/22px 2px no-repeat,linear-gradient(#1f3e99,#1f3e99) 7px 12px/18px 2px no-repeat,linear-gradient(#1f3e99,#1f3e99) 7px 17px/21px 2px no-repeat,var(--sel)}
+.end .say span{position:relative}.end .say .bye{position:absolute;z-index:-1;right:.38em;bottom:82.5%;width:max(.6em,44px);height:auto}.end .bye use[href='#body']{fill:#fff}
+.end .bye .up{transition:transform .7s var(--ease)}.hid .up{transform:translateY(760px)}.hid .up{transition:transform .35s ease-in!important}
+
+@media (max-width:1000px){.live,.trace .body,.mine .body{grid-template-columns:1fr}}
+@media (max-width:820px){
+nav a:not(.brand):not(.keep){display:none}
+.first{min-height:0}.top{grid-template-columns:1fr}.side p{margin-top:10px}
+.talk{--s:min(12.2vw,64px);margin-top:0;padding-top:22px}.ph{background-size:100% 3px}
+.open,.ask .head,.trace .head,.pair,.diff li,.answer article,.tips,.end .out{grid-template-columns:1fr}
+.open .lead,.end .out .btn{margin-top:0}.trace .lead{margin-top:16px}
+.steps li{grid-template-columns:44px 1fr}.steps .show{grid-column:2;margin-top:18px}.steps .wide{grid-template-columns:44px 1fr}.steps .cmd,.steps .need{margin-left:-60px}.cmd{flex-direction:column}
+.acts4{display:grid;grid-template-columns:1fr 1fr}.acts4 button{text-align:center}
+.shot{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0}.shot .big{display:none}.shot .tall{display:block}
+.tabs{display:flex}.tabs button{flex:1 1 auto;text-align:center;padding:0 8px}
+.map{font-size:16px}
+.btn{width:100%}.end .btn{min-width:0}footer p{width:100%}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.seg,.lines span{filter:none!important;opacity:.72}.picked .line:not(.on) .seg:not(.lit){opacity:.6}}
+</style>
+<noscript><style>.hint,.tabs,.acts4,.cmd button,.talk .last{display:none!important}.pick>*{grid-area:auto;visibility:visible;opacity:1;margin-bottom:16px}.seg,.lines span{filter:none;opacity:1}.card{position:static;clip-path:none;visibility:visible;margin:8px 0 16px}</style></noscript>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="hf" gradientUnits="userSpaceOnUse" x1="470" y1="600" x2="530" y2="924"><stop stop-color="#fff"/><stop offset=".45" stop-color="#fafcff"/><stop offset="1" stop-color="#cfdcfd"/></linearGradient>
+<linearGradient id="hi" gradientUnits="userSpaceOnUse" x1="512" y1="270" x2="512" y2="632"><stop stop-color="#cbdafd"/><stop offset="1" stop-color="#9bb6f6"/></linearGradient>
+<linearGradient id="hp" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#f98672"/><stop offset="1" stop-color="#ffb3a3"/></linearGradient>
+<path id="body" d="M256 1000C258 885 268 835 293 785 321 729 319.3 693 300.2 634.1 264.9 525 243.7 397.5 276 270 292 206 347 200 379 248 436 334 470 466 464 596 462.3 634 482 654 512 654 542 654 561.7 634 560 596 554 466 588 334 645 248 677 200 732 206 748 270 780.3 397.5 759.1 525 723.8 634.1 704.7 693 703 729 731 785 756 835 766 885 768 1000V1700H256Z"/><g id="ins" fill="url(#hi)"><path d="M386 618C328 532 299 412 316 306 322 268 351 264 367 297 408 386 430 508 404 616 400 632 395 632 386 618Z"/><path d="M638 618C696 532 725 412 708 306 702 268 673 264 657 297 616 386 594 508 620 616 624 632 629 632 638 618Z"/></g>
+<g id="pencil"><g transform="translate(827 664) rotate(109.02) scale(1 -1)"><path d="M85.4 -60.0H524.6V-20.4H85.4Z" fill="#ffe384"/><path d="M85.4 -20.9H524.6V20.9H85.4Z" fill="#ffcb3f"/><path d="M85.4 20.4H524.6V60.0H85.4Z" fill="#e59a1c"/><path d="M53.0 -60.0H86.4V-20.4H53.0Z" fill="#e6edfd"/><path d="M53.0 -20.9H86.4V20.9H53.0Z" fill="#bccbf0"/><path d="M53.0 20.4H86.4V60.0H53.0Z" fill="#8aa4dd"/><path d="M54.0 -60.0V60.0H36.0Q0 60.0 0 24.0V-24.0Q0 -60.0 36.0 -60.0Z" fill="url(#hp)"/></g></g></defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="night first" id="top"><div class="light" id="light"></div>
+<nav aria-label="Main"><a class="brand" href="#top"><svg class="hare logo" viewBox="0 0 634 718" aria-hidden="true"><g transform="translate(-250 -206)"><g class="run"><g class="hop"><g class="up"><use href="#body" fill="url(#hf)"/><use href="#ins"/><g class="eyes" fill="#10235f"><ellipse cx="420" cy="832" rx="27" ry="33"/><ellipse cx="604" cy="832" rx="27" ry="33"/></g></g><g class="pen"><use href="#pencil"/></g></g></g></g></svg>HearAlong</a><a href="#does">Features</a><a href="#different">Differences</a><a class="keep" href="#use">How to use</a><a href="#more">Advanced</a></nav>
+<div class="top"><div><h1>Catch up without interrupting.</h1><p class="sub">HearAlong turns meetings and lectures into live text on your Mac. Select what you missed, and get it explained while people keep talking.</p></div>
+<div class="side"><a class="btn here" href="#install">Install on your Mac</a><button type="button" class="btn away" data-share>Send this page to my Mac</button><p>Free and <a href="https://github.com/Zihao-Qi/HearAlong">open source</a>.<br>Your audio stays on your Mac.<br>For Apple silicon, macOS 26 or later.</p></div></div>
+<div class="talk" id="talk" role="group" aria-label="Try it on a sample meeting">
+<div class="line"><span class="seg">Dana flies out on</span> <span class="seg" id="why">the 14th.</span></div>
+<div class="line on"><span class="seg">So let’s move the review</span><br><span class="seg"><span class="ph" data-lit="why">forward a week.</span></span><span class="hint">Earlier or later? Select it.</span><span class="card"><b>One week earlier</b>So it happens before Dana flies out on the 14th.</span></div>
+<div class="line" style="--at:1100ms"><span class="seg" data-w>Priya <span class="ph">owns the deck.</span></span><span class="card"><b>She makes the slides</b>They are her job.</span></div>
+<div class="line last"><span class="seg" data-w>Sorry, one more thing before we go</span></div>
+</div><div class="stage"><svg class="hare peek" viewBox="0 0 634 718" aria-hidden="true" id="hare"><g transform="translate(-250 -206)"><g class="run"><g class="hop"><g class="waves" fill="none" stroke="#dbe6fb" stroke-width="14" stroke-linecap="round"><path d="M60.7 342.9A62 62 0 0 1 47.5 418.1"/><path d="M104.9 319.4A112 112 0 0 1 80.9 455.2"/><path d="M149.0 295.9A162 162 0 0 1 114.4 492.4"/></g><g class="up"><path class="skin" fill="url(#hf)" d="M256 1000C258 885 268 835 293 785 321 729 319.3 693 300.2 634.1 264.9 525 243.7 397.5 276 270 292 206 347 200 379 248 436 334 470 466 464 596 462.3 634 482 654 512 654 542 654 561.7 634 560 596 554 466 588 334 645 248 677 200 732 206 748 270 780.3 397.5 759.1 525 723.8 634.1 704.7 693 703 729 731 785 756 835 766 885 768 1000V1700H256Z"/><g fill="url(#hi)"><path class="skin" d="M386 618C328 532 299 412 316 306 322 268 351 264 367 297 408 386 430 508 404 616 400 632 395 632 386 618Z"/><path class="skin" d="M638 618C696 532 725 412 708 306 702 268 673 264 657 297 616 386 594 508 620 616 624 632 629 632 638 618Z"/></g><g class="eyes" fill="#10235f"><ellipse cx="420" cy="832" rx="27" ry="33"/><ellipse cx="604" cy="832" rx="27" ry="33"/></g></g><g class="pen"><use href="#pencil"/></g></g></g></g></svg></div></header>
+
+<main id="main">
+<section class="band" id="does">
+<div class="open"><h2>What it does</h2><p class="lead">The talk becomes text as you listen. Your notes sit beside it, each linked to the words it came from.</p></div>
+<figure class="shot scene"><picture><source media="(max-width:820px)" srcset="app-phone.png" width="840" height="1220"><img src="app-1280.png" width="2560" height="1240" alt="The HearAlong window: the transcript on the left, the notes on the right. The decision to move the review one week earlier is highlighted, and so are the words it came from."></picture>
+<svg class="big" viewBox="0 0 1280 620" aria-hidden="true"><rect class="n" x="711" y="412" width="241" height="26"/><path pathLength="1" d="M692 425H653V178H614"/><rect class="q" x="105" y="164" width="507" height="27"/><rect class="q" x="105" y="191" width="56" height="27"/></svg>
+<svg class="tall" viewBox="0 0 840 1220" aria-hidden="true"><rect class="n" x="118" y="812" width="484" height="54"/><rect class="q" x="160" y="312" width="670" height="54"/><rect class="q" x="160" y="369" width="448" height="54"/></svg></figure>
+</section>
+
+<section class="band live scene">
+<div><h3>Live text, as people talk</h3><p class="lead">Words appear in grey about 2 to 3 seconds after they’re spoken, then settle into the final text. English or Mandarin, with a beta for conversations that mix both.</p>
+<div class="tabs" id="place" role="group" aria-label="Where you are"><button type="button" aria-pressed="true">In a room</button><button type="button" aria-pressed="false">On a call</button></div>
+<div class="pick how-heard" id="heardby"><p class="on">Your Mac’s microphone hears the room.</p><p>HearAlong hears the call app directly. You are Me, the call is Them.</p></div></div>
+<div class="pick heard say" id="heard">
+<div class="on"><p><time>09:02</time><span data-word>How are <span class="nb">sign-ups</span> going? We have 340, and the plan says 500.</span></p><p><time>09:07</time><span class="grey" data-word>Launch is in two weeks, so</span></p></div>
+<div><p><b>Them</b><span>We have 340, and the plan says 500.</span></p><p><b>Me</b><span>Could you share the plan?</span></p><p><b>Them</b><span class="grey">Sure, I will send it</span></p></div></div>
+</section>
+
+<section class="band ask scene">
+<div class="head"><h3>Select it, and choose what you need</h3><p class="lead">The menu opens at your words. The help comes from an AI model you choose, on your Mac or in the cloud.</p></div>
+<p class="say">We have <span class="ask-sel">340, and the plan says 500.</span></p>
+<div class="acts4" id="menu" role="group" aria-label="What to do with the selected words"><button type="button" aria-pressed="true">Explain</button><button type="button" aria-pressed="false">Answer</button><button type="button" aria-pressed="false">Compute</button><button type="button" aria-pressed="false">Find source</button></div>
+<div class="answer pick" id="answer">
+<article class="on"><h4>They are short of their goal</h4><div><p>340 people have signed up. The plan was 500 by launch, in two weeks.</p><p class="from"><mark>Launch is in two weeks</mark>From this meeting, 09:02 and 09:07</p></div></article>
+<article><h4>500 is the goal for launch day</h4><div><p>It is the first goal in the launch plan.</p><p class="from"><mark>First goal: 500 sign-ups by launch day</mark>Quote found in launch-plan.pdf</p></div></article>
+<article><h4>160 sign-ups to go</h4><div><p>They have 68% of the goal, so 32% is left.</p><p class="from"><code>500 − 340 = 160</code>Calculated on your Mac</p></div></article>
+<article><h4>Two of your files discuss this</h4><div><p>The launch plan sets the goal, and the weekly notes track it.</p><p class="from"><mark>340 sign-ups as of Monday</mark>Quote found in weekly-notes.md</p></div></article></div>
+</section>
+
+<section class="band trace" id="trace">
+<div class="head"><h3>Notes you can trace back</h3><p class="lead">Choose a note and the words behind it come into focus. HearAlong checks each quote against what was said. The notes are a draft for you to review.</p></div>
+<div class="body"><div class="notes" id="notes" role="group" aria-label="Notes from the sample meeting"><button type="button" aria-pressed="true"><small>Decided</small><span><i>Move the review one week earlier.</i></span></button><button type="button" aria-pressed="false"><small>To do</small><span><i>Priya makes the slides.</i></span></button><button type="button" aria-pressed="false"><small>Open question</small><span><i>What to do about pricing.</i></span></button></div>
+<ul class="lines say" id="lines"><li><time>09:07</time><span>Launch is in two weeks, so every day counts.</span></li><li class="on" aria-current="true"><time>09:10</time><span><mark>Dana flies out on the 14th. So let’s move the review forward a week.</mark></span></li><li><time>09:20</time><span><mark>Priya owns the deck.</mark></span></li><li><time>09:31</time><span><mark>And let’s table the pricing question.</mark></span></li><li><time>09:40</time><span>Sorry, one more thing before we go.</span></li></ul></div>
+</section>
+
+<section class="band pair">
+<div><h3>Questions and decisions, collected for you</h3><p class="lead">With cloud AI, a board fills in during the meeting. With AI on your Mac, it fills in once you stop.</p>
+<div class="board"><h4>Questions</h4><p>What to do about pricing.</p><h4>Decisions &amp; actions</h4><p>Move the review one week earlier.</p><p>Priya makes the slides.</p></div></div>
+<div><h3>It remembers for the next meeting</h3><p class="lead">Put related meetings in a project. The <span class="nb">to-dos</span> and decisions you approve are there next time.</p>
+<div class="board"><h4>From last time</h4><p>The review moved one week earlier.</p><p>Priya makes the slides.</p><h4>Still open</h4><p>What to do about pricing.</p></div></div>
+</section>
+
+<section class="band diff" id="different"><h2>What is different</h2>
+<ul><li><h3>Made for the listener</h3><p>Help comes during the meeting, on the exact words you missed.</p></li>
+<li><h3>No bot joins your call</h3><p>Your Mac records the call app’s sound directly.</p></li>
+<li><h3>Free and open source</h3><p>The code is on GitHub. AI on your Mac is free too. Cloud AI uses your own account.</p></li></ul></section>
+
+<section class="band mine" id="mine" data-m="mac">
+<h2>Your audio never leaves your Mac.</h2>
+<div class="body"><div><h3>You choose where the AI runs</h3>
+<div class="tabs" id="mode" role="group" aria-label="Where the AI runs"><button type="button" aria-pressed="true" data-v="mac">On this Mac</button><button type="button" aria-pressed="false" data-v="cloud">Cloud</button><button type="button" aria-pressed="false" data-v="off">Off</button></div>
+<div class="pick told" id="says"><p class="on">Meeting text and files stay on your Mac. You need a model app, Ollama or LM Studio.</p><p>The provider you approve gets text, never audio: the whole transcript for notes, and nearby lines, the files you attach and project memory for the rest.</p><p>Recording, the transcript and playback all work without AI.</p></div>
+<a href="https://github.com/Zihao-Qi/HearAlong/blob/main/docs/architecture.md#what-each-feature-sends">What each feature sends</a></div>
+<div class="map" aria-hidden="true"><div><div class="mac"></div><small>Your Mac</small><small class="out">Outside</small><div class="stay">Nothing from your meeting</div><div class="go"></div><div class="text">Only text goes out</div><span class="a">Audio<b class="bars"><u style="--v:0.30"></u><u style="--v:0.74"></u><u style="--v:0.38"></u><u style="--v:0.42"></u><u style="--v:0.69"></u><u style="--v:0.47"></u><u style="--v:1.00"></u><u style="--v:0.45"></u><u style="--v:0.62"></u><u style="--v:0.34"></u><u style="--v:0.43"></u><u style="--v:0.81"></u><u style="--v:0.31"></u><u style="--v:0.96"></u><u style="--v:0.56"></u><u style="--v:0.50"></u><u style="--v:0.34"></u><u style="--v:0.40"></u><u style="--v:0.89"></u><u style="--v:0.47"></u><u style="--v:0.87"></u><u style="--v:0.62"></u><u style="--v:0.39"></u><u style="--v:0.44"></u><u style="--v:0.31"></u><u style="--v:0.92"></u><u style="--v:0.63"></u><u style="--v:0.74"></u><u style="--v:0.63"></u><u style="--v:0.32"></u><u style="--v:0.55"></u><u style="--v:0.42"></u><u style="--v:0.90"></u><u style="--v:0.77"></u><u style="--v:0.59"></u><u style="--v:0.58"></u><u style="--v:0.30"></u><u style="--v:0.63"></u><u style="--v:0.57"></u><u style="--v:0.81"></u><u style="--v:0.86"></u><u style="--v:0.44"></u><u style="--v:0.49"></u><u style="--v:0.33"></u></b></span><svg class="hare home" viewBox="0 0 524 718" aria-hidden="true"><g transform="translate(-250 -206)"><g class="run"><g class="hop"><g class="waves" fill="none" stroke="#dbe6fb" stroke-width="22" stroke-linecap="round"><path d="M563.4 101.3A80 80 0 0 1 460.6 101.3"/><path d="M593.1 160.2A145 145 0 0 1 430.9 160.2"/><path d="M613.8 223.7A210 210 0 0 1 410.2 223.7"/></g><g class="up"><path class="skin" fill="url(#hf)" d="M256 1000C258 885 268 835 293 785 321 729 319.3 693 300.2 634.1 264.9 525 243.7 397.5 276 270 292 206 347 200 379 248 436 334 470 466 464 596 462.3 634 482 654 512 654 542 654 561.7 634 560 596 554 466 588 334 645 248 677 200 732 206 748 270 780.3 397.5 759.1 525 723.8 634.1 704.7 693 703 729 731 785 756 835 766 885 768 1000V1700H256Z"/><g fill="url(#hi)"><path class="skin" d="M386 618C328 532 299 412 316 306 322 268 351 264 367 297 408 386 430 508 404 616 400 632 395 632 386 618Z"/><path class="skin" d="M638 618C696 532 725 412 708 306 702 268 673 264 657 297 616 386 594 508 620 616 624 632 629 632 638 618Z"/></g><g class="eyes" fill="#10235f"><ellipse cx="420" cy="832" rx="27" ry="33"/><ellipse cx="604" cy="832" rx="27" ry="33"/></g></g></g></g></g></svg><span class="t">Transcript<q class="said">Dana flies out.</q></span><span class="m"><i class="yes">AI model</i><i class="no">AI is off</i></span><b class="quill"><svg viewBox="0 0 640 640"><g transform="translate(428 164) rotate(132) scale(1 -1)"><path d="M85.4 -60.0H524.6V-20.4H85.4Z" fill="#ffe384"/><path d="M85.4 -20.9H524.6V20.9H85.4Z" fill="#ffcb3f"/><path d="M85.4 20.4H524.6V60.0H85.4Z" fill="#e59a1c"/><path d="M53.0 -60.0H86.4V-20.4H53.0Z" fill="#e6edfd"/><path d="M53.0 -20.9H86.4V20.9H53.0Z" fill="#bccbf0"/><path d="M53.0 20.4H86.4V60.0H53.0Z" fill="#8aa4dd"/><path d="M54.0 -60.0V60.0H36.0Q0 60.0 0 24.0V-24.0Q0 -60.0 36.0 -60.0Z" fill="url(#hp)"/><path d="M524 -60L640 0L524 60Z" fill="#f4d3a4"/><path d="M524 20L640 0L524 60Z" fill="#dcae74"/><path d="M604 -19L640 0L604 19Z" fill="#10235f"/></g></svg></b><b class="slip"></b></div></div></div>
+</section>
+
+<section class="band" id="use"><h2>How to use it</h2>
+<ol class="steps">
+<li class="wide" id="install"><span class="n">1</span><div><h3>Install it</h3><p>Press ⌘ Space, type <strong>Terminal</strong> and press Return. Then paste this line and press Return.</p><div class="cmd"><code>curl -fsSL https://github.com/<wbr>Zihao-Qi/HearAlong/<wbr>releases/latest/<wbr>download/<span class="nb">install.sh | sh</span></code><button type="button" data-copy>Copy</button></div><p class="need">For Apple silicon and macOS 26 or later.</p></div></li>
+<li><span class="n">2</span><div><h3>Follow the setup</h3><p>It opens by itself. A speech model gives you live text. An AI model is optional: it adds explanations and notes.</p></div><div class="show"><div><b>On this Mac</b><small>Through Ollama or LM Studio. The suggested model is about 4 GB.</small></div><div><b>Cloud</b><small>Choose <strong>Continue with ChatGPT</strong>, or add an API key.</small></div></div></li>
+<li><span class="n">3</span><div><h3>Start recording</h3><p>Press the blue <strong>Start recording</strong> button and choose one. On your first call, allow HearAlong in System Settings › Privacy &amp; Security › <strong>Screen &amp; System Audio Recording</strong>. Make sure everyone has agreed to be recorded.</p></div><div class="show"><div><b>Microphone</b><small>In person: the room</small></div><div><b>Microphone + online call</b><small>Online: join the call first, then choose its app</small></div></div></li>
+<li><span class="n">4</span><div><h3>Select what you missed</h3><p>Drag over the words in the transcript. A small menu opens.</p></div><div class="show"><div><b>Explain</b><small>What it means, in plain words</small></div><div><b>Other…</b><small>Ask in your own words</small></div></div></li>
+<li><span class="n">5</span><div><h3>Stop, then write the notes</h3><p>Press <strong>Stop</strong>. Under <strong>After the meeting</strong>, find <strong>Notes</strong> and press <strong>Write</strong>.</p></div><div class="show"><div><b>Notes</b><small>Summary, decisions, <span class="nb">to-dos</span> and open questions. Copy or download them from <strong>Options</strong>.</small></div></div></li>
+</ol></section>
+
+<section class="band adv" id="more"><h2>Advanced use</h2>
+<ul class="tips">
+<li><h3>Stay in a full-screen call</h3><p>The mini window floats on top with the latest lines and a Stop button.</p><p class="at">Mini view, while recording</p></li>
+<li><h3>Get answers from your own files</h3><p>Add PDFs, text files or a folder. Answer and Find source then quote them.</p><p class="at">Add materials, in the top bar</p></li>
+<li><h3>Get names and terms right</h3><p>Build a glossary from your files, then edit it. It helps the transcript spell them your way.</p><p class="at">Settings › Glossary</p></li>
+<li><h3>Bring in an old recording</h3><p>Replay an audio file as if it were live. This needs FFmpeg on your Mac.</p><p class="at">Meeting menu › Replay a recording</p></li></ul>
+<details><summary>More for projects and local AI</summary><ul class="tips">
+<li><h3>Keep one memory across meetings</h3><p>After each meeting, HearAlong suggests what to remember. You accept it or undo it.</p><p class="at">Settings › Project, then the Project tab</p></li>
+<li><h3>Turn open questions into next steps</h3><p>After the notes, a plan gives each open question an answer or a next step. Explore further lets it read more and run small checks for up to 20 minutes.</p><p class="at">Plans › open a plan</p></li>
+<li><h3>Share the memory with coding agents</h3><p>Choose a repo folder and HearAlong keeps its memory files there. Copy the one-line instruction into <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</p><p class="at">Settings › Project › Repo folder</p></li>
+<li><h3>Fit longer meetings in local AI</h3><p>In Ollama’s own settings, set the context length to 32k. It lets the model read more at once.</p><p class="at">Ollama › Settings</p></li></ul></details>
+</section>
+
+<section class="night end scene"><p class="say haze">Same time <span>next week?<svg class="hare bye" viewBox="0 0 524 718" aria-hidden="true"><g transform="translate(-250 -206)"><g class="run"><g class="hop"><g class="up"><use href="#body" fill="url(#hf)"/><use href="#ins"/><g class="eyes" fill="#10235f"><ellipse cx="420" cy="832" rx="27" ry="33"/><ellipse cx="604" cy="832" rx="27" ry="33"/></g></g></g></g></g></svg></span></p>
+<div class="out"><div><h2>Try it in your next meeting.</h2><p class="away">Open this page on your Mac when you’re ready to install.</p><p class="here">Paste one line into Terminal. It checks the download, installs one app and opens it.</p></div>
+<div><a class="btn here" href="#install">Install on your Mac</a><button type="button" class="btn away" data-share>Send this page to my Mac</button></div></div></section>
+</main>
+<p class="quiet" id="told" role="status"></p>
+<footer><p>HearAlong. The sample meetings are fictional.</p><a href="https://github.com/Zihao-Qi/HearAlong">GitHub</a><a href="https://github.com/Zihao-Qi/HearAlong#privacy">Privacy</a><a href="https://github.com/Zihao-Qi/HearAlong/blob/main/docs/benchmarks.md">Benchmarks</a><a href="https://github.com/Zihao-Qi/HearAlong/blob/main/LICENSE">MIT license</a></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id),all=(s,r=document)=>[...r.querySelectorAll(s)];
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// Wrap each word so words can arrive one at a time, in place.
+const split=(t,name)=>{let i=0;const walk=n=>[...n.childNodes].forEach(c=>{if(c.nodeType==1)return walk(c);const f=document.createDocumentFragment();c.data.split(/(\s+)/).forEach(x=>{if(!x.trim())return f.append(x);const s=document.createElement('span');s.className=name;s.style.setProperty('--i',i++);s.textContent=x;f.append(s)});c.replaceWith(f)});walk(t);return i};
+all('[data-w]').forEach(t=>split(t,'w'));
+let n=0;all('[data-word]').forEach(t=>{split(t,'word');all('.word',t).forEach(w=>w.style.setProperty('--i',n++))});
+
+// First screen: click, tap, drag over or press Enter on a phrase. It comes into focus and its meaning opens beside it.
+const talk=$('talk');
+const place=()=>{all('.line',talk).forEach(r=>{const p=r.querySelector('.ph');if(!p)return;const o=r.getBoundingClientRect(),q=p.getBoundingClientRect(),gap=Math.max(16,innerWidth*.014),room=o.right-q.right-gap,side=room>400,k=r.querySelector('.card'),v={'--gx':side?q.right-o.left+gap:0,'--gy':side?q.top-o.top+q.height*.161:q.bottom-o.top+12,'--gm':side?q.top-o.top+q.height*.56:q.bottom-o.top+24,'--gw':side?room:o.width,'--gh':side?q.height*.74:0};for(const n in v)r.style.setProperty(n,v[n]+'px');if(r.querySelector('.hint'))talk.classList.toggle('stack',!side);r.style.marginBottom=(side?Math.max(q.height*.13,v['--gy']+k.offsetHeight+12-o.height):r.dataset.open||!talk.matches('.stack')?k.offsetHeight+28:r.querySelector('.hint')?52:16)+'px'});
+const p=talk.querySelector('.on .ph'),f=$('top').getBoundingClientRect(),q=p.getBoundingClientRect();$('light').style.setProperty('--lx',q.left+q.width/2-f.left+'px');$('light').style.setProperty('--ly',q.top+q.height/2-f.top+'px');};
+const hare=$('hare'),look=p=>{const h=hare.getBoundingClientRect(),q=p.getBoundingClientRect(),x=q.left+q.width/2-h.left-h.width*.42,y=q.top+q.height/2-h.top-h.height*.87,d=Math.hypot(x,y)||1;gaze(x/d*20,y/d*15);hear(1)};
+// It lives in turns: it listens, it writes what it heard, it rests. A newer turn ends the older one.
+const [run,hop,up,pen]=['.run','.hop','.up','.pen'].map(c=>hare.querySelector(c));let life=0,out=true,arriving=false,room=95;
+const rest=ms=>new Promise(r=>setTimeout(r,ms)),free=(...e)=>e.forEach(x=>x.getAnimations().forEach(a=>a.cancel()));
+// steps: [milliseconds, transform, easing], starting from wherever the part is now
+const play=(e,steps)=>{const m=getComputedStyle(e).transform,k=[{transform:m,offset:0}],sum=steps.reduce((a,x)=>a+x[0],0);let t=0;steps.forEach(([d,to,ease='ease-in-out'])=>{k.at(-1).easing=ease;t+=d;k.push({transform:to,offset:Math.min(1,t/sum)})});free(e);return e.animate(k,{duration:sum,fill:'forwards'}).finished.catch(()=>{})};
+const put=(e,to)=>{free(e);e.animate([{transform:to},{transform:to}],{duration:1,fill:'forwards'})},UNDER='translate(0px,760px)';
+// The ears bend with the outline, so there is no joint: nothing moves below the neck, and the bend grows towards the tips.
+const bend=(p,L,R,P)=>{const o=[];for(let n=0;n<p.length;n+=6){const x=p[n],y=p[n+1],u=Math.max(0,740-y),s=u<120?u*u/240:u-60,g=-Math.min(1,u/120),t=Math.min(1,Math.max(0,(x-462)/100)),k=L+(R-L)*t*t*(3-2*t),q=(R-L)*6*t*(1-t)/100,X=x+s*k,Y=y-s*P,side=i=>{const dx=p[i]-x,dy=p[i+1]-y;return[X+dx*(1+s*q)+dy*g*k,Y+dy*(1-g*P)]};if(n)o.push(...side(n-2));o.push(X,Y);if(n+2<p.length)o.push(...side(n+2))}return o.map(v=>+v.toFixed(1))};
+const tame=hare=>{const skins=[...hare.querySelectorAll('.skin')].map(e=>{const [c,end='']=e.getAttribute('d').replace('Z','').split(/(?=V)/);return{e,end:end+'Z',p:c.match(/[\d.]+/g).map(Number)}});
+let lean=[0,0,0],bending=0;const ears=steps=>{const id=++bending;let from=lean,n=0,t0=performance.now();const tick=now=>{if(id!=bending)return;while(n<steps.length-1&&now-t0>=steps[n][0]){from=steps[n].slice(1);t0+=steps[n++][0]}const [ms,...to]=steps[n],q=Math.min(1,Math.max(0,(now-t0)/ms)),e=q<.5?2*q*q:1-2*(1-q)**2;lean=from.map((v,i)=>v+(to[i]-v)*e);for(const k of skins){const d=bend(k.p,...lean);k.e.setAttribute('d','M'+d.slice(0,2).join(' ')+'C'+d.slice(2).join(' ')+k.end)}if(q<1||n<steps.length-1)requestAnimationFrame(tick)};requestAnimationFrame(tick)};
+const gaze=(x,y,ms=400,ease='var(--ease)')=>{for(const [k,v] of [['--et',ms+'ms'],['--ee',ease],['--ex',x+'px'],['--ey',y+'px']])hare.style.setProperty(k,v)};
+return{ears,gaze}};
+const {ears,gaze}=tame(hare),hear=on=>ears([[450,on?-.065:0,on?-.097:0,0]]);
+// It rises a little to write and leans the pencil over, so the pencil passes below its eyes. With little room it stays low and writes beside its face.
+const RISE=95;let LOW,HIGH,LEFT,RIGHT,TILT,tight;const posture=()=>{tight=room<78;[HIGH,LOW,LEFT,RIGHT,TILT]=tight?[0,14,-64,0,0]:[-room,149-room,-490,-130,20]};const at=(x,y,r)=>`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${r.toFixed(2)}deg)`;
+// One written line: two shaky strokes a letter, a small lift between words. The head only sways, once a word.
+const script=words=>{const a=[],b=[],n=words.reduce((s,w)=>s+w+1.4,-1.4);let c=0,i=0;words.forEach((w,j)=>{let sum=0;for(let l=0;l<w;l++){for(const u of [1,0]){i++;const v=.72+.28*Math.sin(i*2.3),x=LEFT+(RIGHT-LEFT)*(c+(u?.45:1))/n,d=76+15*Math.sin(i*1.7);sum+=d;a.push([d,at(x+(u?4:-4),LOW+(u?-10:9)*v,TILT+(u?2.9:-2.1)*v)])}c++}b.push([sum,at(0,HIGH+(j%2?-4:3),j%2?.4:-.3)]);if(j<words.length-1){c+=1.4;a.push([150,at(LEFT+(RIGHT-LEFT)*c/n,LOW-14,TILT+1)]);b.push([150,at(0,HIGH,0)])}});return[a,b]};
+const write=async(me,lines)=>{hear(1);posture();const gx=tight?10:-17;gaze(gx,3);await Promise.all([play(pen,tight?[[300,at(LEFT,LOW,0)]]:[[150,at(-70,250,0),'ease-in'],[130,at(LEFT,270,TILT),'linear'],[190,at(LEFT,LOW,TILT),'cubic-bezier(.25,1.18,.4,1)']]),play(up,[[420,at(0,HIGH,0)],[90,at(0,HIGH,0)]])]);
+for(let i=0;i<lines.length;i++){if(me!=life)return;const [a,b]=script(lines[i]);gaze(17,3,a.reduce((s,x)=>s+x[0],0),'linear');await Promise.all([play(pen,a),play(up,b)]);if(me!=life)return;if(i<lines.length-1){gaze(gx,3,380);await play(pen,[[90,at(RIGHT,LOW-12,TILT+2)],[290,at(LEFT,LOW-12,TILT-3)],[80,at(LEFT,LOW,TILT)]])}}
+if(me!=life)return;gaze(0,0);await Promise.all([play(pen,[[420,at(0,0,0),'cubic-bezier(.3,1.5,.5,1)']]),play(up,[[420,at(0,0,0)]])])};
+const TALK=[[[5,4,6],[4,2,7]],[[3,6,5]],[[6,3,4],[5,6]]];
+const back=()=>new Promise(r=>document.hidden?document.addEventListener('visibilitychange',r,{once:true}):r());
+// It listens: the ears perk up towards the talk (they only lean when an answer is right above), sound travels in, and each time it arrives the ear gives a small start.
+const waves=[...hare.querySelectorAll('.waves path')],hush=()=>free(...waves);
+const listen=async me=>{hush();gaze(-19,-7);const tall=Math.min(1,room/50),A=[-.115,-.15,.055*tall],B=[-.15,-.165,.075*tall],steps=[[260,...A]];let t=260,at0=180;
+for(const beat of [880,760,900]){waves.forEach((w,i)=>w.animate([{opacity:0,transform:'translate(-16px,-3px)'},{opacity:.75,offset:.4},{opacity:0,transform:'translate(10px,2px)'}],{delay:at0+i*150,duration:560,easing:'ease-out'}));const hit=at0+470;if(hit>t)steps.push([hit-t,...A]);steps.push([90,...B],[190,...A]);t=Math.max(t,hit)+280;at0+=beat}
+ears(steps);await rest(at0+60);if(me==life)hush()};
+const ducked=()=>(parseFloat(hare.style.getPropertyValue('--dip'))||0)>hare.getBoundingClientRect().height*.3;
+const live=async(me,told)=>{for(let i=0;me==life;i++){await back();if(me!=life)return;if(i||!told||ducked())await listen(me);await back();if(me!=life)return;if(!ducked())await write(me,TALK[i%3]);if(me!=life)return;hear(0);gaze(0,0);await rest(3000)}};
+// It checks first, ears, then eyes, then the pencil.
+const come=async()=>{hush();out=false;arriving=true;const me=++life;put(up,UNDER);put(pen,UNDER);free(run,hop);hear(0);gaze(-18,-4,0);await play(up,[[380,'translate(0px,400px)','cubic-bezier(.2,.8,.3,1)'],[420,'translate(0px,400px)'],[460,'translate(0px,0px)','cubic-bezier(.3,1.35,.5,1)']]);if(me!=life)return;gaze(12,0);await play(pen,[[380,'translate(0px,0px)','cubic-bezier(.25,1.2,.4,1)']]);if(me!=life)return;arriving=false;await rest(260);if(me==life)live(me)};
+// It is startled, then hops away behind the edge.
+const flee=()=>{hush();out=true;const me=++life;hear(0);
+if(arriving){arriving=false;play(up,[[220,UNDER,'ease-in']]);play(pen,[[160,UNDER,'ease-in']]);return}
+const r=hare.getBoundingClientRect(),D=(innerWidth-r.left)/(r.width/634)+60,p=(x,y,d)=>`translate(${x}px,${y}px) rotate(${d}deg)`,UP='cubic-bezier(.16,.84,.36,1)',DOWN='cubic-bezier(.55,0,.85,.35)';gaze(20,-6,90);
+play(pen,[[140,at(-14,-34,-2)]]);play(up,[[140,'translate(0px,0px)']]);
+play(run,[[130,'translate(0px,0px)'],[690,`translate(${D}px,0px)`,'cubic-bezier(.42,.25,.8,.9)']]).then(()=>{if(me==life){put(up,UNDER);put(pen,UNDER)}});
+play(hop,[[70,p(0,-40,0),UP],[70,p(0,62,-3),'ease-in'],[190,p(0,-95,4),UP],[150,p(0,60,0),DOWN],[195,p(0,-110,5),UP],[145,p(0,80,2),DOWN]]);
+ears([0,-4,14,-5,14,0].map((d,i)=>[[70,70,190,150,195,145][i],-.0163*d,-.0163*d,0]))};
+const near=()=>{const v=innerHeight,b=$('top').getBoundingClientRect().bottom,s=talk.matches('.stack');if(!out&&b<v*(s?.64:.88))flee();else if(out&&b>v*(s?.74:.95)&&b-hare.getBoundingClientRect().height*.6<v)come()};
+if(!still){hare.classList.add('alive');put(up,UNDER);put(pen,UNDER);setTimeout(async()=>{await back();near();addEventListener('scroll',near,{passive:true});addEventListener('resize',near)},1300);
+if('IntersectionObserver'in window){const o=new IntersectionObserver(es=>es.forEach(e=>e.target.querySelector('.hare').classList.toggle('hid',!e.isIntersecting)),{rootMargin:'-14% 0px -14% 0px',threshold:.4});for(const q of ['.end .say']){const e=document.querySelector(q);e.querySelector('.hare').classList.add('hid');o.observe(e)}}}
+// "Your audio never leaves your Mac", told by the hare: it hears the audio, writes it down, and only a slip of text goes on to the AI. The audio never moves.
+const den=document.querySelector('.map'),one=q=>den.querySelector(q),keeper=one('.hare'),its=tame(keeper),body=keeper.querySelector('.up'),bars=all('.bars u',den),falls=all('.waves path',keeper),[desk,quill,note,slip,sheet,model,road]=[':scope>div','.quill','.said','.slip','.t','.m','.go'].map(one);let post=0,inside=false;
+const SPRING='cubic-bezier(.3,1.35,.5,1)',LINES=['Dana flies out.','Move it up.','Book a room.'],SAY=[.1,.8,.45,1,.35,.75,.15,.95,.6,1,.4,.7,.1];
+const sound=ms=>{bars.forEach((b,i)=>b.animate(SAY.map((v,k)=>({transform:`scaleY(${k%12?(.25+.75*v*Math.abs(Math.sin(i*1.7+k*2.3))).toFixed(2):.25})`})),{duration:ms,easing:'ease-in-out'}));for(const t of [100,900])falls.forEach((w,i)=>w.animate([{opacity:0,transform:'translate(0px,-75px)'},{opacity:1,offset:.35},{opacity:.9,offset:.65},{opacity:0,transform:'translate(0px,70px)'}],{delay:t+i*150,duration:640,easing:'ease-in-out'}))};
+// the pencil's point goes to a place on the picture, in pixels
+const REST='rotate(-20deg)',WHOLE='inset(-10% -4% -10% 0)',nib=(x,y,r)=>`translate(${(x-quill.offsetLeft).toFixed(1)}px,${(y-quill.offsetTop-quill.offsetHeight).toFixed(1)}px) rotate(${r.toFixed(1)}deg)`;
+const jot=async me=>{const n=note.textContent.length*2,W=note.offsetWidth,x=sheet.offsetLeft+note.offsetLeft,y=sheet.offsetTop+note.offsetTop+note.offsetHeight*.8,d=50,up=desk.offsetWidth<420?-18:0,a=[[330,nib(x,y,up),'cubic-bezier(.3,0,.3,1)']];
+for(let i=1;i<=n;i++){const v=.7+.3*Math.sin(i*2.3);a.push([d,nib(x+W*i/n,y+(i%2?-5:1)*v,up+(i%2?3:-2)*v)])}
+its.gaze(-14,16,300);note.animate([{clipPath:'inset(-10% 100% -10% 0)'},{clipPath:WHOLE}],{delay:330,duration:n*d,fill:'both'});rest(330).then(()=>{if(me==post)its.gaze(16,16,n*d,'linear')});
+await play(quill,[...a,[380,REST,SPRING]])};
+// a slip of text leaves the transcript: down to the AI on this Mac, or along the line to the AI outside
+const pass=async(me,cloud)=>{const end=sheet.offsetLeft+sheet.offsetWidth,x=cloud?end-12:Math.min(end-52,sheet.offsetLeft+note.offsetLeft+note.offsetWidth/2-18),y=cloud?road.offsetTop-13:sheet.offsetTop+sheet.offsetHeight-8,X=desk.offsetWidth-sheet.offsetWidth/2-19,Y=model.offsetTop-14,p=(x,y,z=1)=>`translate(${x}px,${y}px) scale(${z})`;its.gaze(cloud?24:8,cloud?6:20,260);its.ears([[280,cloud?.09:.02,cloud?.07:-.02,0]]);play(body,[[320,at(cloud?70:0,0,cloud?5:0),SPRING]]);
+await slip.animate(cloud?[{transform:p(x,y,.6),opacity:0},{transform:p(x,y),opacity:1,offset:.14,easing:'cubic-bezier(.4,0,.8,.7)'},{transform:p(X,y),opacity:1,offset:.74,easing:'cubic-bezier(.2,.4,.5,1)'},{transform:p(X,Y),opacity:1,offset:.89},{transform:p(X,Y+10,.6),opacity:0}]:[{transform:p(x,y,.6),opacity:0},{transform:p(x,y),opacity:1,offset:.22,easing:'ease-in-out'},{transform:p(x,Y),opacity:1,offset:.84},{transform:p(x,Y+10,.6),opacity:0}],{duration:cloud?1600:1200}).finished.catch(()=>{});
+if(me==post)glow=model.animate([{boxShadow:'0 0 0 0 rgba(201,216,251,.9)'},{boxShadow:'0 0 0 12px rgba(201,216,251,0)'}],{duration:800,easing:'ease-out'})};
+// end a step that was cut short: the note is whole again and the pencil goes back to its place
+let glow;const settle=()=>{const s=getComputedStyle(note),o=s.opacity,c=s.clipPath;free(note,slip,...bars,...falls);glow?.cancel();note.animate([{opacity:o,clipPath:c=='none'?WHOLE:c},{opacity:1,clipPath:WHOLE}],{duration:220});play(quill,[[260,REST]])};
+const LOOK={cloud:[24,8,50,4,.07],mac:[8,20,0,0,.02],off:[8,20,0,0,0]};
+const keep=async told=>{if(!inside)return;const me=++post,on=()=>me==post,mode=$('mine').dataset.m,look=LOOK[told];
+if(told){settle();den.classList.remove('waiting');if(look){const [gx,gy,x,r,e]=look;its.ears([[300,e,e,0]]);its.gaze(gx,gy,250);await play(body,[[300,at(x,0,r)],[600,at(x,0,r)]]);await back();if(!on())return;if(told!='off')await pass(me,told=='cloud')}}
+else{its.gaze(0,-8,0);await play(body,[[320,'translate(0px,400px)','cubic-bezier(.2,.8,.3,1)'],[300,'translate(0px,400px)'],[440,at(0,0,0),SPRING]]);if(!on())return;den.classList.remove('waiting')}
+for(let i=told?1:0;on();i++){its.gaze(0,0);its.ears([[300,0,0,0]]);play(body,[[320,at(0,0,0)]]);await rest(i?i<3?1900:4200:350);await back();if(!on())return;
+note.animate([{opacity:getComputedStyle(note).opacity},{opacity:0}],{duration:220,fill:'forwards'});its.gaze(0,-20,260);its.ears([[240,.03,-.03,.07],[390,.03,-.03,.07],[90,-.02,.02,.1],[190,.03,-.03,.07],[520,.03,-.03,.07],[90,-.02,.02,.1],[190,.03,-.03,.07],[260,0,0,0]]);sound(1900);await rest(1900);await back();if(!on())return;
+free(note);note.textContent=LINES[i%3];await jot(me);await back();if(!on())return;
+if(mode!='off')await pass(me,mode=='cloud')}};
+if(!still&&'IntersectionObserver'in window){den.classList.add('keeping','waiting');put(body,UNDER);note.animate([{opacity:0},{opacity:0}],{duration:1,fill:'forwards'});let wide=desk.offsetWidth;
+new IntersectionObserver(([e])=>{if(e.isIntersecting==inside)return;inside=e.isIntersecting;if(inside)keep();else{++post;settle();den.classList.add('waiting');its.ears([[250,0,0,0]]);play(body,[[300,UNDER,'ease-in']])}},{rootMargin:'-14% 0px -14% 0px',threshold:.4}).observe(den);
+addEventListener('resize',()=>{if(desk.offsetWidth!=wide){wide=desk.offsetWidth;keep('again')}})}
+// It ducks when an answer needs its place.
+const duck=()=>{const k=talk.querySelector('.picked .on .card')??talk.querySelector('.on .card'),c=k.getBoundingClientRect(),f=$('top').getBoundingClientRect(),w=hare.clientWidth||hare.getBoundingClientRect().width,h=hare.getBoundingClientRect().height,right=f.right-parseFloat(getComputedStyle(hare).right),free=f.bottom-h*.98-c.bottom-14,near=talk.matches('.picked')&&c.right>right-w-12;room=near?Math.max(0,Math.min(RISE,free/h*718)):RISE;hare.style.setProperty('--dip',(near?Math.min(h,Math.max(0,-free)):0)+'px')};addEventListener('resize',()=>setTimeout(duck));
+const focus=p=>{if(!still&&!out&&!arriving){look(p);const me=++life;play(pen,[[260,at(0,0,0)]]);play(up,[[260,at(0,0,0)]]);hush();rest(640).then(()=>me==life&&live(me,1))}const row=p.closest('.line');talk.classList.add('picked');row.dataset.open=1;all('.line',talk).forEach(r=>{r.classList.toggle('on',r==row);r.querySelector('.ph')?.setAttribute('aria-pressed',r==row)});all('.lit',talk).forEach(x=>x.classList.remove('lit'));if(p.dataset.lit)$(p.dataset.lit).classList.add('lit');place();if(talk.matches('.stack')){const b=row.getBoundingClientRect(),low=b.bottom+row.querySelector('.card').offsetHeight+28-innerHeight;if(low>0)scrollBy({top:low,behavior:still?'auto':'smooth'})}if(!talk.matches('.stack'))duck();setTimeout(duck,420);$('told').textContent=[...row.querySelector('.card').childNodes].map(x=>x.textContent).join('. ')};
+all('.ph',talk).forEach(p=>{p.tabIndex=0;p.setAttribute('role','button');p.setAttribute('aria-pressed','false');p.onclick=()=>focus(p);p.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();focus(p)}}});
+talk.addEventListener('mouseup',()=>{const s=getSelection();if(s.isCollapsed||!s.rangeCount)return;const r=s.getRangeAt(0),p=all('.ph',talk).find(x=>r.intersectsNode(x));s.removeAllRanges();if(p)focus(p)});
+place();document.fonts?.ready.then(place);addEventListener('resize',place);addEventListener('load',place);
+
+// Choices: every option keeps its place in the same cell, so nothing below moves.
+const show=(box,k)=>[...box.children].forEach((c,i)=>{c.classList.toggle('on',i==k);c.classList.toggle('new',i==k&&!still)});
+const tell=e=>{const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);let s='',n;while(n=w.nextNode()){const x=n.data.trim();if(x)s+=(s&&!/[.?!:]$/.test(s)?'. ':' ')+x}$('told').textContent=s.trim()};
+const choose=(box,fn)=>box.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const bs=all('button',box);bs.forEach(x=>x.setAttribute('aria-pressed',x==b));fn(bs.indexOf(b),b)});
+choose($('place'),k=>{show($('heard'),k);show($('heardby'),k);tell($('heardby').children[k])});
+choose($('menu'),k=>{show($('answer'),k);tell($('answer').children[k])});
+choose($('notes'),k=>{all('li',$('lines')).forEach((l,i)=>{l.classList.toggle('on',i==k+1);i==k+1?l.setAttribute('aria-current','true'):l.removeAttribute('aria-current')});tell(all('li',$('lines'))[k+1])});
+choose($('mode'),(k,b)=>{if($('mine').dataset.m!=b.dataset.v){$('mine').dataset.m=b.dataset.v;keep(b.dataset.v)}show($('says'),k);tell($('says').children[k])});
+
+if(!still&&'IntersectionObserver'in window){const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);e.target.classList.remove('wait')}}),{rootMargin:'0px 0px -8% 0px'});
+all('.scene').forEach(s=>{s.classList.add('wait');seen.observe(s)})}
+
+// Copy the install command, or, on a phone, send the page to the Mac it is for.
+const said=(b,t,say)=>{b.old??=b.textContent;b.textContent=t;$('told').textContent=say;clearTimeout(b.t);b.t=setTimeout(()=>{b.textContent=b.old;$('told').textContent=''},2600)};
+const line=document.querySelector('.cmd code');
+all('[data-copy]').forEach(b=>b.onclick=async()=>{
+try{await navigator.clipboard.writeText(line.textContent);said(b,'Copied','Install command copied')}
+catch{getSelection().selectAllChildren(line);said(b,'Press ⌘C','Command selected. Press Command C to copy.')}});
+all('[data-share]').forEach(b=>b.onclick=async()=>{const url=location.href.split('#')[0];
+try{if(navigator.share)await navigator.share({title:'HearAlong',url});else{await navigator.clipboard.writeText(url);said(b,'Link copied','Link copied')}}
+catch(e){if(e.name!='AbortError')said(b,'Use your browser’s Share','Use your browser’s Share button to send this page.')}});
+}
+</script>
+</body>
+</html>
