@@ -10,7 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const root = resolve(import.meta.dirname, '..'), folder = mkdtempSync(join(tmpdir(), 'hare-'));
 const binary = join(folder, 'hearalong-hare'), socket = join(folder, 'hare.sock'), settings = join(folder, 'hare.json'), launched = join(folder, 'launched');
-type Look = { pose: string; box: string[]; hare: number[]; boxFrame: number[]; visible: boolean; tray: boolean };
+type Look = { pose: string; box: string[]; hare: number[]; boxFrame: number[]; visible: boolean; tray: boolean; screens: number[][] };
 type Message = Record<string, unknown>;
 let hare: ChildProcess | undefined, passed = 0;
 const ok = (name: string) => { passed++; console.log('ok  ', name); };
@@ -78,11 +78,19 @@ try {
   app.close(); await wait(200); assert.ok(!existsSync(launched)); app = await App.open(); await app.see('ready stays when HearAlong closes', l => l.pose === 'ready');
   app.say({ click: true }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'notes', meeting: 'm1' }); app.say({ heard: true }); await app.see('opened, it sleeps', l => l.pose === 'asleep');
   app.say({ drag: -300 }); await app.next(m => 'settings' in m); const saved = JSON.parse(readFileSync(settings, 'utf8')); assert.equal(saved.right, 380); ok('dragged along the edge, and remembered'); await app.see('a drag is no click', l => !l.box.length);
+  const { screens } = await app.look(), on = (l: Look, [x, y, w]: number[]) => l.hare[1] === y && l.hare[0] + l.hare[2] / 2 >= x && l.hare[0] + l.hare[2] / 2 <= x + w;
+  if (screens.length > 1) { for (const n of [1, 0]) { app.say({ carry: n }); await app.see(`carried straight to display ${n + 1}, and no click`, l => on(l, screens[n]) && !l.box.length); } app.say({ drag: 5000 }); app.say({ drag: -320 }); }
+  else console.log('one display: carrying to another is not checked');
   app.say({ menu: 'Hide the hare' }); await app.see('hidden, it is in the menu bar', l => l.pose === 'gone' && l.tray); assert.deepEqual((await app.next(m => 'settings' in m && !(m.settings as { shown: boolean }).shown)).settings, { shown: false, keep: true });
   app.say({ set: { shown: true } }); await app.see('shown again from Settings', l => l.pose === 'asleep' && !l.tray && l.visible);
   // A wish said while HearAlong is closing: it is opened again, and hears the wish then.
   app.say({ point: true }); await app.see('pointed at', l => has(l, 'Start')); await wait(520); app.say({ press: 'Start' }); app.say({ point: false }); await app.next(m => m.do === 'start'); app.close();
   await wait(1100); assert.ok(existsSync(launched)); rmSync(launched); app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'start' }); ok('a wish is not lost when HearAlong was just closing');
+  // The same when HearAlong has already begun to get ready: it was closing, and nothing was recorded.
+  app.say({ state: { mode: 'preparing' } }); await app.see('getting ready again', l => has(l, 'Getting ready')); app.close(); await wait(300); assert.ok(!existsSync(launched), 'opened once only: this HearAlong came for the wish itself');
+  app = await App.open(); assert.equal(app.greeting.wants, null); await app.see('twice in vain: what to do', l => has(l, 'Open HearAlong to go on')); app.say({ state: { mode: 'idle' } }); await app.see('asleep', l => l.pose === 'asleep');
+  app.say({ point: true }); await app.see('Start once more', l => has(l, 'Start')); await wait(520); app.say({ press: 'Start' }); app.say({ point: false }); await app.next(m => m.do === 'start'); app.say({ state: { mode: 'preparing' } }); await app.see('it gets ready', l => has(l, 'Getting ready')); app.close();
+  await wait(1100); assert.ok(existsSync(launched)); rmSync(launched); app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'start' }); ok('nor when it closed while getting ready');
   app.say({ heard: true }); app.say({ state: { mode: 'idle' } }); await app.see('done with', l => l.pose === 'asleep' && !l.box.length);
   app.say({ click: true }); await app.see('a click opens the box too', l => has(l, 'Start')); await wait(520);
   // The list of calls: asked for while it shows, kept while the user goes to start the call's sound, and said to be over.

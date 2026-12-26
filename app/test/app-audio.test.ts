@@ -154,8 +154,13 @@ test('loopback app capture: endpoints, PCM, Them labels, notices, Stop and end p
     assert.equal((await post('/api/live/apps', { available: true, apps: [{ id: '../bad', name: 'bad' }] })).status, 400);
     assert.deepEqual((await (await request('/api/live/apps')).json()).apps, [app]);
     const value = { app, meetingId: meeting.id, recordingId, source: remote, pageId: 'page', clockStart };
+    // The app has stopped playing before its capture began: the recording goes on, and the mini view and the hare say what is missing.
+    const note = async () => (await (await request('/api/live/window')).json()).recording.note;
+    assert.equal(await note(), null);
+    assert.equal((await post('/api/live/app-capture', { ...value, app: { id: 'fictional.silent', name: 'Fictional silent' }, source: source() })).status, 400);
+    assert.equal(await note(), 'call-ended'); assert.match(JSON.stringify((await (await request('/api/live')).json()).recording), /Recording the microphone only\. That app is no longer playing sound\./);
     assert.equal((await (await post('/api/live/app-capture', { ...value, recordingId: randomUUID() })).json()).accepted, false);
-    assert.equal((await (await post('/api/live/app-capture', value)).json()).accepted, true);
+    assert.equal((await (await post('/api/live/app-capture', value)).json()).accepted, true); assert.equal(await note(), null, 'the call is there now');
     assert.equal((await post('/api/live/app-capture', { ...value, source: source() })).status, 400);
     assert.equal((await fetch(`${server.url}/api/live/capture`)).status, 403);
     assert.equal((await request('/api/live/capture', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);

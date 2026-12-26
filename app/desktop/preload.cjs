@@ -36,7 +36,7 @@ if (process.isMainFrame && isStarting()) {
 if (process.isMainFrame && location.origin === origin) {
   contextBridge.exposeInMainWorld('hearalong', Object.freeze({
     desktop: true,
-    activate: () => ipcRenderer.send('hearalong:activate'),
+    activate: why => ipcRenderer.send('hearalong:activate', why === 'stop' ? 'stop' : 'show'),
     microphoneStatus: () => ipcRenderer.invoke('hearalong:microphone-status'),
     allowMicrophone: () => ipcRenderer.invoke('hearalong:allow-microphone'),
     openMicrophoneSettings: () => ipcRenderer.invoke('hearalong:microphone-settings'),

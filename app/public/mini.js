@@ -12,12 +12,12 @@ function el(tag, text, className) {
   return node;
 }
 // Where the page is shown: the helper's window gives a message handler; Chrome's window holds it in a frame of the app's page.
-const native = window.hearalong?.desktop ? { postMessage: () => window.hearalong.activate() } : window.webkit?.messageHandlers?.mini;
+const native = window.hearalong?.desktop ? { postMessage: message => window.hearalong.activate(message.type) } : window.webkit?.messageHandlers?.mini;
 const host = native ? 'native' : window.parent !== window ? 'frame' : 'page';
 document.documentElement.dataset.host = host;
 /** Brings HearAlong forward: the helper opens the installed app; Chrome's window asks the app's page to focus itself. */
-function activate() {
-  if (native) native.postMessage({ type: 'activate' });
+function activate(type = 'activate') {
+  if (native) native.postMessage({ type });
   else if (host === 'frame') parent.miniBridge?.activate(); // set by the app's page on Chrome's window, called inside the click
 }
 // Errors of this page, kept for the checks (the native window's page has no console to read).
@@ -83,7 +83,7 @@ function stopNow() {
   view.stopAsked = true;
   view.confirming = false;
   render();
-  activate(); // in the click, before any network work: Chrome honours a focus request only then
+  activate('stop'); // in the click, before any network work: Chrome honours a focus request only then
   // If the request does not get through, Stop comes back, so it can be tried again (the app's own Stop works as well).
   const undo = () => { if (view.session === recording.session) { view.stopAsked = false; render(); } };
   const controller = new AbortController();

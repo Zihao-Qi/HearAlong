@@ -29,10 +29,12 @@ function launch() {
   let focusCount = 0, startupBusy = false, startupError = null;
   // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
   let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', lastCall = null;
-  let bringing = null, stopAsked = 0;
+  let bringing = null, stopAsked = 0, stopFor = null, listRun = 0;
   let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
   let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
   startAgain();
+  /** Resolves once HearAlong runs; fails at once while it waits for the user (another copy has its port): no wish is carried out long after it was made. */
+  const running = () => startupError && !startupBusy ? Promise.reject(new Error(startupError.message)) : started.promise;
   // Chromium leaves literal '%' unescaped in file URLs; preserve it before decoding the path.
   const isStarting = url => { try { return fileURLToPath(url.replace(/%(?![\da-f]{2})/gi, '%25')) === config.starting; } catch { return false; } };
   const startupStatus = () => ({ message: startupError?.message, canQuitOther: Boolean(startupError?.owner), busy: startupBusy });
@@ -158,6 +160,11 @@ function launch() {
     const about = waiting ?? (shown.mode === 'notes' ? shown.meeting : null), reply = await api.request('/api/live/window' + (about ? `?meeting=${encodeURIComponent(about)}` : ''));
     return { ...reply, meeting: reply.meeting ?? (about ? { id: about, coming: false, notes: null } : null) }; // a meeting deleted meanwhile
   }
+  /** Stop is asked for until the engine has it: just after the Mac has slept, a recording is back only with its next sound. */
+  async function askStop() {
+    if (stopFor === null || !live?.recording || live.session !== stopFor || live.recording.stopping) return;
+    if ((await api.request('/api/live/stop', { session: stopFor })).stopping) live = await ask();
+  }
   /** Notes asked for from the hare start once the meeting's last words are in. */
   async function startNotes() {
     if (!waiting || live.meeting?.id !== waiting || live.meeting.coming) return;
@@ -171,6 +178,7 @@ function launch() {
     try {
       const previous = live?.session;
       live = await ask();
+      await askStop();
       try { await startNotes(); } catch (error) { log(`Notes from the desktop hare: ${error.message}`); show({ mode: 'problem', meeting: shown.meeting, note: 'Write the notes in HearAlong' }); }
       show(hareState(shown, live, { front: frontmost(), waiting }));
       if (live.session != null && !frontmost() && (previous !== live.session || wasFrontmost)) {
@@ -234,9 +242,10 @@ function launch() {
   async function inPage(message) {
     asking++;
     try {
-      await started.promise;
+      await running();
       do { if (!main) makeMain(true); await pageReady.catch(error => { if (main) throw error; }); } while (!main); // closed while its page was loading
       const page = main.webContents;
+      if (message.until && Date.now() > message.until) throw new Error('Asked too long ago.');
       if (new URL(page.getURL()).pathname !== '/') return undefined;
       return await page.executeJavaScript(`window.hareAct(${JSON.stringify(message)})`, true);
     } finally { asking--; }
@@ -252,7 +261,7 @@ function launch() {
     if (live?.recording || shown.mode === 'preparing') return;
     show({ mode: 'preparing' }); quickUntil = Date.now() + 20000;
     if (!config.testing && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') open();
-    const began = await Promise.race([inPage({ do: 'record', meeting, app: call }), delay(60000, { problem: 'It took longer than a minute.' }, { ref: false })]);
+    const began = await Promise.race([inPage({ do: 'record', meeting, app: call, until: Date.now() + 60000 }), delay(60000, { problem: 'It took longer than a minute.' }, { ref: false })]);
     if (began === undefined) { show(IDLE); open(); return; }
     if (began.problem) throw new Error(began.problem);
     lastCall = { meeting: began.meeting, call };
@@ -261,11 +270,13 @@ function launch() {
   }
   /** The apps playing sound now, said again whenever they change, while the hare shows the list. */
   async function listCalls() {
-    const mine = ++listing; let told = null;
+    const mine = listing = ++listRun; let told = null;
     try {
-      await started.promise;
+      await running();
+      if (!main) makeMain(true); // it keeps the engine from ending meanwhile, and is there for the start
       for (const from = Date.now(); listing === mine && hare && !quitting && Date.now() - from < 90000;) {
         let reply; try { reply = await api.request('/api/live/apps'); } catch { await delay(500); continue; } // asked again
+        if (listing !== mine) return;
         const text = JSON.stringify(reply.apps ?? []);
         // Nothing yet in the first seconds only means that the list is still being made.
         if (text !== told && (reply.apps?.length || Date.now() - from > 2500)) { told = text; hare?.send({ calls: reply.apps ?? [] }); }
@@ -281,24 +292,25 @@ function launch() {
     nocalls: () => {},
     async stop() {
       if (!live?.recording) return;
-      const { session } = live, before = shown; show({ ...shown, mode: 'stopping' });
-      for (let tries = 1; ; tries++) {
-        try { await api.request('/api/live/stop', { session }); break; }
-        catch (error) { if (tries === 3) { show({ ...before, mode: 'rec' }); throw error; } await delay(200); } // it records on: Stop is there again
-      }
+      stopFor = live.session; show({ ...shown, mode: 'stopping' });
+      try { await askStop(); } catch { /* Asked again with the next poll. */ }
       void poll();
     },
     async notes(wish) {
-      waiting = text(wish.meeting); show(hareState(shown, { recording: null }, { waiting })); await started.promise; void poll();
+      waiting = text(wish.meeting); show(hareState(shown, { recording: null }, { waiting })); await running(); void poll();
     },
     rest() { if (shown.mode === 'stopped') { shown = IDLE; void poll(); } },
     async transcript(wish) { miniAsked = miniTold = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
     async open(wish) {
-      hare?.send({ heard: true }); shown = ['ready', 'problem'].includes(shown.mode) ? IDLE : shown; open();
+      hare?.send({ heard: true }); if (['ready', 'problem'].includes(shown.mode)) show(IDLE); open();
       if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
     },
     quit: () => { hare?.send({ heard: true }); app.focus({ steal: true }); return requestQuit(); }, // its question must be in front
   };
+  /** The engine may just be ending by itself, and with it HearAlong: waits for that, or goes on if the engine answers. */
+  async function leaving() {
+    for (const until = Date.now() + 5000; !quitting && Date.now() < until; await delay(150)) { try { await api.request('/api/helper/status'); return; } catch { /* Closing. */ } }
+  }
   async function hearHare(message) {
     if (message.place) place = message.place;
     if (message.settings) hareChoices = message.settings;
@@ -308,7 +320,9 @@ function launch() {
     try { await wishes[message.do](message); }
     catch (error) {
       log(`Desktop hare, ${message.do}: ${error.message}`);
-      if (!['start', 'resume', 'notes'].includes(message.do) || quitting) return;
+      if (!['start', 'resume', 'notes', 'calls'].includes(message.do)) return;
+      if (loaded && ['start', 'resume'].includes(message.do)) await leaving();
+      if (quitting) return; // the hare says it again to the next HearAlong
       waiting = null; const problem = { mode: 'problem', note: 'Open HearAlong to go on', brief: true, ...(text(message.meeting) ? { meeting: message.meeting } : {}) };
       show(problem); setTimeout(() => { if (shown === problem) { show(IDLE); void poll(); } }, 60000).unref();
     }
@@ -404,7 +418,8 @@ function launch() {
       if (!trusted(event)) throw new Error('Not allowed');
       return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
     });
-    ipcMain.on('hearalong:activate', event => { if (trusted(event)) open(); });
+    // Stop in the mini view brings HearAlong forward, unless it records in a window that is not shown: then the hare says "Saved".
+    ipcMain.on('hearalong:activate', (event, why) => { if (trusted(event) && !(why === 'stop' && hidden && hare)) open(); });
     ipcMain.on('hearalong:recording-starts', event => { if (trusted(event)) { quickUntil = Date.now() + 10000; void poll(); } });
     // The hare's two choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
     ipcMain.handle('hearalong:hare', (event, change) => {

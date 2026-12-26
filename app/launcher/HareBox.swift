@@ -129,8 +129,7 @@ final class HareBoxView: NSView {
                 size.width = max(size.width, words.frame.width + 30); size.height = 81
                 let ground = NSView(frame: NSRect(x: 6, y: 47, width: size.width - 12, height: 28)); ground.wantsLayer = true; ground.layer!.backgroundColor = Ink.warn.cgColor; ground.layer!.cornerRadius = 7; addSubview(ground); add(words, x: 12, middle: 61)
             }
-            add(stop, right: size.width - 6); tick()
-            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }; t.tolerance = 0.1; RunLoop.main.add(t, forMode: .common); timer = t
+            add(stop, right: size.width - 6); run()
         case .saved(let seconds, let notes):
             let text = label("Saved · \(hareClock(seconds))"), more = button("Continue", .plain, .resume), write = notes ? button("Write notes", .filled, .writeNotes) : button("Open", .filled, .open)
             size.width = max(notes ? 304 : 240, left + text.frame.width + 14 + more.width + 7 + write.width + 6)
@@ -145,7 +144,17 @@ final class HareBoxView: NSView {
     }
     private func fit(_ words: [NSTextField], _ left: CGFloat, _ middle: CGFloat) -> CGFloat { add(words[0], x: left, middle: middle); return ceil(words[0].frame.maxX) + left - 2 }
     private func tick() { if let clock, let since { clock.stringValue = hareClock(Int(Date().timeIntervalSince(since))) } }
-    func close() { timer?.invalidate(); timer = nil; content = nil }
+    private func run() {
+        timer?.invalidate(); tick()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }; t.tolerance = 0.1; RunLoop.main.add(t, forMode: .common); timer = t
+    }
+    /** With the screen off, the clock waits too. */
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow(); guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(sight), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+    @objc private func sight() { if clock != nil, window?.occlusionState.contains(.visible) == true { run() } else { timer?.invalidate(); timer = nil } }
+    func close() { timer?.invalidate(); timer = nil; clock = nil; content = nil }
     override func draw(_ dirty: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10); NSColor.white.setFill(); shape.fill(); Ink.line.setStroke(); shape.stroke()
     }

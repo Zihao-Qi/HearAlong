@@ -64,9 +64,11 @@ final class Hare: NSObject, NSApplicationDelegate {
     let link = HareLink()
     private let options: [String: String], file: URL, testing = ProcessInfo.processInfo.environment["HEARALONG_HARE_TEST"] == "1"
     private var settings = Settings(), told = Told(), calls: [HareBox.Call]?, wants: [String: Any]?
+    /** A start that HearAlong has begun with; until it records, HearAlong may still close under it. */
+    private var going: [String: Any]?
     /** The list of calls is asked for only while it shows. */
     private var view = View.main { didSet { if oldValue == .calls && view != .calls { calls = nil; link.send(["do": "nocalls"]) } } }
-    private var over = false, auto = false, turn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0
+    private var over = false, auto = false, turn = 0, held: (x: CGFloat, y: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
     private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
@@ -172,10 +174,11 @@ final class Hare: NSObject, NSApplicationDelegate {
     @objc func mouseEntered(with event: NSEvent) { pointed(true) }
     @objc func mouseExited(with event: NSEvent) { pointed(false) }
     /** Where the pointer is now. Asked for again whenever it matters: a box that goes away under the pointer sends no "left". */
-    private var pretend: Bool?
+    private var pretend: Bool?, pretendMouse: NSPoint? // tests only
+    private var mouse: NSPoint { pretendMouse ?? NSEvent.mouseLocation }
     private var pointing: Bool {
         if let pretend { return pretend }
-        let p = NSEvent.mouseLocation, body = touch.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        let p = mouse, body = touch.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
         return (panel.isVisible && NSMouseInRect(p, body, false)) || (boxPanel.isVisible && NSMouseInRect(p, boxPanel.frame, false))
     }
     /** The way from the hare to its box leads over a gap: leaving counts only after a moment. */
@@ -186,13 +189,13 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func leaveSoon() { after("leave", 0.26) { [weak self] in guard let self, !self.pointing else { return }; self.over = false; self.leaveView(); self.render() } }
     /** The pointer has left: a box opened by a click closes with it, but the list of calls stays while the user starts the call's sound. */
     private func leaveView() { if view == .calls && auto { return }; if wants == nil { view = .main; if told.mode == "idle" { auto = false } } }
-    fileprivate func grab(_ x: CGFloat) { held = (x, settings.right, x, false) }
+    fileprivate func grab(_ x: CGFloat) { held = (x, mouse.y, settings.right, x, false) }
     fileprivate func move(_ x: CGFloat) {
         guard var h = held else { return }
-        if !h.moved && abs(x - h.x) < 5 { return }
+        if !h.moved && abs(x - h.x) < 5 && abs(mouse.y - h.y) < 5 { return } // also straight up, to a display above
         h.moved = true; drawing.drag((h.last - x) * -2.2); h.last = x; held = h; cancel("enter"); over = false
         // Onto the screen the pointer is on, so it can be taken to another display.
-        let mouse = NSEvent.mouseLocation; if let s = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }), name(s) != name(screen ?? s) { settings.screen = name(s); held!.x = x; held!.right = s.frame.maxX - x }
+        if let s = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }), name(s) != name(screen ?? s) { settings.screen = name(s); held!.x = x; held!.right = s.frame.maxX - x }
         guard let f = screen?.frame else { return }
         settings.right = max(60, min(f.width - 60, held!.right - (x - held!.x))); place(); render()
     }
@@ -252,6 +255,7 @@ final class Hare: NSObject, NSApplicationDelegate {
             link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? NSNull(), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace()
         } else {
             // HearAlong has closed. Notes that are ready stay to be opened; everything else is over.
+            if wants == nil, told.mode == "preparing" { wants = going }; going = nil
             transcript = false; if told.mode != "ready" && wants == nil { settle() }
             // A wish said while HearAlong was closing: once it is gone, it is opened again, once.
             if wants != nil && opened == 0 { after("again", 0.7) { [weak self] in guard let self, self.wants != nil, !self.link.connected else { return }; self.launch() } }
@@ -277,6 +281,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         now.note = s["note"] as? String; now.talking = s["talking"] as? Bool ?? false; now.quiet = s["quiet"] as? Bool ?? false; now.warn = s["warn"] as? Bool ?? false
         now.calm = s["calm"] as? Bool ?? false; now.seconds = s["seconds"] as? Int ?? 0; now.notes = s["notes"] as? Bool ?? false; now.meeting = s["meeting"] as? String
         if mode == "idle", let asked = wants?["do"] as? String, asked != "calls" { return } // it has heard the wish and is on its way
+        if mode != "preparing" { going = nil } else if let wants { going = wants }
         if mode != "idle" { wants = nil; view = .main; cancel("launch") }
         if was.mode != "rec" { warned = [] }
         told = now
@@ -336,14 +341,18 @@ final class Hare: NSObject, NSApplicationDelegate {
         if let wait = m["later"] as? Double { var rest = m; rest["later"] = nil; after("test", wait) { [weak self] in self?.test(rest) }; return }
         if let inside = m["point"] as? Bool { pretend = inside; pointed(inside) }
         if m["click"] as? Bool == true { clicked() }
-        if let by = m["drag"] as? Double { grab(0); for i in 1...8 { move(CGFloat(by) * CGFloat(i) / 8) }; release() }
+        if let by = m["drag"] as? Double, let f = screen?.frame { pretendMouse = NSPoint(x: f.midX, y: f.minY + 20); grab(0); for i in 1...8 { move(CGFloat(by) * CGFloat(i) / 8) }; release(); pretendMouse = nil }
+        if let n = m["carry"] as? Int, NSScreen.screens.indices.contains(n), let f = screen?.frame { // straight to another display
+            let to = NSScreen.screens[n].frame, x = min(max(f.midX, to.minX + 100), to.maxX - 100)
+            pretendMouse = NSPoint(x: x, y: f.minY + 20); grab(x); pretendMouse = NSPoint(x: x, y: to.minY + 20); move(x); release(); pretendMouse = nil
+        }
         if let title = m["press"] as? String { (box.subviews.compactMap { $0 as? HareButton }.first { $0.title == title })?.performClick(nil) }
         if m["menu"] as? String == "Hide the hare" { show(false) } else if let t = m["menu"] as? String { menu().items.first { $0.title == t }.map { ($0 as? HareMenuItem)?.run() } }
         if m["look"] as? Bool == true { link.send(look()) }
     }
     private func look() -> [String: Any] {
         let words = boxPanel.isVisible ? box.subviews.compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue } : []
-        return ["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "tray": tray != nil, "connected": link.connected]]
+        return ["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "tray": tray != nil, "connected": link.connected, "screens": NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }]]
     }
 }
 private final class HareMenuItem: NSMenuItem { var act: () -> Void = {}; @objc func run() { act() } }

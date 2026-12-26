@@ -3,7 +3,7 @@
 import './check-env.ts';
 import assert from 'node:assert/strict';
 import { chromium, type Page } from 'playwright-core';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startServer } from '../src/server.ts';
@@ -13,7 +13,9 @@ import { testBrowser } from './test-browser.ts';
 const out = resolve(process.argv[2] ?? 'artifacts/hare-page');
 await mkdir(out, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'hare-page-'));
-const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer: null, drafts: null, quick: null, heavy: null, board: null });
+const standIn = join(directory, 'model-stand-in'); await writeFile(standIn, 'Not a model. The recognizer below is scripted.'); process.env.MEETING_MODEL_PATH = standIn;
+const recognizer = { async transcribe() { return { text: 'Fictional words.', backend: 'scripted', computeMs: 1, decodeMs: 1, audioSeconds: 1, processRssBytes: 0, words: [], timestampKind: 'none' as const }; }, close() {} };
+const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer, drafts: null, quick: null, heavy: null, board: null });
 const browser = await chromium.launch({ executablePath: testBrowser(), headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 type Hearalong = { asked: object[]; starts: number; choices: Record<string, boolean> };
 const errors: string[] = []; let failed = 0;
@@ -33,6 +35,8 @@ try {
   const act = (page: Page, message: object) => page.evaluate(m => (window as unknown as { hareAct(m: object): Promise<{ meeting?: string; problem?: string }> }).hareAct(m), message);
   const shell = (page: Page) => page.evaluate(() => (window as unknown as { shell: Hearalong }).shell);
   const page = await open(true);
+  /** The engine has the first sound of the recording now: what the hare calls recording. */
+  const recorded = async (id: string) => { const end = Date.now() + 10_000; for (;;) { const w = await (await page.request.get(`${app.url}/api/live/window`)).json(); if (w.recording && !w.recording.stopping && w.meetingId === id) return; assert.ok(Date.now() < end, 'the engine records'); await page.waitForTimeout(100); } };
 
   await step('Settings: the section is the hare\'s, with its three switches as saved', async () => {
     await act(page, { do: 'show', what: 'settings' });
@@ -55,19 +59,28 @@ try {
     assert.ok((await page.request.post(`${app.url}/api/projects`, { data: { name: 'Example project', repoPath: null, fromMeetingId: own }, headers: { Origin: app.url } })).ok());
     await page.evaluate(id => localStorage.setItem('meeting-id', id), own); await page.reload(); await page.waitForFunction(() => /In a project/.test(document.getElementById('meeting-title')!.textContent!) && /Example project/.test(document.body.textContent!));
     const began = await act(page, { do: 'record' }); assert.equal(began.problem, undefined); first = began.meeting!; assert.notEqual(first, own);
-    await page.locator('#mini-view').waitFor({ state: 'visible' }); assert.equal((await shell(page)).starts, 1, 'the shell hears of it at once');
+    await page.locator('#mini-view').waitFor({ state: 'visible' }); assert.equal((await shell(page)).starts, 1, 'the shell hears of it at once'); await recorded(first);
     assert.equal((await act(page, { do: 'record' })).meeting, first, 'asked twice, still one recording');
     assert.equal((await (await page.request.get(`${app.url}/api/meetings/${first}`)).json()).project, null);
     await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
   });
   await step('Continue goes on with the meeting asked for, whichever is shown; a meeting that is gone is said', async () => {
-    const second = (await act(page, { do: 'record' })).meeting!; assert.notEqual(second, first);
-    await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
-    assert.equal((await act(page, { do: 'record', meeting: first })).meeting, first);
+    const second = (await act(page, { do: 'record' })).meeting!; assert.notEqual(second, first); await recorded(second);
+    // Continue at once, while the page still saves the recording before.
+    const [, again] = await Promise.all([page.locator('#stop').click(), page.waitForFunction(() => document.getElementById('mini-view')!.hidden).then(() => act(page, { do: 'record', meeting: first }))]);
+    assert.equal(again.meeting, first); await recorded(first);
     await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
     assert.match((await act(page, { do: 'record', meeting: crypto.randomUUID() })).problem!, /no longer there/);
     await act(page, { do: 'show', what: 'notes', meeting: second }); await page.locator('#notes-panel').waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('meeting-id') ?? 'null') ?? localStorage.getItem('meeting-id')).catch(() => page.evaluate(() => localStorage.getItem('meeting-id'))), second, 'its notes are shown');
+  });
+  await step('asked too long ago, or while a file is being imported: no recording begins', async () => {
+    assert.match((await act(page, { do: 'record', until: Date.now() - 1 })).problem!, /too long ago/);
+    let letGo = () => {}; const held = new Promise<void>(done => { letGo = done; }); await page.route('**/upload', async route => { await held; await route.abort(); });
+    await page.locator('#replay-file').setInputFiles({ name: 'fictional.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(64) });
+    const asked = page.waitForRequest('**/upload'); await page.evaluate(() => document.getElementById('replay')!.click()); await asked;
+    assert.match((await act(page, { do: 'record' })).problem!, /import or replay/); const over = page.waitForEvent('requestfailed'); letGo(); await over; await page.unroute('**/upload');
+    assert.equal((await (await page.request.get(`${app.url}/api/live/window`)).json()).recording, null);
   });
   await step('a recording that cannot start says so', async () => {
     await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });

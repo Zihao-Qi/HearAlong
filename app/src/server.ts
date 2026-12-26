@@ -1053,7 +1053,11 @@ export async function startServer(options: {
           const owner = mic && appStore.openRecordings().find(s => s.source === mic.source);
           let accepted;
           try { accepted = appCapture.start(value, now ? { meetingId: now.meetingId, recordingId: liveView.recordingId(), pageId: owner?.pageId ?? null, sources: now.sources.map(s => s.source), stopping: liveView.stopping() || shuttingDown } : null); }
-          catch (error) { throw new HttpError(400, (error as Error).message); }
+          catch (error) {
+            // The recording goes on with the microphone alone: the mini view and the hare say so, wherever the page is.
+            if (now && liveView.recordingId() === value.recordingId && now.sources.every(s => s.source.startsWith('mic:'))) liveView.appMessage(`Recording the microphone only. ${(error as Error).message}`, 'microphone only');
+            throw new HttpError(400, (error as Error).message);
+          }
           if (accepted) {
             appStore.claimRecording(value.meetingId, value.source, value.pageId);
             liveView.frame(value.source, value.recordingId, 0, value.clockStart);

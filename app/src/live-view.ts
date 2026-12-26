@@ -22,7 +22,7 @@ export class LiveView {
   /** Whether a source belongs to the recording now. */
   has(source: string): boolean { return this.session.sources.has(source); }
   recordingId(): string | null { return this.session.recording; }
-  appMessage(text: string) { this.appNotice = { short: 'the call stopped', text }; }
+  appMessage(text: string, short = 'the call stopped') { this.appNotice = { short, text }; }
   /**
    * Whether a request names the recording now: by its number (the mini view, the helper) or by sources of it (the app's page).
    * A request about an earlier recording, which may arrive late, never touches a new one.
