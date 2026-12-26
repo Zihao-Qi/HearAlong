@@ -144,7 +144,7 @@ test('a stalled download is paused, cancelled and closed at once, however long i
   for (const stop of ['pause', 'cancel', 'close'] as const) {
     const download = new ModelDownload({ directory, url: `http://127.0.0.1:${port}/model.gguf`, bytes: 1000, sha256: '0'.repeat(64), freeSpace: async () => 1e12 });
     await download.ready; await download.cancel();
-    void download.start();
+    download.start().catch(() => {}); // it ends when it is stopped below
     while (!('bytes' in download.state && download.state.bytes === 440)) await new Promise(r => setTimeout(r, 5));
     for (let i = 0; i < 5; i++) { collect(); await new Promise(r => setTimeout(r, 10)); }
     const ended = await Promise.race([download[stop]().then(() => 'ended'), new Promise(r => setTimeout(() => r('still waiting'), 2000))]);
