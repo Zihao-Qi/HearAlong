@@ -88,7 +88,8 @@ export function transcriptRows(snapshot) {
 const compareRows = (a, b) => a.startMs - b.startMs || (Number(b.kind === 'gap') - Number(a.kind === 'gap')) || a.key.localeCompare(b.key);
 
 /** Keyed, synchronous handoffs. A drag holds the render; a lingering selection holds only its intersecting rows. */
-export function createTranscriptView(box, { segmentNode, listen = () => {}, changed = () => {}, emptyText = () => 'Waiting for transcribed speech…' }) {
+export function createTranscriptView(box, { segmentNode, listen = () => {}, canListen = () => true, changed = () => {},
+  emptyText = () => 'Waiting for transcribed speech…', emptyAction = () => null }) {
   const view = { paragraphs: new Map(), following: true };
   const displayed = new Map();
   const originalBottom = box.style.paddingBottom, bottom = parseFloat(getComputedStyle(box).paddingBottom);
@@ -254,7 +255,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
   }
   function fill(node, row) {
     const time = document.createElement('time');
-    if (row.kind === 'final' && row.segments.length) {
+    if (row.kind === 'final' && row.segments.length && canListen()) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'listen-time';
       button.textContent = stamp(row.startMs); button.setAttribute('aria-label', `Listen from ${stamp(row.startMs)}`);
       button.onclick = () => listen(row.startMs); time.append(button);
@@ -356,7 +357,6 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
     const incoming = transcriptRows(next);
     const rows = frozen.size ? aroundSelection(incoming, [...box.children].filter(node => frozen.has(node.dataset.key)).map(node => displayed.get(node.dataset.key))) : incoming;
     const wanted = new Set(rows.map(r => r.key));
-    box.querySelector('.empty')?.remove();
     for (const [key, node] of view.paragraphs) if (!wanted.has(key)) { node.remove(); view.paragraphs.delete(key); displayed.delete(key); }
     let previous = null, firstActive = ![...frozen].some(key => view.paragraphs.get(key).id === 'live-draft');
     for (const row of rows) {
@@ -380,7 +380,15 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, chan
       if (row.kind === 'active') firstActive = false;
       previous = node;
     }
-    if (!rows.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = emptyText(next); box.append(empty); }
+    // Kept while it says the same, so a poll never takes the focus from its button.
+    const empty = box.querySelector(':scope > .empty'), text = rows.length ? null : emptyText(next), action = rows.length ? null : emptyAction(next);
+    if (empty && (rows.length || empty.firstChild?.data !== text || (action ? action.parentElement !== empty : empty.childElementCount))) empty.remove();
+    if (!rows.length && !box.querySelector(':scope > .empty')) {
+      const line = document.createElement('p');
+      line.className = action ? 'empty with-action' : 'empty';
+      line.append(text, ...(action ? [action] : []));
+      box.append(line);
+    }
     syncDraftNote();
     // A shorter preview below a selection must not let the browser clamp scrollTop and move the selected line.
     // Keep that room through the clear/flush; later text consumes it, or an explicit scroll/follow releases it.

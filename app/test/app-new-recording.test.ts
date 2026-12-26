@@ -12,7 +12,7 @@ test('recording controls distinguish recorded, empty, absent and replay meetings
     const $ = (id: string) => nodes[id] ??= { classList: { toggle() {} }, querySelectorAll: () => [], setAttribute() {} };
     const meeting = kind === 'none' ? undefined : { id: 'owner', recorded: kind === 'recorded', replay: kind === 'replay' ? 'file' : null };
     const context = { $, renderChecklist() {}, document: { body: { classList: { toggle() {} } }, querySelectorAll: () => [] }, capture: null, busy: false, requestingMic: false,
-      quitView: { seen: false }, meetingId: meeting?.id ?? null, status: { config: { available: !unavailable }, meetings: meeting ? [meeting] : [], recordingAnywhere: true },
+      quitView: { seen: false }, emptySampleButton: {}, meetingId: meeting?.id ?? null, status: { config: { available: !unavailable }, meetings: meeting ? [meeting] : [], recordingAnywhere: true },
       lastSnapshot: { meetingId: meeting?.id, replay: false }, callMenuAnchor: null, closeStartMenu() {} };
     runInNewContext(`${controls}\ncontrols();`, context);
     assert.equal($('start').hidden, kind === 'none' || kind === 'replay', kind);
@@ -37,7 +37,7 @@ test('finished replay enables New recording, and unchanged controls preserve the
   let html = '', child = {}, writes = 0;
   Object.defineProperty($('start'), 'innerHTML', { get: () => html, set(value) { html = value; child = {}; writes++; } });
   const context = { $, renderChecklist() {}, document: { body: { classList: { toggle() {} } }, querySelectorAll: () => [] }, capture: null, busy: false, requestingMic: false,
-    quitView: { seen: false }, meetingId: 'owner', status: { config: { available: true }, meetings: [{ id: 'owner', recorded: true, replay: 'file' }] },
+    quitView: { seen: false }, emptySampleButton: {}, meetingId: 'owner', status: { config: { available: true }, meetings: [{ id: 'owner', recorded: true, replay: 'file' }] },
     lastSnapshot: { meetingId: 'owner', replay: { positionMs: 1000, durationMs: 1000 } }, callMenuAnchor: null };
   runInNewContext(`${controls}\ncontrols();`, context);
   const first = child;
@@ -125,7 +125,7 @@ test('an empty transcript says what is happening and what to do next, never "no"
     const b = { text: 'Continue', hidden: false, disabled: false, shown: true, ...button };
     const start = { innerText: b.text, hidden: b.hidden, disabled: b.disabled, getClientRects: () => (b.shown ? [{}] : []) };
     const snapshot = { meetingId: snapshotFor ?? 'm', askedAt: 2000, ...(audio === null ? {} : { audio: { pieces: 2, coming: false, failed: false, ...audio } }) };
-    const context = { $: (id: string) => (id === 'start' ? start : null), meetingId: 'm', capture: null, requestingMic: false, captureEndedAt: 1000,
+    const context = { $: (id: string) => (id === (rest.meetingId === null ? 'start-new' : 'start') ? start : null), meetingId: 'm', capture: null, requestingMic: false, captureEndedAt: 1000,
       status: { config: { available: available ?? true }, meetings: [meeting] }, snapshot, ...rest };
     return runInNewContext(`${fn}\nemptyTranscriptText(snapshot);`, context) as string;
   };
@@ -142,7 +142,13 @@ test('an empty transcript says what is happening and what to do next, never "no"
   assert.equal(say({ button: { hidden: true } }), silent);
   assert.equal(say({ button: { text: 'Start recording' } }), `${silent} Press Start recording to record more.`, "another window's status is late: the step still matches this window's button");
   assert.equal(say({ meeting: { replay: 'file.wav' } }), silent, 'a finished replay has no Continue');
-  assert.equal(say({ meetingId: null }), 'Start a new recording, or replay a recording from the meeting menu (top left).');
+  // The first page, with no meeting yet: its button is New recording.
+  const first = { meetingId: null, button: { text: 'New recording' } };
+  assert.equal(say(first), 'Press New recording to begin.');
+  assert.equal(say({ ...first, button: { text: 'New recording', disabled: true } }), 'Ready to record.');
+  assert.equal(say({ ...first, available: false }), 'Set up speech in Settings to record.');
+  assert.equal(say({ ...first, status: { config: { available: false }, speechDownload: { state: 'paused' }, meetings: [] } }), 'You can record once the speech model is here.');
+  assert.equal(say({ ...first, status: undefined }), '', 'nothing before the first status');
   assert.equal(say({ audio: { coming: true } }), waiting, 'recording, receiving, importing, queued or running audio, or a replay playing');
   assert.equal(say({ audio: { failed: true } }), waiting, 'a failed piece can be retried');
   assert.equal(say({ capture: {} }), waiting, 'recording here');

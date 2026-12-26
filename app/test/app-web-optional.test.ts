@@ -31,7 +31,7 @@ test('Cloud settings render no web note or install command, including after swit
   }
 });
 
-function selectionFixture(web: boolean | null) {
+function selectionFixture(web: boolean | null, sample = false) {
   const elements: Record<string, Element> = {};
   const listeners: Record<string, (event: UIEvent) => void> = {};
   const doc = { activeElement: null as Element | null, addEventListener: (name: string, fn: (event: UIEvent) => void) => { listeners[name] = fn; },
@@ -54,7 +54,7 @@ function selectionFixture(web: boolean | null) {
   const range = { commonAncestorContainer: {}, intersectsNode: () => true, getBoundingClientRect: () => rect,
     cloneContents: () => ({ textContent: 'Selected speech', querySelectorAll: () => [] }) };
   const actionsView = { web, owner: 'm1', sequence: 0 };
-  const context = { $, document: doc, window: { getSelection: () => ({ rangeCount: 1, isCollapsed: false, getRangeAt: () => range }) },
+  const context = { $, sampleShown: () => sample, sampleActions: () => ['explain', 'compute'], document: doc, window: { getSelection: () => ({ rangeCount: 1, isCollapsed: false, getRangeAt: () => range }) },
     activeRange: () => range, actionsView, meetingId: 'm1', guarded: (fn: unknown) => fn,
     clearTimeout() {}, setTimeout() {}, api: async () => ({ jobs: [], enabled: true, materials: false, web: actionsView.web }),
     renderActions() {}, updateBoardBadge() {}, startAction() {} };
@@ -74,6 +74,12 @@ test('Look up is absent when web is missing or unknown and present when availabl
     assert.equal(f.menu.querySelector('[data-action="answer"]')!.hidden, false);
     assert.equal(f.$('selection-hint').textContent, '');
   }
+});
+
+test('the sample offers only the actions it has an answer for, also with web', () => {
+  const f = selectionFixture(true, true); f.open();
+  const shown = f.menu.querySelectorAll('.selection-actions button').filter(button => !button.hidden).map(button => button.dataset.action);
+  assert.deepEqual([...shown], ['explain', 'compute']);
 });
 
 test('selection keyboard navigation skips hidden Look up in both directions', () => {

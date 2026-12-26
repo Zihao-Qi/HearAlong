@@ -32,7 +32,8 @@
 .su-bar,.su-meter{max-width:360px;height:6px;margin-top:4px;border-radius:3px;background:#E3E8EF;overflow:hidden}
 .su-bar span,.su-meter span{display:block;height:100%;background:#2F56C6;width:0}
 .su-bar.paused span{background:#8A94A6}.su-meter{height:8px;border-radius:4px}.su-meter span{background:#23693F;transition:width .2s}
-.setup-open{display:flex;justify-content:flex-end;margin-top:16px}.setup-open .su-button{font-size:15px;font-weight:600;padding:0 18px}
+.setup-open{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:12px;margin-top:16px}.setup-open .su-button{font-size:15px;font-weight:600;padding:0 18px}
+@media(max-width:480px){.setup-open .su-button{flex:1 1 auto;padding:0 8px}}
 .su-spin{transform-origin:10px 10px;animation:su-spin .9s linear infinite}@keyframes su-spin{to{transform:rotate(360deg)}}
 dialog.setup-ui{padding:0;border:0;border-radius:14px;box-shadow:0 16px 48px #18212F40;width:560px;max-width:calc(100% - 32px);max-height:calc(100dvh - 64px);box-sizing:border-box;margin:48px auto 16px;overflow:auto;background:#FFF}
 dialog.setup-ui::backdrop{background:rgba(24,33,47,.45)}
@@ -89,3 +90,4 @@ dialog.setup-ui::backdrop{background:rgba(24,33,47,.45)}
 .su-pick-option{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font-size:14px;cursor:pointer}
 .su-pick-option:hover{background:#F4F6F9}.su-pick-option.active{background:#EEF2FD}.su-pick-option[aria-selected=true]{font-weight:600}
 .su-pick-option .su-glyph{margin-left:auto}
+.setup-ui .see-sample{align-self:flex-start;margin-top:12px}

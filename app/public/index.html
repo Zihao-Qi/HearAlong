@@ -36,6 +36,7 @@
         <button id="switch-project" role="menuitem" class="menu-item">Show another project’s meetings…</button>
         <button id="move-meeting" role="menuitem" class="menu-item">Move this meeting to…</button>
         <button id="delete-meeting" role="menuitem" class="menu-item delete-item">Delete this meeting…<span id="delete-meeting-note" class="muted small" hidden>Available after you stop recording</span></button>
+        <button id="remove-sample" role="menuitem" class="menu-item" hidden>Remove the sample<span class="muted small">Open it again from Settings › Setup</span></button>
       </div>
     </div>
     <span id="live-chip" class="chip" role="status" hidden></span>
@@ -43,6 +44,7 @@
   </div>
   <div class="topbar-right">
     <span id="connection" class="conn muted small">Connecting…</span>
+    <span id="speech-progress" class="conn small" hidden><button id="open-speech" class="act" type="button"></button></span>
     <button id="mini-view" class="text-action" type="button" hidden title="A small window that stays on top of other apps while recording">Mini view</button>
     <div class="start-wrap"><button id="start-new" class="button primary" aria-haspopup="menu" aria-expanded="false" aria-controls="start-menu" title="Record in a new meeting"><span>New<span class="wide-only"> recording</span></span></button></div>
     <button id="stop" class="button" hidden>Stop</button>
@@ -110,7 +112,7 @@
     <p id="audio-removed" class="muted small audio-removed" hidden></p>
     <button id="pinned-card" class="pinned-card" type="button" hidden></button>
     <div id="transcript" class="transcript" tabindex="0">
-      <p class="empty">Start a new recording, or replay a recording from the meeting menu (top left).</p>
+      <p class="empty"></p>
     </div>
     <button id="jump" class="button jump" hidden>Jump to end ↓</button>
     <div id="selection-menu" class="selection-menu" role="menu" aria-label="Actions for selected text" hidden>
@@ -171,7 +173,7 @@
             <button id="rewrite-notes" class="menu-item" role="menuitem" tabindex="-1">Write the notes again</button>
             <a id="export-notes" class="menu-item" role="menuitem" tabindex="-1" href="#">Download (.md)</a>
             <button id="copy-notes" class="menu-item" role="menuitem" tabindex="-1">Copy as Markdown</button>
-            <div class="notes-about" role="none">
+            <div id="notes-about" class="notes-about" role="none">
               <div id="notes-warnings" role="note" aria-label="Notes details"></div>
             </div>
           </div>
@@ -302,6 +304,7 @@
       <h3>Setup</h3>
       <div id="setup-settings"></div>
       <p id="setup-settings-error" class="su-error" role="alert" hidden></p>
+      <button id="see-sample" class="su-button see-sample" type="button">See a sample meeting</button>
     </section>
     <section class="settings-section" data-section="microphone" hidden aria-labelledby="mic-heading">
       <h3 id="mic-heading">Microphone</h3>

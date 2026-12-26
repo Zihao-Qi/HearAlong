@@ -558,7 +558,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
 
   function head(doc, run, active) {
     const replaceable = active && run.state === 'waiting' && run.kind === 'plan' && run.origin === 'auto';
-    if (!doc && !replaceable) return null;
+    if ((!doc && !replaceable) || v.data.sample) return null; // the sample's plans are ready-made: nothing to plan again
     const row = el('div', undefined, 'plans-head');
     if (stalePlans(doc).length) {
       const stale = button(staleLabels(doc).join('; '), 'plans-link plans-stale', 'plans-stale', () => toggleMenu('plans-stale'));
@@ -880,6 +880,7 @@ export function createPlansView({ host, api, hooks, optionsHost, optionsInHead =
     if (next?.todo?.state === 'not eligible' && next.todo.code === 'too long') box.append(line('Not added:', next.todo.reason, 'plan-warn'));
     if (plan.origin.kind === 'explore') box.append(el('p', `Revised by Explore further, ${wallClock(plan.origin.at)}${plan.origin.minutes ? ` (${plan.origin.minutes} min)` : ''}.`, 'plan-line plan-muted'));
     box.append(line('The question:', plan.question));
+    if (plan.why) { box.append(line('Why:', plan.why)); return box; } // the sample's: made up, so no sources or checks to show
     if (plan.answer) {
       const heading = plan.answer.check !== 'checked' ? 'Unchecked answer:' : plan.answer.complete ? 'The answer:' : 'So far, in full:';
       box.append(line(heading, plan.answer.text));

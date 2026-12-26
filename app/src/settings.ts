@@ -11,7 +11,10 @@ export type BoardModel = 'quick' | 'main';
 export const isBoardModel = (v: unknown): v is BoardModel => v === 'quick' || v === 'main';
 export type Settings = ModeSettings & {
   boardModel: BoardModel; autoAnswers: boolean; miniOpensItself: boolean; audioRetention: AudioRetentionSetting;
-  speechModelPath: string | null; setupSeen: boolean; mainModel: string | null; quickModel: string | null;
+  speechModelPath: string | null; setupSeen: boolean;
+  /** The sample meeting is in the list of meetings (sample-meeting.ts). */
+  sample: boolean;
+  mainModel: string | null; quickModel: string | null;
   /** Providers with a key in the Keychain, and those whose key a failed change may have altered: names only, never a key. */
   apiKeys: KeyProvider[]; apiKeysUnconfirmed: KeyProvider[];
 };
@@ -24,7 +27,7 @@ function understood(saved: Record<string, any>): Partial<Settings> {
   else if (saved.boardModel === 'luna') settings.boardModel = 'quick';
   else if (saved.boardModel === 'sol') settings.boardModel = 'main';
   for (const key of ['mainModel', 'quickModel', 'speechModelPath'] as const) if (typeof saved[key] === 'string' && saved[key].trim()) settings[key] = saved[key];
-  for (const key of ['autoAnswers', 'miniOpensItself', 'setupSeen', 'cloudNotice'] as const) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
+  for (const key of ['autoAnswers', 'miniOpensItself', 'setupSeen', 'cloudNotice', 'sample'] as const) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
   if (['local', 'cloud', 'off'].includes(saved.aiMode)) settings.aiMode = saved.aiMode;
   for (const key of ['localMainModel', 'localQuickModel', 'cloudMainModel', 'cloudQuickModel'] as const) if (typeof saved[key] === 'string') settings[key] = saved[key];
   if (Array.isArray(saved.cloudConsent?.providers) && saved.cloudConsent.providers.every((p: unknown) => typeof p === 'string') && Number.isFinite(saved.cloudConsent.time)) settings.cloudConsent = saved.cloudConsent;
@@ -49,7 +52,7 @@ export async function openSettings(directory: string, options: { hasRecordings: 
   }
   const keep = options.hasRecordings || unreadable; // a file that was there is no new installation
   let settings: Settings = {
-    boardModel: 'quick', autoAnswers: true, miniOpensItself: false, speechModelPath: null, setupSeen: false, mainModel: null, quickModel: null,
+    boardModel: 'quick', autoAnswers: true, miniOpensItself: false, speechModelPath: null, setupSeen: false, sample: false, mainModel: null, quickModel: null,
     apiKeys: [], apiKeysUnconfirmed: [], audioRetention: keep ? 'always' : 'day', ...saved,
   };
   let writing: Promise<unknown> = Promise.resolve();

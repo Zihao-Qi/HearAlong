@@ -1,4 +1,4 @@
-import { mkdir, open, rename, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, rename, rm, stat, statfs, type FileHandle } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -120,10 +120,19 @@ export class ModelDownload {
           }
         } else if (bytes) { bytes = 0; hash = createHash('sha256'); }
         if (!response.body) throw new Error('The download response was empty.');
-        const file = await open(this.part, bytes ? 'a' : 'w', 0o600);
+        // Aborting ends the read here, not through fetch: it can lose the signal once its request is garbage-collected, and a
+        // stalled connection has no next chunk to notice the abort at (pausing or quitting would then wait for minutes).
+        const reader = response.body.getReader();
+        const stop = () => { reader.cancel(signal.reason).catch(() => {}); };
+        signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted) stop();
+        let file: FileHandle | undefined;
         try {
-          for await (const chunk of response.body) {
+          file = await open(this.part, bytes ? 'a' : 'w', 0o600);
+          for (;;) {
+            const { done, value: chunk } = await reader.read();
             signal.throwIfAborted();
+            if (done) break;
             if (bytes + chunk.length > this.options.bytes) {
               this.state = { state: 'damaged' }; break;
             }
@@ -137,7 +146,7 @@ export class ModelDownload {
             const rate = (bytes - (response.status === 200 ? 0 : initial)) / ((performance.now() - started) / 1000);
             this.state = { state: 'downloading', bytes, total: this.options.bytes, etaSeconds: rate > 0 ? Math.ceil((this.options.bytes - bytes) / rate) : null };
           }
-        } finally { await file.close(); }
+        } finally { signal.removeEventListener('abort', stop); stop(); await file?.close(); }
       }
       signal.throwIfAborted();
       if (this.state.state === 'damaged') { await rm(this.part, { force: true }); return false; }
