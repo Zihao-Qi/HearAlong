@@ -273,7 +273,7 @@ function launch() {
     if (began.problem) throw Object.assign(new Error(began.problem), { activity: true });
     for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
     if (shown.mode === 'preparing') {
-      const problem = 'No recording was running 15 seconds after Start.';
+      const problem = 'The recording could not be confirmed within 15 seconds.';
       await Promise.race([inPage({ do: 'failed', problem }), delay(3000, null, { ref: false })]).catch(() => {}); // Activity says it too
       if (shown.mode === 'preparing') throw Object.assign(new Error(problem), { activity: true });
     }
