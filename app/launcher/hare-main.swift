@@ -66,7 +66,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private var settings = Settings(), told = Told(), calls: [HareBox.Call]?, wants: [String: Any]?
     /** The list of calls is asked for only while it shows. */
     private var view = View.main { didSet { if oldValue == .calls && view != .calls { calls = nil; link.send(["do": "nocalls"]) } } }
-    private var over = false, auto = false, turn = 0, pointerIn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = false, opened = 0
+    private var over = false, auto = false, turn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = false, opened = 0
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
     private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
@@ -143,7 +143,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         if pose == "gone" { after("out", 0.6) { [weak self] in guard let self, self.pose == "gone" else { return }; self.panel.orderOut(nil) } }
         touch.frame = NSRect(x: HareView.side, y: 0, width: HareView.frame, height: tall - 7)
         if boxOpen { if box.content != content { let size = box.show(content); boxPanel.setContentSize(size); box.setFrameOrigin(.zero) }; placeBox(); if !boxPanel.isVisible { boxPanel.orderFrontRegardless() }; boxPanel.invalidateShadow() }
-        else if boxPanel.isVisible { boxPanel.orderOut(nil); box.close() }
+        else if boxPanel.isVisible { boxPanel.orderOut(nil); box.close(); if over { leaveSoon() } }
         showTray()
     }
 
@@ -171,12 +171,19 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func cancel(_ names: String...) { for n in names { timers[n]?.invalidate(); timers[n] = nil } }
     @objc func mouseEntered(with event: NSEvent) { pointed(true) }
     @objc func mouseExited(with event: NSEvent) { pointed(false) }
+    /** Where the pointer is now. Asked for again whenever it matters: a box that goes away under the pointer sends no "left". */
+    private var pretend: Bool?
+    private var pointing: Bool {
+        if let pretend { return pretend }
+        let p = NSEvent.mouseLocation, body = touch.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        return (panel.isVisible && NSMouseInRect(p, body, false)) || (boxPanel.isVisible && NSMouseInRect(p, boxPanel.frame, false))
+    }
     /** The way from the hare to its box leads over a gap: leaving counts only after a moment. */
     fileprivate func pointed(_ inside: Bool) {
-        pointerIn = max(0, pointerIn + (inside ? 1 : -1))
         if inside { cancel("leave"); if !over && held == nil { after("enter", 0.24) { [weak self] in guard let self else { return }; self.over = true; self.turn += 1; self.render() } } }
-        else if pointerIn == 0 { cancel("enter"); after("leave", 0.26) { [weak self] in guard let self else { return }; self.over = false; self.leaveView(); self.render() } }
+        else { cancel("enter"); leaveSoon() }
     }
+    private func leaveSoon() { after("leave", 0.26) { [weak self] in guard let self, !self.pointing else { return }; self.over = false; self.leaveView(); self.render() } }
     /** The pointer has left: a box opened by a click closes with it, but the list of calls stays while the user starts the call's sound. */
     private func leaveView() { if view == .calls && auto { return }; if wants == nil { view = .main; if told.mode == "idle" { auto = false } } }
     fileprivate func grab(_ x: CGFloat) { held = (x, settings.right, x, false) }
@@ -283,7 +290,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         if mode != "rec" { transcript = false }
     }
     /** "Saved" stays 9 s, and as long as the pointer is on it; then the hare sleeps. */
-    private func rest() { after("rest", 9) { [weak self] in guard let self, self.told.mode == "stopped" else { return }; if self.over { self.rest() } else { self.settle(); self.link.send(["do": "rest"]); self.render() } } }
+    private func rest() { after("rest", 9) { [weak self] in guard let self, self.told.mode == "stopped" else { return }; if self.pointing { self.rest() } else { self.settle(); self.link.send(["do": "rest"]); self.render() } } }
 
     // MARK: menu, menu bar, settings
     private func item(_ title: String, _ act: @escaping () -> Void) -> NSMenuItem { let i = HareMenuItem(title: title, action: #selector(HareMenuItem.run), keyEquivalent: ""); i.act = act; i.target = i; return i }
@@ -322,7 +329,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     // MARK: tests (only with HEARALONG_HARE_TEST=1): the same functions the mouse reaches
     private func test(_ m: [String: Any]) {
         if let wait = m["later"] as? Double { var rest = m; rest["later"] = nil; after("test", wait) { [weak self] in self?.test(rest) }; return }
-        if let inside = m["point"] as? Bool { pointed(inside) }
+        if let inside = m["point"] as? Bool { pretend = inside; pointed(inside) }
         if m["click"] as? Bool == true { clicked() }
         if let by = m["drag"] as? Double { grab(0); for i in 1...8 { move(CGFloat(by) * CGFloat(i) / 8) }; release() }
         if let title = m["press"] as? String { (box.subviews.compactMap { $0 as? HareButton }.first { $0.title == title })?.performClick(nil) }

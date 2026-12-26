@@ -29,6 +29,7 @@ function launch() {
   let focusCount = 0, startupBusy = false, startupError = null;
   // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
   let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', lastCall = null;
+  let bringing = null, stopAsked = 0;
   let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
   let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
   startAgain();
@@ -185,7 +186,9 @@ function launch() {
       wasFrontmost = frontmost();
       background = live.work;
       showBackground(background);
-      if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) main.close();
+      // A recording in a window that is not shown always shows somewhere: without a hare, or when it does not stop, that is the window.
+      if (hidden && main && live.recording && ((!hare && !hareStarting && hareLost > 3) || (shown.mode === 'stopping' && Date.now() - stopAsked > 45000))) open();
+      if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) await closeUnseen();
       const active = live.session != null || background.working;
       if (active && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
       if (!active && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
@@ -201,13 +204,13 @@ function launch() {
     line.listen(message => { void hearHare(message); }, () => {
       if (hare !== line) return;
       hare = null; log('The desktop hare has gone.');
-      if (!quitting && hareLost++ < 3) setTimeout(() => { void bringHare(); }, 2000 * hareLost);
+      if (!quitting && ++hareLost <= 3) setTimeout(() => { void bringHare(); }, 1000 * hareLost);
     });
     line.send({ state: shown }); tellMini();
   }
   /** Finds the hare or starts it. One of an older version leaves first. */
-  async function bringHare() {
-    if (hareStarting || quitting) return;
+  function bringHare() { if (!hareStarting && !quitting) bringing = findHare(); return bringing; }
+  async function findHare() {
     hareStarting = true;
     try {
       const binary = await hareBinary(config, log);
@@ -217,9 +220,10 @@ function launch() {
       if (line && line.greeting.version !== version) { hare = null; await line.quit(); line = null; }
       if (line) { if (!hare) takeHare(line); return; }
       spawnHare(binary, config, version, log);
-      for (const until = Date.now() + 8000; !line && !quitting && Date.now() < until;) { await delay(100); line = await HareLine.open(config.hareSocket, version); }
-      if (!line) log('The desktop hare did not answer.'); else if (quitting) line.close(); else takeHare(line);
-    } catch (error) { log(`The desktop hare did not start: ${error.message}`); }
+      // Also while quitting: a hare that has just been started is there to be told.
+      for (const until = Date.now() + 8000; !line && Date.now() < until;) { await delay(100); line = await HareLine.open(config.hareSocket, version); }
+      if (line) takeHare(line); else { log('The desktop hare did not answer.'); hareLost = 4; }
+    } catch (error) { log(`The desktop hare did not start: ${error.message}`); hareLost = 4; }
     finally { hareStarting = false; }
   }
   /** Runs in the app's page, in a window that is not shown if there is none. Undefined: the page is still setting HearAlong up. */
@@ -233,6 +237,12 @@ function launch() {
       if (new URL(page.getURL()).pathname !== '/') return undefined;
       return await page.executeJavaScript(`window.hareAct(${JSON.stringify(message)})`, true);
     } finally { asking--; }
+  }
+  /** Closes the window made for the hare's wish. One whose page still records, though nothing arrives, is shown instead. */
+  async function closeUnseen() {
+    const page = main, busy = await page.webContents.executeJavaScript("window.hareAct?.({ do: 'busy' }) ?? false").catch(() => false);
+    if (main !== page || !hidden || asking || listing || !windowDone(shown)) return;
+    if (busy) open(); else page.close();
   }
   /** Starts a new recording, or goes on with a meeting. The page records; its window stays unseen unless it has to ask something. */
   async function record({ meeting = null, call = null }) {
@@ -267,8 +277,12 @@ function launch() {
     nocalls: () => {},
     async stop() {
       if (!live?.recording) return;
-      const { session } = live; show({ ...shown, mode: 'stopping' });
-      await api.request('/api/live/stop', { session }); void poll();
+      const { session } = live, before = shown; stopAsked = Date.now(); show({ ...shown, mode: 'stopping' });
+      for (let tries = 1; ; tries++) {
+        try { await api.request('/api/live/stop', { session }); break; }
+        catch (error) { if (tries === 3) { show({ ...before, mode: 'rec' }); throw error; } await delay(200); } // it records on: Stop is there again
+      }
+      void poll();
     },
     async notes(wish) {
       waiting = text(wish.meeting); show(hareState(shown, { recording: null }, { waiting })); await started.promise; void poll();
@@ -279,7 +293,7 @@ function launch() {
       hare?.send({ heard: true }); shown = ['ready', 'problem'].includes(shown.mode) ? IDLE : shown; open();
       if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
     },
-    quit: () => { hare?.send({ heard: true }); return requestQuit(); },
+    quit: () => { hare?.send({ heard: true }); app.focus({ steal: true }); return requestQuit(); }, // its question must be in front
   };
   async function hearHare(message) {
     if (message.place) place = message.place;
@@ -299,7 +313,7 @@ function launch() {
     if (quitting) return;
     quitting = true; clearTimeout(timer); tray?.destroy(); tray = null; mini?.hide();
     if (blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
-    try { if (!sleep) await hare?.quit(); try { await capture?.stop(); } finally { await server?.stop(); } }
+    try { if (!sleep) { await bringing; await hare?.quit(); } try { await capture?.stop(); } finally { await server?.stop(); } }
     finally {
       log('Helper quitting.'); finished = true;
       // Destroy after graceful server/page drain: no second beforeunload confirmation.
@@ -308,7 +322,7 @@ function launch() {
   }
   async function fail(message) {
     if (failing || quitting) return;
-    failing = true; log(`Helper error: ${message}`);
+    failing = true; log(`Helper error: ${message}`); if (hidden) app.focus({ steal: true });
     // Keep the log on disk; redact the internal address from user-visible diagnostics.
     const details = logTail(config).replace(/https?:\/\/127\.0\.0\.1(?::\d+)?\S*/g, 'HearAlong').replace(/\b(?:HearAlong Helper|Helper)\b/g, 'HearAlong');
     await dialog.showMessageBox({ type: 'error', title: 'HearAlong could not run', message,

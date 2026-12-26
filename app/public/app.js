@@ -3435,6 +3435,7 @@ try { navigator.mediaSession.setActionHandler('enterpictureinpicture', () => { i
  * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
  */
 window.hareAct = async ({ do: act, what = null, meeting = null, app = null }) => {
+  if (act === 'busy') return Boolean(capture || requestingMic);
   while (!startupDone) await new Promise(done => setTimeout(done, 50));
   const known = !meeting || status?.meetings.some(m => m.id === meeting);
   if (act === 'record') {

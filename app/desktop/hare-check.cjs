@@ -24,6 +24,7 @@ function windows(pid) {
     JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).filter(w => w.kCGWindowOwnerPID === ${pid}).map(w => w.kCGWindowBounds))`], { encoding: 'utf8' });
   return JSON.parse(text).filter(b => b.Width > 200 && b.Height > 150);
 }
+let finished = false; process.on('exit', () => { if (!finished) { console.log('STOP it ended before its last step'); process.exitCode = 1; } });
 (async () => {
   const free = createServer(); await new Promise(done => free.listen(0, '127.0.0.1', done)); const PORT = String(free.address().port); await new Promise(done => free.close(done));
   const binary = await hareBinary({ root: join(__dirname, '..') }, console.log); assert.ok(binary, 'the hare compiles');
@@ -37,7 +38,7 @@ function windows(pid) {
   /** Beside HearAlong's own line to the hare: presses what the mouse would, and looks. */
   const say = message => new Promise((resolve, reject) => {
     const socket = connect(config.hareSocket); let text = ''; socket.setTimeout(2000, () => socket.destroy(new Error('The hare does not answer.')));
-    socket.on('error', reject); socket.on('data', part => { text += part; if (text.includes('\n')) { socket.destroy(); resolve(JSON.parse(text).look); } }); socket.write(JSON.stringify({ ...message, look: true }) + '\n');
+    socket.on('error', reject); socket.on('close', () => reject(new Error('The hare has gone.'))); socket.on('data', part => { text += part; if (text.includes('\n')) { socket.destroy(); resolve(JSON.parse(text).look); } }); socket.write(JSON.stringify({ ...message, look: true }) + '\n');
   });
   const see = (label, want, ms) => until(async () => { const l = await say({}); return want(l) ? l : null; }, `${label}`, ms).catch(async error => { throw new Error(`${error.message}; the hare: ${JSON.stringify(await say({}).catch(e => e.message))}`); });
   const has = (l, ...words) => words.every(w => l.box.some(b => b.includes(w)));
@@ -70,6 +71,8 @@ function windows(pid) {
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);
     await press('Continue'); await see('recording again', l => ['quiet', 'talking'].includes(l.pose), 12000);
     assert.equal((await until(async () => { const w = await engine('/api/live/window'); return w.recording && w; }, 'recording again')).meetingId, first.meetingId); passed('Continue goes on with the same meeting');
+    const hares = () => execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter(l => l.includes('hearalong-hare --socket ' + config.hareSocket)).map(l => Number(l.trim().split(' ')[0]));
+    const [crashed] = hares(); process.kill(crashed, 'SIGKILL'); await see('a new hare shows the recording', l => ['quiet', 'talking'].includes(l.pose), 8000); assert.equal(hares().length, 1); assert.notEqual(hares()[0], crashed); passed('a hare that is gone comes back, and the recording went on');
     await delay(2500); await say({ point: true }); await see('Stop again', l => has(l, 'Stop')); await press('Stop'); await say({ point: false }); await see('saved again', l => has(l, 'Saved', 'Write notes'), 12000);
     await press('Write notes'); await see('writing notes', l => l.pose === 'notes'); await see('ready', l => l.pose === 'ready', 20000); passed('the notes are written once the last words are in');
     await until(() => !alive(pid), 'HearAlong closes by itself', 25000); assert.equal((await say({})).pose, 'ready'); passed('HearAlong has closed by itself; the hare still holds the notes up');
@@ -81,11 +84,14 @@ function windows(pid) {
     const open = spawn(electron, [__dirname], { env: process.env, stdio: 'ignore' }); pids.add(open.pid);
     const back = await see('opened by hand, the hare comes back', l => l.connected, 15000); assert.ok(back.tray, 'still hidden, as chosen'); assert.ok(windows(open.pid).length); passed('opened by hand: its window, and the hare where it was left');
     process.kill(open.pid, 'SIGTERM'); await until(() => !alive(open.pid), 'the end'); await until(async () => !(await say({}).catch(() => null)), 'no hare is left');
+    const brief = spawn(electron, [__dirname], { env: process.env, stdio: 'ignore' }); pids.add(brief.pid); cookie = '';
+    await until(() => engine('/api/status'), 'the engine answers'); process.kill(brief.pid, 'SIGTERM'); await until(() => !alive(brief.pid), 'quits at once', 20000); await delay(300); assert.deepEqual(hares(), []); passed('Quit right after opening leaves no hare behind');
     console.log('hare and HearAlong: ALL OK');
   } catch (error) {
     console.log(`STOP ${error.stack}`); process.exitCode = 1;
     if (existsSync(config.log)) console.log(readFileSync(config.log, 'utf8').split('\n').slice(-25).join('\n'));
   } finally {
+    finished = true;
     await say({ menu: 'Quit HearAlong' }).catch(() => {}); await delay(1500);
     try { for (const line of execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n')) if (line.includes(scope)) pids.add(Number(line.trim().split(' ')[0])); } catch { /* None. */ }
     try { shell(); } catch { /* Closed. */ }
