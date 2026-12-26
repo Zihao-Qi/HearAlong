@@ -231,7 +231,7 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
     if (generation !== selectionGeneration) return; // another meeting is shown by now
     if (sampleShown()) { // here the answer is the point
       sampleTried('words');
-      openPane('board');
+      openPane('board', true); // to its top, not to where it was left
       $('board-panel').scrollTop = 0;
       if (event.detail === 0) $(layoutView.compact ? 'ctab-board' : 'tab-board').focus(); // by keyboard: the menu it was in is gone
     }
@@ -886,6 +886,9 @@ function selectCompactTab(tab) {
 }
 /** `jumping`: the caller scrolls to a target itself, so the saved position must not be restored over it. */
 function showCompactTab(tab, jumping = false) {
+  // Without a project there is no Project tab; as in showTab, the choice is kept for when a project meeting is shown.
+  const fallback = tab === 'project' && !projectView.project;
+  if (fallback) tab = 'live';
   closePanel(); // in compact a panel covers the tabs' content: choosing a tab means leaving the panel
   if (tab === layoutView.tab && layoutView.compact) return;
   closeSelectionMenu();
@@ -898,7 +901,7 @@ function showCompactTab(tab, jumping = false) {
   );
   saveScroll();
   layoutView.tab = tab;
-  if (!sampleShown()) store.set('compact-tab', tab);
+  if (!fallback && !sampleShown()) store.set('compact-tab', tab);
   if (tab !== 'live') showTab(tab);
   selectCompactTab(tab);
   if (leavingFocus) $(`ctab-${tab}`)?.focus?.();
@@ -3463,7 +3466,7 @@ function setProject(project) {
   if (!project) {
     if (notesView.tab === 'project') showTab('board');
     if (layoutView.compact && layoutView.tab === 'project') showCompactTab('live');
-  }
+  } else if (tabsWaitFor === meetingId) showSavedTabs();
   $('project-none').hidden = Boolean(project);
   $('project-settings').hidden = !project;
   if (!changed) return;
@@ -3741,13 +3744,17 @@ function syncSample() {
   }
 }
 /** Shows the tabs and the fold kept for the meeting shown now (savedTabs): on opening the sample, and on leaving it. */
+let tabsWaitFor = null; // the meeting whose saved Project tab is shown once its project has loaded (setProject)
 function showSavedTabs() {
-  const { right, compact } = savedTabs(), folded = savedFold();
+  const saved = savedTabs(), folded = savedFold(), right = saved.right;
+  const later = !projectView.project && Boolean(status?.meetings.find(m => m.id === meetingId)?.projectId);
+  tabsWaitFor = later && [right, saved.compact].includes('project') ? meetingId : null;
+  const compact = saved.compact === 'project' && !projectView.project ? 'live' : saved.compact;
   if (layoutView.compact) {
     if (compact === 'live') showTab(right); // the wide layout's tab and fold too, for a window made wider later
     layoutView.folded = folded;
     markFolded();
-    showCompactTab(compact);
+    showCompactTab(saved.compact);
     return;
   }
   layoutView.tab = compact;
@@ -3780,7 +3787,7 @@ $('notes-body').addEventListener('click', event => { if (event.target.closest('.
 /** What a step needs, once it is drawn: right after opening, the notes and the lines are still coming. Null once the user went on. */
 async function drawn(tab, find) {
   const generation = selectionGeneration;
-  const here = () => generation === selectionGeneration && (layoutView.compact ? layoutView.tab === tab : tab === 'live' || notesView.tab === tab);
+  const here = () => generation === selectionGeneration && (layoutView.compact ? layoutView.tab === tab : tab === 'live' || (!layoutView.folded && notesView.tab === tab));
   for (let tries = 0; here() && tries < 50; tries++) {
     const found = find();
     if (found) return found;

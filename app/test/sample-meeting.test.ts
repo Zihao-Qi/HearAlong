@@ -145,7 +145,7 @@ test('the sample opens before setup is finished, and removing it leads back to w
   assert.equal((await g.request('/')).status, 200);
 });
 
-test('status says how far the speech model download is while it runs, and nothing before or after', async t => {
+test('status says how far the speech model download is while it runs or is paused, and nothing before it or once it is cancelled', async t => {
   let more: () => void = () => {};
   const total = 1000, host = createServer((_, res) => { res.writeHead(200, { 'Content-Length': total }); res.write(Buffer.alloc(440)); more = () => res.end(Buffer.alloc(560)); });
   await new Promise<void>(done => host.listen(0, '127.0.0.1', done));
