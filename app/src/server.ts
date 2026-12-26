@@ -1098,8 +1098,8 @@ export async function startServer(options: {
           const about = asked && appStore.meetings().some(m => m.id === asked) ? asked : null;
           const written = about && !notesJobs.busy(about) ? await notesJobs.status(about) : null;
           send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null,
-            // The call's first sound may still be on its way when the microphone has ended: not over until the call is.
-            saving: !now && appCapture.command()?.recordingId === liveView.recordingId(), unsaved: liveView.unsaved(),
+            // After Stop the call's first sound may still be on its way when the microphone has ended: not over until the call is.
+            saving: !now && liveView.stopping() && appCapture.command()?.recordingId === liveView.recordingId(), unsaved: liveView.unsaved(),
             recording: now ? { since: clock() - (liveView.clockMs() ?? now.clockMs), stopping: liveView.stopping(),
               call: appCapture.state && appCapture.state.recordingId === liveView.recordingId() ? appCapture.state.app : null,
               ...hareRecording(clock(), now.sources.map(s => ({ ...s, soundAt: capture.soundAt(s.source) })), liveView.callEnded(now.sources), liveView.notices(now.sources).includes(NOTICES.savingBehind)) } : null,

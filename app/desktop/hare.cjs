@@ -22,9 +22,10 @@ const IDLE = Object.freeze({ mode: 'idle' });
  * in front, where the user already sees all this, so nothing opens by itself. `waiting`: the meeting whose notes were asked for and
  * start once its last words are in. `warn`: the note opens by itself, once; a quiet call is only a note while the user talks. Modes
  * that only the user ends (saved, ready, a problem) stay until they do. `activity`: the page has written the reason of a problem in
- * its Activity list only, so it is said also while the page is in front, and Open leads there.
+ * its Activity list only, so it is said also while the page is in front, and Open leads there. `late`: Stop has taken longer than
+ * the page and the call wait for their last sound.
  */
-function hareState(was, live, { front = false, waiting = null, now = Date.now() } = {}) {
+function hareState(was, live, { front = false, waiting = null, late = false, now = Date.now() } = {}) {
   const r = live.recording;
   if (r) {
     const seconds = was.mode === 'stopping' ? was.seconds : Math.max(0, Math.round((now - r.since) / 1000));
@@ -32,9 +33,10 @@ function hareState(was, live, { front = false, waiting = null, now = Date.now() 
       talking: r.talking, quiet: r.quiet, note: NOTES[r.note] ?? null, warn: r.quiet || r.note === 'call-ended' || r.note === 'saving', calm: front };
   }
   if (was.mode === 'preparing') return was;
-  if (['rec', 'stopping'].includes(was.mode) && live.saving) return { ...was, mode: 'stopping' };
-  if (['rec', 'stopping'].includes(was.mode) && live.unsaved) return { mode: 'problem', meeting: was.meeting, note: 'Check the recording in HearAlong', brief: true, activity: true };
-  if (was.mode === 'rec' || was.mode === 'stopping') return front ? IDLE : { mode: 'stopped', seconds: was.seconds, notes: Boolean(live.canWriteNotes), meeting: was.meeting };
+  const ending = was.mode === 'rec' || was.mode === 'stopping';
+  if (ending && live.saving && !live.unsaved && !late) return { ...was, mode: 'stopping' };
+  if ((ending && live.saving) || ((ending || was.mode === 'stopped') && live.unsaved)) return { mode: 'problem', meeting: was.meeting, note: 'Check the recording in HearAlong', brief: true, activity: true };
+  if (ending) return front ? IDLE : { mode: 'stopped', seconds: was.seconds, notes: Boolean(live.canWriteNotes), meeting: was.meeting };
   if (was.activity) return was; // only a new recording comes before it, not another meeting's notes
   const writing = waiting ?? live.writing;
   if (writing) return { mode: 'notes', meeting: writing, note: WORK.notes, calm: front };

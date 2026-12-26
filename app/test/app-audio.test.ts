@@ -278,7 +278,11 @@ test('a call whose first sound is still on its way when the microphone has ended
   try {
     const now = async () => { const { recording, saving, unsaved } = await (await f.request('/api/live/window')).json(); return { recording: Boolean(recording), saving, unsaved }; };
     assert.deepEqual(await now(), { recording: true, saving: false, unsaved: false });
-    await f.end(f.mic);
+    // The Mac has slept: nothing for over a minute, and nobody asked to stop. The capture program is back first, then the sound.
+    f.advance(61_000); await f.request('/api/live/capture'); assert.deepEqual(await now(), { recording: false, saving: false, unsaved: false }, 'not taken for a Stop');
+    assert.equal((await f.pcm(f.mic, 1)).status, 201); assert.deepEqual(await now(), { recording: true, saving: false, unsaved: false });
+    await f.post('/api/live/stop', { sources: [f.mic] });
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.mic, lastSequence: 1, stopping: true })).status, 200);
     assert.deepEqual(await now(), { recording: false, saving: true, unsaved: false });
     assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: true, unsaved: true })).status, 200);
     assert.deepEqual(await now(), { recording: false, saving: false, unsaved: true });
