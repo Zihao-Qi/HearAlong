@@ -121,7 +121,12 @@ final class HareBoxView: NSView {
             let stop = button("Stop", .outlined, .stop)
             size.width = max(note == nil ? 226 : 258, time.frame.maxX + 12 + stop.width + 6)
             if let note {
-                let words = label(note, size: 12, Ink.warnText); size.width = max(size.width, words.frame.width + 30); size.height = 81
+                let words = label(note, size: 12, Ink.warnText)
+                if let end = note.range(of: ". ") { // what to do stands out from what is going on
+                    let text = NSMutableAttributedString(string: note, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Ink.warnText])
+                    text.addAttribute(.font, value: NSFont.systemFont(ofSize: 12, weight: .semibold), range: NSRange(note.startIndex..<end.lowerBound, in: note)); words.attributedStringValue = text; words.sizeToFit()
+                }
+                size.width = max(size.width, words.frame.width + 30); size.height = 81
                 let ground = NSView(frame: NSRect(x: 6, y: 47, width: size.width - 12, height: 28)); ground.wantsLayer = true; ground.layer!.backgroundColor = Ink.warn.cgColor; ground.layer!.cornerRadius = 7; addSubview(ground); add(words, x: 12, middle: 61)
             }
             add(stop, right: size.width - 6); tick()

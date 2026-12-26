@@ -54,7 +54,9 @@ function finder() {
   let electron, owned = [], database;
   const passed = label => { results.cases.push(label); console.log('PASS', label); };
   try {
-    for (const mode of ['conflict-known', 'conflict-free', 'conflict-changed', 'conflict-percent', 'conflict-drain', 'conflict-unknown', 'conflict-stubborn', 'capture', 'recording', 'crash', 'renderer', 'idle']) {
+    // HEARALONG_DESKTOP_CHECK_MODES=recording,idle runs only those a change touches.
+    const only = process.env.HEARALONG_DESKTOP_CHECK_MODES?.split(',');
+    for (const mode of ['conflict-known', 'conflict-free', 'conflict-changed', 'conflict-percent', 'conflict-drain', 'conflict-unknown', 'conflict-stubborn', 'capture', 'recording', 'crash', 'renderer', 'idle'].filter(mode => !only || only.includes(mode))) {
       const scope = join(root, mode), home = join(scope, 'home'), data = join(scope, 'meetings');
       await mkdir(home, { recursive: true });
       const PORT = String(await port());
@@ -231,8 +233,9 @@ function finder() {
           const Session = process.mainModule.require(app.getAppPath() + '/server.cjs').ServerSession;
           globalThis.checkRealRequest = Session.prototype.request;
           Session.prototype.request = function(path, body) {
-            if (path === '/api/helper/status') return Promise.resolve({ pageOpen: BrowserWindow.getAllWindows().length > 0,
-              working: true, kind: 'notes', label: 'Writing notes for Fictional review', title: 'Fictional review' });
+            const work = { pageOpen: BrowserWindow.getAllWindows().length > 0, working: true, kind: 'notes', label: 'Writing notes for Fictional review', title: 'Fictional review' };
+            if (path === '/api/helper/status') return Promise.resolve(work);
+            if (path.startsWith('/api/live/window')) return globalThis.checkRealRequest.call(this, path, body).then(reply => ({ ...reply, work }));
             return globalThis.checkRealRequest.call(this, path, body);
           };
         });
