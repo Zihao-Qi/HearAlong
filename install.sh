@@ -84,7 +84,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 if [ "${1:-}" = --uninstall ]; then
+  # The desktop hare may sleep on the screen while HearAlong is closed; it holds no data. (An update needs nothing: the new
+  # HearAlong replaces an older hare when it opens.)
+  pkill -f "^$BUNDLE/Contents/Resources/bin/hearalong-hare " 2>/dev/null || true
   rm -rf "$BUNDLE" "$ROOT/Electron"
+  rm -f "$ROOT/hare.sock" "$ROOT/hare.json"
   printf 'HearAlong removed. Your meetings are kept in %s\n' "$DATA"
   complete=1
   exit 0

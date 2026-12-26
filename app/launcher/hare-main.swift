@@ -251,7 +251,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func leaveIfUnwanted() { if !link.connected && wants == nil && idle && !settings.keep { NSApp.terminate(nil) } }
     private func hear(_ m: [String: Any]) {
         if m["quit"] as? Bool == true { NSApp.terminate(nil); return }
-        if m["heard"] as? Bool == true { wants = nil; cancel("launch") }
+        if m["heard"] as? Bool == true { wants = nil; cancel("launch"); if idle && view != .calls { auto = false } }
         if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; save() }
         if let list = m["calls"] as? [[String: Any]] { calls = list.compactMap { c in (c["id"] as? String).flatMap { id in (c["name"] as? String).map { HareBox.Call(id: id, name: $0) } } }; if wants?["do"] as? String == "calls" { wants = nil } }
         if let open = m["transcript"] as? Bool { transcript = open }
@@ -340,6 +340,7 @@ extension Hare: NSMenuDelegate {
         var items: [NSMenuItem] = []
         if told.mode == "rec" { let line = NSMenuItem(title: "Recording \(hareClock(Int(Date().timeIntervalSince(told.since))))", action: nil, keyEquivalent: ""); line.isEnabled = false; items += [line, item("Stop") { [weak self] in self?.act(.stop) }] }
         else if told.mode == "ready" { items.append(item("Open the notes") { [weak self] in self?.act(.openNotes) }) }
+        else if let what = told.note, told.mode == "notes" || told.mode == "work" { let line = NSMenuItem(title: what, action: nil, keyEquivalent: ""); line.isEnabled = false; items.append(line) }
         else if idle { items.append(item("Start recording") { [weak self] in self?.ask(["do": "start"]); self?.render() }) }
         items += [.separator(), item("Show the hare") { [weak self] in self?.show(true) }, item("Open HearAlong") { [weak self] in self?.open("window") }, .separator(), item("Quit HearAlong") { [weak self] in self?.quit() }]
         m.autoenablesItems = false; m.items = items

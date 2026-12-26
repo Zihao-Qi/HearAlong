@@ -3137,28 +3137,6 @@ async function attachApp(session, app) {
   }
   controls(); renderLive(lastSnapshot);
 }
-/**
- * What the desktop hare asks of this page (desktop/main.cjs calls it, often in a window that is not shown): start a recording or go
- * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
- */
-window.hareAct = async ({ do: what, meeting = null, app = null }) => {
-  while (!startupDone) await new Promise(done => setTimeout(done, 50));
-  const known = !meeting || status?.meetings.some(m => m.id === meeting);
-  if (what === 'record') {
-    if (capture || requestingMic) return { meeting: capture?.owner ?? meetingId };
-    if (!known) return { problem: 'The meeting is no longer there.' };
-    try {
-      if (meeting) selectMeeting(meeting);
-      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null });
-      return { meeting: capture?.owner ?? meetingId };
-    } catch (error) { log(error.message, true); return { problem: error.message }; }
-  }
-  if (what !== 'settings') closePanel();
-  if (meeting && known && !capture) selectMeeting(meeting);
-  if (what === 'notes') openPane('notes');
-  if (what === 'settings') openSettings('mini');
-  return {};
-};
 let appCapturePolling = false;
 async function pollAppCapture() {
   if (appCapturePolling) return;
@@ -3451,6 +3429,29 @@ document.addEventListener('visibilitychange', () => {
 // Chrome may offer to open it by itself when the user switches away while recording (automatic Picture-in-Picture), taken only
 // with the same setting.
 try { navigator.mediaSession.setActionHandler('enterpictureinpicture', () => { if (capture && !nativeMini() && mini.byItself) openMini(); }); } catch { /* not offered by this browser */ }
+
+/**
+ * What the desktop hare asks of this page (desktop/main.cjs calls it, often in a window that is not shown): start a recording or go
+ * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
+ */
+window.hareAct = async ({ do: act, what = null, meeting = null, app = null }) => {
+  while (!startupDone) await new Promise(done => setTimeout(done, 50));
+  const known = !meeting || status?.meetings.some(m => m.id === meeting);
+  if (act === 'record') {
+    if (capture || requestingMic) return { meeting: capture?.owner ?? meetingId };
+    if (!known) return { problem: 'The meeting is no longer there.' };
+    try {
+      if (meeting) selectMeeting(meeting);
+      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null });
+      return { meeting: capture?.owner ?? meetingId };
+    } catch (error) { log(error.message, true); return { problem: error.message }; }
+  }
+  if (what !== 'settings') closePanel();
+  if (meeting && known && !capture) selectMeeting(meeting);
+  if (what === 'notes') openPane('notes');
+  if (what === 'settings') openSettings('mini');
+  return {};
+};
 
 // ---------- Projects and project memory (M6; docs/design/M6-memory.md §2, mockup C v3.1) ----------
 

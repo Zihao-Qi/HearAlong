@@ -70,7 +70,7 @@ function windows(pid) {
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);
     await press('Continue'); await see('recording again', l => ['quiet', 'talking'].includes(l.pose), 12000);
     assert.equal((await until(async () => { const w = await engine('/api/live/window'); return w.recording && w; }, 'recording again')).meetingId, first.meetingId); passed('Continue goes on with the same meeting');
-    await delay(2500); await say({ point: true }); await see('Stop again', l => has(l, 'Stop')); await press('Stop'); await say({ point: false }); await see('saved again', l => l.pose === 'stopped', 12000);
+    await delay(2500); await say({ point: true }); await see('Stop again', l => has(l, 'Stop')); await press('Stop'); await say({ point: false }); await see('saved again', l => has(l, 'Saved', 'Write notes'), 12000);
     await press('Write notes'); await see('writing notes', l => l.pose === 'notes'); await see('ready', l => l.pose === 'ready', 20000); passed('the notes are written once the last words are in');
     await until(() => !alive(pid), 'HearAlong closes by itself', 25000); assert.equal((await say({})).pose, 'ready'); passed('HearAlong has closed by itself; the hare still holds the notes up');
 

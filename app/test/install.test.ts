@@ -64,6 +64,7 @@ function fixture() {
   stub('uname', 'case "$1" in -s) echo "${TEST_OS:-Darwin}" ;; -m) echo "${TEST_ARCH:-arm64}" ;; esac');
   stub('sw_vers', 'echo "${TEST_MACOS:-26.0}"');
   stub('pgrep', 'echo pgrep >> "$CALLS"; [ "${TEST_RUNNING:-}" = app ]');
+  stub('pkill', 'echo "pkill $2" >> "$CALLS"; exit 1');
   stub('nc', 'echo port-probe >> "$CALLS"; [ "${TEST_RUNNING:-}" = server ] || [ -f "$TEST_ROOT/started" ]');
   stub('curl', `echo download >> "$CALLS"
 case "$*" in *file://*) exec "${system('curl')}" "$@" ;; *) echo 'Internet curl refused by installer fixture' >&2; exit 90 ;; esac`);
@@ -106,7 +107,8 @@ test('fresh streamed install, rerun and uninstall use only the test home and kee
   assert.ok(!existsSync(f.data), 'installer never creates or changes data');
   mkdirSync(f.data); writeFileSync(join(f.data, 'meeting.txt'), 'fictional meeting');
   mkdirSync(join(f.appRoot, 'Electron')); writeFileSync(join(f.appRoot, 'Electron/profile'), 'fictional profile');
-  f.ok();
+  for (const file of ['hare.sock', 'hare.json']) writeFileSync(join(f.appRoot, file), 'fictional');
+  f.ok(); assert.doesNotMatch(f.calls(), /pkill/, 'an update leaves the hare to the new HearAlong');
   const removed = f.run({}, ['--uninstall']);
   assert.equal(removed.status, 0, removed.output);
   assert.ok(!existsSync(f.app)); assert.ok(!existsSync(join(f.appRoot, 'Electron')));

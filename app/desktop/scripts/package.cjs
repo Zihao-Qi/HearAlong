@@ -8,6 +8,7 @@ const { createHash } = require('node:crypto');
 const { packager } = require('@electron/packager');
 const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses');
 const { assertUnquarantined } = require('../quarantine.cjs');
+const { HARE_SOURCES, HARE_SWIFT } = require('../hare.cjs');
 const NODE_VERSION = '22.22.2';
 const ID = 'io.github.zihao-qi.hearalong';
 const source = resolve(__dirname, '../..');
@@ -58,7 +59,7 @@ function pruneModules(modules) {
   const shell = join(out, 'shell');
   mkdirSync(shell);
   // Explicit allowlist: never copy meetings, test fixtures, development dependencies or local configuration.
-  for (const file of ['main.cjs', 'locations.cjs', 'server.cjs', 'capture.cjs', 'policy.cjs', 'preload.cjs']) cpSync(join(source, 'desktop', file), join(shell, file));
+  for (const file of ['main.cjs', 'locations.cjs', 'server.cjs', 'capture.cjs', 'policy.cjs', 'hare.cjs', 'preload.cjs']) cpSync(join(source, 'desktop', file), join(shell, file));
   writeFileSync(join(shell, 'starting.html'), readFileSync(join(source, 'desktop/starting.html'), 'utf8').replace('../public/starting.css', './starting.css'));
   cpSync(join(source, 'public/starting.css'), join(shell, 'starting.css'));
   writeFileSync(join(shell, 'package.json'), JSON.stringify({ name: 'hearalong', version: manifest.version, main: 'main.cjs' }));
@@ -101,6 +102,7 @@ function pruneModules(modules) {
   }
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'hearalong-capture'),
     ...['AppAudio.swift', 'AudioPipeline.swift', 'AppCaptureClient.swift', 'capture-main.swift'].map(file => join(source, 'launcher', file))]);
+  run('/usr/bin/swiftc', [...HARE_SWIFT, '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'hearalong-hare'), ...HARE_SOURCES.map(file => join(source, 'launcher', file))]);
   const iconset = join(out, 'AppIcon.iconset'); mkdirSync(iconset);
   for (const size of [16, 32, 128, 256, 512]) {
     for (const scale of [1, 2]) {

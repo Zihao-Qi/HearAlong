@@ -1,0 +1,78 @@
+// The page's side of the desktop hare: its Settings section, and what the hare may ask of the page (window.hareAct), with the shell's
+// answers stood in for. Fictional meeting; headless disposable Chromium with its own fake microphone; loopback only.
+import './check-env.ts';
+import assert from 'node:assert/strict';
+import { chromium, type Page } from 'playwright-core';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startServer } from '../src/server.ts';
+import { dashboardSetup } from '../test/helpers/dashboard-setup.ts';
+import { testBrowser } from './test-browser.ts';
+
+const out = resolve(process.argv[2] ?? 'artifacts/hare-page');
+await mkdir(out, { recursive: true });
+const directory = await mkdtemp(join(tmpdir(), 'hare-page-'));
+const app = await startServer({ directory, port: 0, setup: await dashboardSetup(directory, true), recognizer: null, drafts: null, quick: null, heavy: null, board: null });
+const browser = await chromium.launch({ executablePath: testBrowser(), headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+type Hearalong = { asked: object[]; starts: number; choices: Record<string, boolean> };
+const errors: string[] = []; let failed = 0;
+const pass = (name: string) => console.log('PASS', name);
+async function step(name: string, work: () => Promise<void>) { try { await work(); pass(name); } catch (error) { failed++; console.log('FAIL', name, (error as Error).message); } }
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } }); context.setDefaultTimeout(15_000);
+  const open = async (hare: boolean) => {
+    const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+    if (hare) await page.addInitScript(() => {
+      const shell = { asked: [] as object[], starts: 0, choices: { shown: true, keep: true } as Record<string, boolean> }; (window as unknown as { shell: object }).shell = shell;
+      (window as unknown as { hearalong: object }).hearalong = { desktop: true, activate() {}, microphoneStatus: async () => 'granted', allowMicrophone: async () => true, openMicrophoneSettings: async () => {},
+        recordingStarts: () => { shell.starts++; }, hare: async (change?: Record<string, boolean>) => { if (change) { shell.asked.push(change); Object.assign(shell.choices, change); } return { ...shell.choices }; } };
+    });
+    await page.goto(app.url); await page.locator('#open-system').waitFor(); return page;
+  };
+  const act = (page: Page, message: object) => page.evaluate(m => (window as unknown as { hareAct(m: object): Promise<{ meeting?: string; problem?: string }> }).hareAct(m), message);
+  const shell = (page: Page) => page.evaluate(() => (window as unknown as { shell: Hearalong }).shell);
+  const page = await open(true);
+
+  await step('Settings: the section is the hare\'s, with its three switches as saved', async () => {
+    await act(page, { do: 'show', what: 'settings' });
+    await page.locator('#hare-shown').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#settings .settings-nav [aria-current="page"]').textContent(), 'Desktop hare');
+    assert.equal(await page.locator('#mini-heading').textContent(), 'Desktop hare');
+    assert.deepEqual(await page.locator('[data-section="mini"] input[type="checkbox"]').evaluateAll(all => all.map(b => [(b as HTMLInputElement).id, (b as HTMLInputElement).checked])), [['hare-shown', true], ['hare-keep', true], ['mini-by-itself', false]]);
+    const rows = await page.locator('.settings-section[data-section="mini"] label').evaluateAll(all => all.map(l => { const r = l.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)]; }));
+    assert.equal(new Set(rows.map(r => r[0])).size, 1, 'on one line at the left'); for (let i = 1; i < rows.length; i++) assert.ok(rows[i][1] >= rows[i - 1][2], 'one below the other');
+    await page.locator('#settings').screenshot({ path: join(out, 'settings.png') });
+    await page.locator('#hare-keep').click(); await page.locator('#hare-shown').click();
+    await page.waitForFunction(() => (window as unknown as { shell: Hearalong }).shell.asked.length === 2);
+    assert.deepEqual((await shell(page)).asked, [{ keep: false }, { shown: false }]); assert.equal(await page.locator('#hare-shown').isChecked(), false);
+    await page.locator('#close-settings').click();
+  });
+  let first = '';
+  await step('a recording asked for by the hare is a new meeting, in no project', async () => {
+    const began = await act(page, { do: 'record' }); assert.equal(began.problem, undefined); first = began.meeting!;
+    await page.locator('#mini-view').waitFor({ state: 'visible' }); assert.equal((await shell(page)).starts, 1, 'the shell hears of it at once');
+    assert.equal((await act(page, { do: 'record' })).meeting, first, 'asked twice, still one recording');
+    assert.equal((await (await page.request.get(`${app.url}/api/meetings/${first}`)).json()).project, null);
+    await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
+  });
+  await step('Continue goes on with the meeting asked for, whichever is shown; a meeting that is gone is said', async () => {
+    const second = (await act(page, { do: 'record' })).meeting!; assert.notEqual(second, first);
+    await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
+    assert.equal((await act(page, { do: 'record', meeting: first })).meeting, first);
+    await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
+    assert.match((await act(page, { do: 'record', meeting: crypto.randomUUID() })).problem!, /no longer there/);
+    await act(page, { do: 'show', what: 'notes', meeting: second }); await page.locator('#notes-panel').waitFor({ state: 'visible' });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('meeting-id') ?? 'null') ?? localStorage.getItem('meeting-id')).catch(() => page.evaluate(() => localStorage.getItem('meeting-id'))), second, 'its notes are shown');
+  });
+  await step('a recording that cannot start says so', async () => {
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });
+    assert.ok((await act(page, { do: 'record' })).problem);
+  });
+  await step('without a hare the section stays the mini window\'s', async () => {
+    const plain = await open(false); await act(plain, { do: 'show', what: 'settings' }); await plain.locator('#mini-by-itself').waitFor({ state: 'visible' });
+    assert.equal(await plain.locator('#mini-heading').textContent(), 'Mini window'); assert.equal(await plain.locator('#hare-shown').isVisible(), false); await plain.close();
+  });
+  await step('no page errors', async () => assert.deepEqual(errors, []));
+} finally { await browser.close(); await app.close(); await rm(directory, { recursive: true, force: true }); }
+console.log(failed ? `${failed} failed` : 'hare page: ALL OK'); process.exitCode = failed ? 1 : 0;

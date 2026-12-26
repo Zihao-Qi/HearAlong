@@ -49,12 +49,14 @@ class App {
   }
   close() { this.socket.destroy(); }
 }
-const start = () => spawn(binary, ['--socket', socket, '--settings', settings, '--version', '9.9.9', '--command', JSON.stringify(['/usr/bin/touch', launched])], { env: { PATH: process.env.PATH, HOME: folder, HEARALONG_HARE_TEST: '1' }, stdio: 'inherit' });
+/** A binary built before (HEARALONG_HARE_BINARY) saves the compile. */
+const built = process.env.HEARALONG_HARE_BINARY;
+const start = () => spawn(built ?? binary, ['--socket', socket, '--settings', settings, '--version', '9.9.9', '--command', JSON.stringify(['/usr/bin/touch', launched])], { env: { PATH: process.env.PATH, HOME: folder, HEARALONG_HARE_TEST: '1' }, stdio: 'inherit' });
 const gone = (child: ChildProcess, ms = 4000) => Promise.race([child.exitCode !== null ? Promise.resolve(true) : new Promise<boolean>(r => child.once('exit', () => r(true))), wait(ms).then(() => false)]);
 const has = (l: Look, ...words: string[]) => words.every(w => l.box.some(b => b.includes(w)));
 
 try {
-  execFileSync('/usr/bin/swiftc', ['-parse-as-library', '-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(tmpdir(), 'hare-modules'), '-o', binary, ...['HareDrawing', 'HareView', 'HareBox', 'HareLink', 'hare-main'].map(f => join(root, `launcher/${f}.swift`))], { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (!built) execFileSync('/usr/bin/swiftc', ['-parse-as-library', '-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(tmpdir(), 'hare-modules'), '-o', binary, ...['HareDrawing', 'HareView', 'HareBox', 'HareLink', 'hare-main'].map(f => join(root, `launcher/${f}.swift`))], { stdio: ['ignore', 'inherit', 'inherit'] });
   hare = start(); let app = await App.open();
   await app.see('asleep, no box', l => l.pose === 'asleep' && l.visible && !l.box.length);
   const second = start(); assert.equal(await gone(second), true); assert.equal(second.exitCode, 0); ok('a second hare leaves at once');
@@ -73,13 +75,25 @@ try {
   await wait(520); app.say({ press: 'Continue' }); assert.equal((await app.next(m => m.do === 'resume')).meeting, 'm1'); ok('continue names the meeting'); await wait(520); app.say({ press: 'Write notes' }); assert.equal((await app.next(m => m.do === 'notes')).meeting, 'm1'); ok('write notes names it too');
   app.say({ state: { mode: 'notes', note: 'Writing notes…', meeting: 'm1' } }); await app.see('writing notes', l => l.pose === 'notes' && has(l, 'Writing notes')); app.say({ state: { mode: 'ready', meeting: 'm1' } }); await app.see('the page is held up', l => l.pose === 'ready');
   app.close(); await wait(200); assert.ok(!existsSync(launched)); app = await App.open(); await app.see('ready stays when HearAlong closes', l => l.pose === 'ready');
-  app.say({ click: true }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'notes', meeting: 'm1' }); await app.see('opened, it sleeps', l => l.pose === 'asleep');
+  app.say({ click: true }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'notes', meeting: 'm1' }); app.say({ heard: true }); await app.see('opened, it sleeps', l => l.pose === 'asleep');
   app.say({ drag: -300 }); await app.next(m => 'settings' in m); const saved = JSON.parse(readFileSync(settings, 'utf8')); assert.equal(saved.right, 380); ok('dragged along the edge, and remembered'); await app.see('a drag is no click', l => !l.box.length);
   app.say({ menu: 'Hide the hare' }); await app.see('hidden, it is in the menu bar', l => l.pose === 'gone' && l.tray); assert.deepEqual((await app.next(m => 'settings' in m && !(m.settings as { shown: boolean }).shown)).settings, { shown: false, keep: true });
   app.say({ set: { shown: true } }); await app.see('shown again from Settings', l => l.pose === 'asleep' && !l.tray && l.visible);
-  // Asleep with HearAlong closed: a wish opens it, and is said once it is there.
-  app.say({ point: true }); await app.see('pointed at', l => has(l, 'Start')); await wait(520); app.say({ press: 'Start' }); app.say({ point: false }); await app.next(m => m.do === 'start'); app.close(); await wait(150);
-  app = await App.open(); app.say({ click: true }); await app.see('a click opens the box too', l => has(l, 'Start'));
+  // A wish said while HearAlong is closing: it is opened again, and hears the wish then.
+  app.say({ point: true }); await app.see('pointed at', l => has(l, 'Start')); await wait(520); app.say({ press: 'Start' }); app.say({ point: false }); await app.next(m => m.do === 'start'); app.close();
+  await wait(1100); assert.ok(existsSync(launched)); rmSync(launched); app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'start' }); ok('a wish is not lost when HearAlong was just closing');
+  app.say({ heard: true }); app.say({ state: { mode: 'idle' } }); await app.see('done with', l => l.pose === 'asleep' && !l.box.length);
+  app.say({ click: true }); await app.see('a click opens the box too', l => has(l, 'Start')); await wait(520);
+  // The list of calls: asked for while it shows, kept while the user goes to start the call's sound, and said to be over.
+  app.say({ press: 'In person' }); await app.see('where the sound comes from', l => has(l, 'Microphone', 'Microphone + online call')); app.say({ press: 'Microphone + online call' });
+  await app.see('an online call', l => has(l, 'Online call', 'Start')); await wait(520); app.say({ press: 'Start' }); await app.next(m => m.do === 'calls'); await app.see('looking', l => has(l, 'Looking for the call'));
+  app.say({ calls: [] }); await app.see('none yet: what to do', l => has(l, 'Play sound in the call')); app.say({ point: true }); app.say({ point: false }); await wait(350); await app.see('it stays', l => has(l, 'Where is the call?'));
+  app.say({ calls: [{ id: 'us.zoom.xos', name: 'Zoom' }] }); await app.see('the call shows', l => has(l, 'Zoom')); app.say({ press: 'Zoom' }); await app.next(m => m.do === 'nocalls');
+  assert.deepEqual((await app.next(m => m.do === 'start')).app, { id: 'us.zoom.xos', name: 'Zoom' }); ok('a click on it starts with that call'); app.say({ heard: true });
+  app.say({ state: { mode: 'problem', note: 'Open HearAlong to go on' } }); await app.see('something to do', l => has(l, 'Open HearAlong to go on', 'Open')); app.say({ state: { mode: 'idle' } }); await app.see('and over', l => l.pose === 'asleep' && !l.box.length);
+  app.say({ state: { mode: 'work', note: 'Transcribing…', calm: true } }); await app.see('other work shows without a box', l => l.pose === 'notes' && !l.box.length); app.say({ state: { mode: 'idle' } });
+  app.say({ state: { ...rec, since: Date.now(), calm: true } }); await app.see('HearAlong in front: no box by itself', l => l.pose === 'quiet' && !l.box.length); app.say({ state: { mode: 'idle' } });
+  app.say({ click: true }); await app.see('the box by a click', l => has(l, 'Start')); app.say({ press: 'Online call' }); await app.see('the sources again', l => has(l, 'Microphone')); app.say({ press: 'Microphone' }); await app.see('in person again', l => has(l, 'In person'));
   // With nobody on the line, Start opens HearAlong; a caller that says nothing hears nothing. The test hook works over the line, so
   // the press is asked for just before the line closes and falls due after it.
   await wait(520); app.say({ later: 0.3, press: 'Start' }); app.close(); await wait(700); assert.ok(existsSync(launched)); ok('Start with HearAlong closed opens it');

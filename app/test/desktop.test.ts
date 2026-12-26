@@ -43,10 +43,20 @@ test('desktop test-only entry and fake switches cannot be enabled in packaged bu
   assert.equal(config.pdfText, '/fictional/HearAlong.app/Contents/Resources/bin/pdf-text');
   assert.equal(config.footprint, '/fictional/HearAlong.app/Contents/Resources/bin/footprint');
   assert.equal(config.captureBinary, '/fictional/HearAlong.app/Contents/Resources/bin/hearalong-capture');
+  assert.equal(config.hareBinary, '/fictional/HearAlong.app/Contents/Resources/bin/hearalong-hare');
+  assert.equal(config.hareSocket, '/fictional/home/Library/Application Support/HearAlong/hare.sock');
+  assert.equal(config.hareSettings, '/fictional/home/Library/Application Support/HearAlong/hare.json');
+  assert.deepEqual(config.hareOpens, ['--app', '/fictional/HearAlong.app'], 'the hare opens the app it came with');
   assert.equal(config.data, '/fictional/home/Library/Application Support/HearAlong/data');
   assert.equal(config.userData, '/fictional/home/Library/Application Support/HearAlong/Electron');
   assert.equal(config.log, join(config.data, 'logs/launcher.log'));
   assert.equal(config.port, 4318);
+});
+test('the hare line fits into a socket path, however long the home folder is', () => {
+  const long = locations({}, true, '/fictional/HearAlong.app/Contents/Resources', `/fictional/${'home'.repeat(30)}`).hareSocket;
+  assert.ok(Buffer.byteLength(long) <= 103, long); assert.notEqual(long, locations({}, true, '/x/HearAlong.app/Contents/Resources', `/fictional/${'more'.repeat(30)}`).hareSocket);
+  const config = locations({ HEARALONG_NODE: process.execPath, MEETING_DATA_DIR: '/tmp/fictional-meetings', HEARALONG_DESKTOP_TEST_HARE: '/fictional/hare' });
+  assert.equal(config.hareBinary, null, 'only a test names another hare'); assert.equal(config.hareSocket, '/tmp/Electron/hare.sock');
 });
 test('packaged server has a Dock-safe PATH, bundled Pi/Node and extractor, never development test switches', () => {
   const config = locations({}, true, '/fictional/Resources', '/fictional/home');
