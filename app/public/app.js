@@ -3660,7 +3660,7 @@ function renderChecklist() {
   if (sampleShown()) {
     checklistView.signature = null; // the box is the sample's now: the next meeting's list is drawn anew
     box.hidden = false;
-    renderTryIt(box, sampleState, { run: (step, byKeyboard) => void guarded(() => step === 'note' ? showNoteStep() : showWordsStep(byKeyboard))(), fold: folded => sampleTried('folded', folded) });
+    renderTryIt(box, sampleState, { run: (step, byKeyboard) => void guarded(() => showStep(step, byKeyboard))(), fold: folded => sampleTried('folded', folded) });
     return;
   }
   delete box.dataset.signature;
@@ -3747,7 +3747,7 @@ function syncSample() {
 function showSavedTabs() {
   const { right, compact } = savedTabs(), folded = savedFold();
   if (layoutView.compact) {
-    if (compact === 'live') showTab(right); // the wide layout's tab and fold too, for a window made wider later
+    showTab(right); // the wide layout's tab and fold too, for a window made wider later
     layoutView.folded = folded;
     markFolded();
     showCompactTab(compact);
@@ -3791,6 +3791,10 @@ async function drawn(tab, find) {
   }
   return null;
 }
+async function showStep(step, byKeyboard) {
+  while (!startupDone) await new Promise(done => setTimeout(done, 50)); // the layout is not decided until the page has started
+  await (step === 'note' ? showNoteStep() : showWordsStep(byKeyboard));
+}
 /** "Show me": what the user would do, done for them: a note is clicked, and the transcript goes to the line it came from. */
 async function showNoteStep() {
   openPane('notes');
@@ -3809,8 +3813,7 @@ async function showWordsStep(byKeyboard) {
   const range = document.createRange();
   range.setStart(words, start); range.setEnd(words, start + SAMPLE_TRY_WORDS.length);
   getSelection().removeAllRanges(); getSelection().addRange(range);
-  placeSelectionMenu();
-  if (byKeyboard) $('selection-menu').querySelector('.selection-actions button:not([hidden])')?.focus();
+  if (byKeyboard) (await drawn('live', () => $('selection-menu').hidden ? null : $('selection-menu').querySelector('.selection-actions button:not([hidden])')))?.focus();
 }
 
 /** Capture before any synchronous rebuild (including card replacements), then restore only focus lost by that rebuild. */

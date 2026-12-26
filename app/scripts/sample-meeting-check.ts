@@ -177,7 +177,7 @@ try {
       await page.locator('#remove-sample').click();
       const empty = page.locator('#transcript .empty');
       await page.waitForFunction(() => document.querySelector('#transcript .empty button'));
-      assert.equal(await text('#meeting-title'), 'No meetings yet');
+      await page.waitForFunction(() => document.getElementById('meeting-title')?.textContent === 'No meetings yet');
       assert.equal(await empty.evaluate(n => n.firstChild?.textContent), 'You can record once the speech model is here.');
       assert.equal(await page.locator('#after-meeting').isVisible(), false);
       for (const id of ['requests-title', 'answers-note']) assert.equal(await page.locator(`#${id}`).isVisible(), false, `#${id} went with the sample`);
