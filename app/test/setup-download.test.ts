@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { createServer } from 'node:http';
 import { mkdtemp, rm, mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,4 +130,25 @@ test('download concurrent cancel and resume are serialized', async t => {
   await waitFor(() => f.job.state.state === 'downloading' && f.job.state.bytes > 0);
   const cancelled = f.job.cancel(), resumed = f.job.start();
   await Promise.all([first, cancelled, resumed]); assert.equal(f.job.state.state, 'done'); assert.equal(f.ranges[1], undefined);
+});
+
+test('a stalled download is paused, cancelled and closed at once, however long it has stalled', async t => {
+  // Fetch can lose its signal once the request is garbage-collected; a stalled connection then has no next chunk to notice the abort at.
+  setFlagsFromString('--expose_gc');
+  const collect = runInNewContext('gc') as () => void;
+  const host = createServer((_, res) => { res.writeHead(200, { 'Content-Length': 1000 }); res.write(Buffer.alloc(440)); });
+  await new Promise<void>(done => host.listen(0, '127.0.0.1', done));
+  const directory = await mkdtemp(join(tmpdir(), 'stalled-download-'));
+  t.after(async () => { host.closeAllConnections(); host.close(); await rm(directory, { recursive: true, force: true }); });
+  const { port } = host.address() as { port: number };
+  for (const stop of ['pause', 'cancel', 'close'] as const) {
+    const download = new ModelDownload({ directory, url: `http://127.0.0.1:${port}/model.gguf`, bytes: 1000, sha256: '0'.repeat(64), freeSpace: async () => 1e12 });
+    await download.ready; await download.cancel();
+    void download.start();
+    while (!('bytes' in download.state && download.state.bytes === 440)) await new Promise(r => setTimeout(r, 5));
+    for (let i = 0; i < 5; i++) { collect(); await new Promise(r => setTimeout(r, 10)); }
+    const ended = await Promise.race([download[stop]().then(() => 'ended'), new Promise(r => setTimeout(() => r('still waiting'), 2000))]);
+    assert.equal(ended, 'ended', stop);
+    assert.deepEqual(download.state, stop === 'cancel' ? { state: 'idle' } : { state: 'paused', bytes: 440 });
+  }
 });
