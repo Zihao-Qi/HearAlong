@@ -49,7 +49,7 @@ private final class HareTouch: NSView {
 
 final class Hare: NSObject, NSApplicationDelegate {
     /** What HearAlong says. `idle` is also what a closed HearAlong means. */
-    private struct Told: Equatable { var mode = "idle", since = Date(), note: String?, talking = false, quiet = false, seconds = 0, notes = false, calm = false, meeting: String? }
+    private struct Told: Equatable { var mode = "idle", since = Date(), note: String?, talking = false, quiet = false, warn = false, seconds = 0, notes = false, calm = false, meeting: String? }
     private struct Settings: Codable, Equatable {
         var shown = true, keep = true, right: CGFloat = 80, screen: String?, online = false
         init() {}
@@ -66,7 +66,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private var settings = Settings(), told = Told(), calls: [HareBox.Call]?, wants: [String: Any]?
     /** The list of calls is asked for only while it shows. */
     private var view = View.main { didSet { if oldValue == .calls && view != .calls { calls = nil; link.send(["do": "nocalls"]) } } }
-    private var over = false, auto = false, turn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = false, opened = 0
+    private var over = false, auto = false, turn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
     private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
@@ -229,11 +229,15 @@ final class Hare: NSObject, NSApplicationDelegate {
     /** Says it now, or opens HearAlong first and says it then. Quietly: nothing to wait for in the box. */
     private func ask(_ message: [String: Any], quietly: Bool = false) {
         wants = message; opened = 0; if quietly { over = false; auto = false }
-        if link.connected { link.send(message) } else { launch() }
-        after("launch", 20) { [weak self] in guard let self, self.wants != nil else { return }; self.wants = nil; self.view = .main; self.told = Told(); self.told.mode = "problem"; self.told.note = "Open HearAlong to go on"; self.auto = true; self.render() }
+        if link.connected { link.send(message); after("launch", 50) { [weak self] in self?.unheard() } } else { launch() } // one that is just closing may take a while
+    }
+    /** HearAlong did not come, or left without a word: it needs the user. */
+    private func unheard() {
+        guard let asked = wants else { return }
+        wants = nil; view = .main; told = Told(); told.mode = "problem"; told.note = "Open HearAlong to go on"; told.meeting = asked["meeting"] as? String; auto = true; cancel("launch", "auto"); render()
     }
     private func launch() {
-        opened += 1
+        opened += 1; after("launch", 20) { [weak self] in self?.unheard() }
         if let path = options["--app"] {
             // Through the system, not as a child: HearAlong stays the owner of its microphone permission.
             let c = NSWorkspace.OpenConfiguration(); c.activates = false; c.addsToRecentItems = false
@@ -244,13 +248,14 @@ final class Hare: NSObject, NSApplicationDelegate {
     }
     private func lineChanged(_ connected: Bool) {
         if connected {
-            cancel("launch", "alone")
+            cancel("launch", "alone"); if wants != nil { after("launch", 50) { [weak self] in self?.unheard() } } // it is there, and starts
             link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? NSNull(), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace()
         } else {
             // HearAlong has closed. Notes that are ready stay to be opened; everything else is over.
             transcript = false; if told.mode != "ready" && wants == nil { settle() }
             // A wish said while HearAlong was closing: once it is gone, it is opened again, once.
             if wants != nil && opened == 0 { after("again", 0.7) { [weak self] in guard let self, self.wants != nil, !self.link.connected else { return }; self.launch() } }
+            else if wants != nil { unheard() }
             after("alone", 1) { [weak self] in self?.leaveIfUnwanted() }
         }
         render()
@@ -269,18 +274,18 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func tell(_ mode: String, _ s: [String: Any]) {
         let was = told; var now = Told(); now.mode = mode
         now.since = (s["since"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? was.since
-        now.note = s["note"] as? String; now.talking = s["talking"] as? Bool ?? false; now.quiet = s["quiet"] as? Bool ?? false
+        now.note = s["note"] as? String; now.talking = s["talking"] as? Bool ?? false; now.quiet = s["quiet"] as? Bool ?? false; now.warn = s["warn"] as? Bool ?? false
         now.calm = s["calm"] as? Bool ?? false; now.seconds = s["seconds"] as? Int ?? 0; now.notes = s["notes"] as? Bool ?? false; now.meeting = s["meeting"] as? String
         if mode == "idle", let asked = wants?["do"] as? String, asked != "calls" { return } // it has heard the wish and is on its way
         if mode != "idle" { wants = nil; view = .main; cancel("launch") }
-        if was.mode != "rec" { warned = false }
+        if was.mode != "rec" { warned = [] }
         told = now
-        guard was.mode != mode || was.quiet != now.quiet else { return }
+        guard was.mode != mode || was.quiet != now.quiet || was.note != now.note || was.warn != now.warn else { return }
         cancel("auto", "rest")
         switch mode {
         case "rec":
-            // Its box opens by itself when the recording begins, and once per recording when it is quiet.
-            let warn = now.quiet && !warned; if now.quiet { warned = true }
+            // Its box opens by itself when the recording begins, and once per recording for each thing to look at.
+            let warn = now.warn && now.note.map { warned.insert($0).inserted } == true
             auto = !now.calm && (was.mode != "rec" || warn); if auto { after("auto", warn ? 12 : 2.6) { [weak self] in self?.auto = false; self?.render() } }
         case "notes": auto = !now.calm; after("auto", 1.6) { [weak self] in self?.auto = false; self?.render() }
         case "stopped": auto = true; rest()

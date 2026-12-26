@@ -20,14 +20,14 @@ const IDLE = Object.freeze({ mode: 'idle' });
 /**
  * What the hare shows next. `was`: what it shows; `live`: the engine's reply (/api/live/window); `front`: HearAlong's own window is
  * in front, where the user already sees all this, so nothing opens by itself. `waiting`: the meeting whose notes were asked for and
- * start once its last words are in. Modes that only the user ends (saved, ready, a problem) stay until they do.
+ * start once its last words are in. `warn`: the note opens by itself, once; a quiet call is only a note while the user talks. Modes that only the user ends (saved, ready, a problem) stay until they do.
  */
 function hareState(was, live, { front = false, waiting = null, now = Date.now() } = {}) {
   const r = live.recording;
   if (r) {
     const seconds = was.mode === 'stopping' ? was.seconds : Math.max(0, Math.round((now - r.since) / 1000));
     return { mode: r.stopping || (was.mode === 'stopping' && was.session === live.session) ? 'stopping' : 'rec', since: Math.round(r.since), seconds, session: live.session, meeting: live.meetingId,
-      talking: r.talking, quiet: r.quiet, note: NOTES[r.note] ?? null, calm: front };
+      talking: r.talking, quiet: r.quiet, note: NOTES[r.note] ?? null, warn: r.quiet || r.note === 'call-ended' || r.note === 'saving', calm: front };
   }
   if (was.mode === 'preparing') return was;
   if (was.mode === 'rec' || was.mode === 'stopping') return front ? IDLE : { mode: 'stopped', seconds: was.seconds, notes: Boolean(live.canWriteNotes), meeting: was.meeting };
@@ -46,7 +46,7 @@ function hareState(was, live, { front = false, waiting = null, now = Date.now() 
 /** Whether the hare already shows this: the clock runs in the hare itself, so only a real jump of its start counts. */
 function sameState(a, b) {
   if (a.mode !== b.mode || Math.abs((a.since ?? 0) - (b.since ?? 0)) > 1500) return false;
-  return ['note', 'talking', 'quiet', 'meeting', 'notes', 'calm'].every(k => (a[k] ?? null) === (b[k] ?? null)) && (a.mode === 'rec' || a.mode === 'stopping' || a.seconds === b.seconds);
+  return ['note', 'talking', 'quiet', 'warn', 'meeting', 'notes', 'calm'].every(k => (a[k] ?? null) === (b[k] ?? null)) && (a.mode === 'rec' || a.mode === 'stopping' || a.seconds === b.seconds);
 }
 /** How long until the engine is asked again: often only while there is something to follow. */
 function pollDelay(mode, miniShown) { return miniShown || ['rec', 'stopping', 'preparing'].includes(mode) ? 500 : ['idle', 'ready', 'problem'].includes(mode) ? 2000 : 1000; }

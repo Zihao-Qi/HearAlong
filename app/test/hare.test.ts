@@ -31,8 +31,10 @@ test('a recording from start to notes, as the hare shows it', () => {
   const preparing = { mode: 'preparing' };
   assert.equal(after(preparing, {}), preparing, 'getting ready until the engine has the first sound');
   const rec = after(preparing, recording({ talking: true }));
-  assert.deepEqual(rec, { mode: 'rec', since: 1000, seconds: 60, session: 4, meeting: 'm1', talking: true, quiet: false, note: null, calm: false });
-  assert.equal(after(rec, recording({ quiet: true, note: 'mic' })).note, 'Check the microphone. Quiet for 1 min.');
+  assert.deepEqual(rec, { mode: 'rec', since: 1000, seconds: 60, session: 4, meeting: 'm1', talking: true, quiet: false, note: null, warn: false, calm: false });
+  const quiet = after(rec, recording({ quiet: true, note: 'mic' })); assert.deepEqual([quiet.note, quiet.warn], ['Check the microphone. Quiet for 1 min.', true]);
+  assert.equal(after(rec, recording({ talking: true, note: 'call' })).warn, false, 'a quiet call while the user talks: only a note');
+  for (const note of ['call-ended', 'saving']) assert.equal(after(rec, recording({ talking: true, note })).warn, true, 'said even while someone talks');
   const stopping = { ...rec, mode: 'stopping' };
   assert.equal(after(stopping, recording()).mode, 'stopping', 'asked to stop: never back to recording');
   assert.equal(after(stopping, recording(), { now: 90_000 }).seconds, 60, 'its time stands still');

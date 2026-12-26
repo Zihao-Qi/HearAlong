@@ -67,7 +67,8 @@ try {
   const since = Date.now() - 754_000, rec = { mode: 'rec', since }; app.say({ point: false }); app.say({ state: rec }); await app.see('recording, both ears up, the clock right', l => l.pose === 'quiet' && has(l, 'Recording', 'Stop') && l.box.some(b => /^12:3[4-9]$/.test(b)));
   await app.see('its box leaves by itself', l => !l.box.length, 4000);
   app.say({ state: { ...rec, talking: true } }); await app.see('it writes', l => l.pose === 'talking' && !l.box.length);
-  app.say({ state: { ...rec, quiet: true, note: 'Check the microphone. Quiet for 1 min.' } }); await app.see('a quiet microphone is said', l => l.pose === 'nosound' && has(l, 'Check the microphone'));
+  app.say({ state: { ...rec, quiet: true, note: 'Check the microphone. Quiet for 1 min.', warn: true } }); await app.see('a quiet microphone is said', l => l.pose === 'nosound' && has(l, 'Check the microphone'));
+  app.say({ state: { ...rec, talking: true } }); await app.see('and over', l => l.pose === 'talking' && !l.box.length); app.say({ state: { ...rec, talking: true, note: 'Check the call. Now the microphone only.', warn: true } }); await app.see('a call that ended is said while someone talks', l => l.pose === 'talking' && has(l, 'Now the microphone only'));
   app.say({ state: { ...rec, talking: true } }); app.say({ click: true }); assert.equal((await app.next(m => m.do === 'transcript')).open, true); app.say({ click: true }); assert.equal((await app.next(m => m.do === 'transcript')).open, false); ok('a click opens and closes the transcript');
   app.say({ point: true }); await app.see('pointing offers Stop', l => has(l, 'Stop')); app.say({ press: 'Stop' }); await app.next(m => m.do === 'stop'); app.say({ point: false });
   app.say({ state: { mode: 'stopping' } }); await app.see('saving', l => has(l, 'Saving'));
@@ -99,6 +100,11 @@ try {
   await wait(520); app.say({ later: 0.3, press: 'Start' }); app.close(); await wait(700); assert.ok(existsSync(launched)); ok('Start with HearAlong closed opens it');
   app = await App.open(); app.say({ look: true }); assert.deepEqual((app.greeting.wants as Message)?.do, 'start'); ok('and says what is wanted'); await app.see('getting ready until then', l => has(l, 'Getting ready'));
   app.say({ state: { mode: 'idle' } }); await app.see('still getting ready', l => has(l, 'Getting ready')); app.say({ state: { mode: 'preparing' } }); app.say({ state: { ...rec, since: Date.now() } }); await app.see('and recording', l => has(l, 'Recording', '0:00') || has(l, 'Recording', '0:01'));
+  // HearAlong comes and leaves without a word (it could not start): said, never waited for, and the wish is not kept for later.
+  app.say({ state: { mode: 'idle' } }); await app.see('asleep again', l => l.pose === 'asleep'); app.say({ state: { mode: 'ready', meeting: 'm2' } }); await app.see('notes held up', l => l.pose === 'ready');
+  app.close(); await wait(200); rmSync(launched, { force: true }); app = await App.open(); app.say({ state: { mode: 'ready', meeting: 'm2' } }); app.say({ later: 0.3, click: true }); app.close(); await wait(900); assert.ok(existsSync(launched));
+  app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'open', what: 'notes', meeting: 'm2' }); app.close(); await wait(300); app = await App.open(); assert.equal(app.greeting.wants, null);
+  await app.see('HearAlong left without a word: what to do', l => has(l, 'Open HearAlong to go on', 'Open')); app.say({ press: 'Open' }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'window', meeting: 'm2' }); ok('and it still knows which meeting'); app.say({ heard: true });
   hare.kill('SIGTERM'); await gone(hare); writeFileSync(settings, JSON.stringify({ shown: true, keep: false, right: 80, online: false }));
   hare = start(); app = await App.open(); await app.see('not to stay: no sleeping hare', l => l.pose === 'gone'); app.say({ state: rec }); await app.see('but there while recording', l => l.pose === 'quiet' && l.visible); app.close(); assert.equal(await gone(hare), true); ok('and gone with HearAlong');
   writeFileSync(settings, '{}'); hare = start(); app = await App.open(); app.say({ quit: true }); assert.equal(await gone(hare), true); ok('Quit HearAlong takes the hare along');

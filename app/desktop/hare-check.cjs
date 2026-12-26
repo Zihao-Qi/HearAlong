@@ -52,8 +52,9 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
   };
   try {
     mkdirSync(config.userData, { recursive: true }); mkdirSync(join(scope, 'meetings/logs'), { recursive: true });
+    const hares = () => execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter(l => l.includes('hearalong-hare --socket ' + config.hareSocket)).map(l => Number(l.trim().split(' ')[0]));
     spawnHare(binary, config, 'an older one', console.log);
-    await see('asleep alone', l => l.pose === 'asleep' && !l.connected); passed('the hare sleeps alone, HearAlong closed');
+    await see('asleep alone', l => l.pose === 'asleep' && !l.connected); const [older] = hares(); assert.ok(older); await say({ drag: -400 }); passed('the hare sleeps alone, HearAlong closed');
 
     await say({ point: true }); await see('Start', l => has(l, 'Start', 'In person')); const pressed = Date.now(); await press('Start'); await say({ point: false });
     await see('getting ready', l => has(l, 'Getting ready')); const marks = [], mark = name => marks.push(`${name} ${((Date.now() - pressed - 520) / 1000).toFixed(1)} s`);
@@ -62,18 +63,18 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     const pid = shell(); assert.deepEqual(windows(pid), [], 'no window of HearAlong is shown');
     const first = await until(async () => { const w = await engine('/api/live/window'); return w.recording && w; }, 'the engine records');
     assert.equal((await engine(`/api/meetings/${first.meetingId}`)).project, null); passed('recorded with no window on the screen, in no project');
-    await see('a hare of this version took over', l => l.connected && !has(l, 'Getting ready'));
+    await see('the hare is there', l => l.connected && !has(l, 'Getting ready')); assert.equal(hares().length, 1); assert.notEqual(hares()[0], older); passed('a hare of this version took the older one\'s place');
 
     await say({ click: true }); const mini = await until(() => windows(pid)[0], 'the transcript opens'), at = await say({});
-    assert.ok(Math.abs(mini.X + mini.Width / 2 - (at.hare[0] + at.hare[2] / 2)) < 160 && mini.Y > 200, `the transcript is above the hare: ${JSON.stringify(mini)}`);
+    assert.ok(Math.abs(mini.X + mini.Width / 2 - (at.hare[0] + at.hare[2] / 2)) < 20 && mini.Y > 200, `the transcript is above the hare: ${JSON.stringify(mini)}`);
     await say({ click: true }); await until(() => !windows(pid).length, 'the transcript closes'); passed('a click opens the transcript above the hare, and closes it');
     await say({ point: true }); await see('Stop is there', l => has(l, 'Stop')); await press('Stop'); await say({ point: false });
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);
     await press('Continue'); await see('recording again', l => ['quiet', 'talking'].includes(l.pose), 12000);
     assert.equal((await until(async () => { const w = await engine('/api/live/window'); return w.recording && w; }, 'recording again')).meetingId, first.meetingId); passed('Continue goes on with the same meeting');
-    const hares = () => execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter(l => l.includes('hearalong-hare --socket ' + config.hareSocket)).map(l => Number(l.trim().split(' ')[0]));
     const [crashed] = hares(); process.kill(crashed, 'SIGKILL'); await see('a new hare shows the recording', l => ['quiet', 'talking'].includes(l.pose), 8000); assert.equal(hares().length, 1); assert.notEqual(hares()[0], crashed); passed('a hare that is gone comes back, and the recording went on');
-    await delay(2500); await say({ point: true }); await see('Stop again', l => has(l, 'Stop')); await press('Stop'); await say({ point: false }); await see('saved again', l => has(l, 'Saved', 'Write notes'), 12000);
+    // Stopped elsewhere this time, as the transcript's own Stop does: HearAlong's window stays unseen.
+    await delay(2500); await engine('/api/live/stop', { session: (await engine('/api/live/window')).session }); const seen = []; await see('saved again', l => { seen.push(...windows(pid)); return has(l, 'Saved', 'Write notes'); }, 12000); assert.deepEqual(seen, [], 'no window comes up'); await see('saved again', l => has(l, 'Saved', 'Write notes'), 12000);
     await press('Write notes'); await see('writing notes', l => l.pose === 'notes'); await see('ready', l => l.pose === 'ready', 20000); passed('the notes are written once the last words are in');
     await until(() => !alive(pid), 'HearAlong closes by itself', 25000); assert.equal((await say({})).pose, 'ready'); passed('HearAlong has closed by itself; the hare still holds the notes up');
 

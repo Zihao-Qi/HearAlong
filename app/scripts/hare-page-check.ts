@@ -50,7 +50,11 @@ try {
   });
   let first = '';
   await step('a recording asked for by the hare is a new meeting, in no project', async () => {
-    const began = await act(page, { do: 'record' }); assert.equal(began.problem, undefined); first = began.meeting!;
+    // The meeting shown is in a project; the hare's recording is still in none.
+    const own = (await (await page.request.post(`${app.url}/api/meetings`, { data: { title: 'In a project' }, headers: { Origin: app.url } })).json()).id;
+    assert.ok((await page.request.post(`${app.url}/api/projects`, { data: { name: 'Example project', repoPath: null, fromMeetingId: own }, headers: { Origin: app.url } })).ok());
+    await page.evaluate(id => localStorage.setItem('meeting-id', id), own); await page.reload(); await page.waitForFunction(() => /In a project/.test(document.getElementById('meeting-title')!.textContent!) && /Example project/.test(document.body.textContent!));
+    const began = await act(page, { do: 'record' }); assert.equal(began.problem, undefined); first = began.meeting!; assert.notEqual(first, own);
     await page.locator('#mini-view').waitFor({ state: 'visible' }); assert.equal((await shell(page)).starts, 1, 'the shell hears of it at once');
     assert.equal((await act(page, { do: 'record' })).meeting, first, 'asked twice, still one recording');
     assert.equal((await (await page.request.get(`${app.url}/api/meetings/${first}`)).json()).project, null);

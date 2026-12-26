@@ -112,6 +112,8 @@ test('fresh streamed install, rerun and uninstall use only the test home and kee
   const removed = f.run({}, ['--uninstall']);
   assert.equal(removed.status, 0, removed.output);
   assert.ok(!existsSync(f.app)); assert.ok(!existsSync(join(f.appRoot, 'Electron')));
+  for (const file of ['hare.sock', 'hare.json']) assert.ok(!existsSync(join(f.appRoot, file)), `${file} is removed`);
+  assert.match(f.calls(), /^pkill \^.*\/HearAlong\.app\/Contents\/Resources\/bin\/hearalong-hare $/m, 'only the installed hare is stopped');
   assert.equal(readFileSync(join(f.data, 'meeting.txt'), 'utf8'), 'fictional meeting');
   assert.match(removed.output, /meetings are kept/);
   assert.equal(f.run({}, ['--uninstall']).status, 0, 'uninstalling again is harmless');

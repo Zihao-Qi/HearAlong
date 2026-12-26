@@ -55,7 +55,7 @@ test('fresh starts pick a tab before creating, release it on creation failure, a
   for (const online of [false, true]) for (const app of [null, { id: 'fictional', name: 'Fictional call' }]) for (const failure of ['create', 'mic']) {
     const events: string[] = [];
     const stream = { getTracks: () => [{ stop() { events.push('release tab'); } }] };
-    const context = { closeStartMenu() {}, micTest: null, base: () => `/api/meetings/${context.meetingId}`, meetingId: 'old', captureGeneration: 0,
+    const context = { window: {}, closeStartMenu() {}, micTest: null, base: () => `/api/meetings/${context.meetingId}`, meetingId: 'old', captureGeneration: 0,
       pickMeetingTab: () => { events.push('picker'); return Promise.resolve(stream); }, requestingMic: false,
       listen: { recording() {} }, controls() {}, quitView: { seen: false }, capture: undefined,
       menuProjectId: () => 'project', closeMeetingMenu() { events.push('close menu'); },

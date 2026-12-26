@@ -41,7 +41,7 @@ try {
     page.setDefaultTimeout(15_000);
     let letGo = () => {}; // lets a reply held below through; also when a step fails, or closing the page would wait for it
     page.on('pageerror', error => errors.push(`${width}: ${error.message}`));
-    const gone = new Set<string>(); // deleted in "another window": this page asks about them until its next status
+    const gone = new Set<string>(); // deleted, here or in "another window": this page may ask about them until it hears of it
     page.on('response', response => { if (response.status() >= 400 && !(response.status() === 404 && gone.has(new URL(response.url()).pathname.split('/')[3]))) errors.push(`${width}: ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname}`); });
     const shot = async (name: string) => { const path = join(out, `${width}-${name}.png`); await page.screenshot({ path }); screenshots.push(path); };
     const text = async (selector: string) => (await page.locator(selector).innerText()).replace(/\s+/g, ' ').trim();
@@ -174,7 +174,7 @@ try {
       const items = () => page.locator('#meeting-menu [role^=menuitem]').evaluateAll(all => all.filter(n => n.getClientRects().length).map(n => (n.firstElementChild?.matches('span:not(.muted)') ? [...n.children].map(c => c.textContent).join(' · ') : n.firstChild?.textContent)));
       assert.deepEqual(await items(), ['New meeting', 'Replay a recording…', 'Launch check-in · sample', 'Remove the sample']);
       await shot('11-menu');
-      await page.locator('#remove-sample').click();
+      gone.add(SAMPLE_ID); await page.locator('#remove-sample').click();
       const empty = page.locator('#transcript .empty');
       await page.waitForFunction(() => document.querySelector('#transcript .empty button'));
       await page.waitForFunction(() => document.getElementById('meeting-title')?.textContent === 'No meetings yet');
@@ -226,7 +226,7 @@ try {
       await pick('Launch check-in');
       await page.locator('#meeting-button').click();
       let [asked, reply] = [held(), answered()];
-      await page.locator('#remove-sample').click();
+      gone.add(SAMPLE_ID); await page.locator('#remove-sample').click();
       await asked; await pick('Own meeting'); letGo(); await reply; await listed(2);
       assert.equal(await text('#meeting-title'), 'Own meeting', 'removed while another meeting was opened: that one stays');
       await page.locator('#open-system').click();

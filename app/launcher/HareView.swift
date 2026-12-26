@@ -41,6 +41,12 @@ final class HareView: NSView {
         show()
     }
     required init?(coder: NSCoder) { fatalError("Not from a file.") }
+    /** With the screen off, or behind something, nothing is left waiting; it goes on when it can be seen again. */
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow(); guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(sight), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+    @objc private func sight() { plan() }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         for l in [head, eyes, pencil, page] { l.contentsScale = window?.backingScaleFactor ?? 2; l.setNeedsDisplay() }
@@ -109,9 +115,9 @@ final class HareView: NSView {
     // MARK: the pencil's lines, and blinking
     /** One calm line, then a long rest; and now and then a blink. Both only while someone can see them. */
     private func plan() {
-        let write = pose == "talking" || pose == "notes"
+        let write = seen && (pose == "talking" || pose == "notes")
         if write != writing { writing = write; lineTimer?.invalidate(); lineTimer = nil; if write { nextLine(max(0.5, lineEnded + Self.rest - CACurrentMediaTime())) } }
-        blinkTimer?.invalidate(); blinkTimer = nil; if pose != "asleep" && pose != "gone" && !calm { nextBlink() }
+        blinkTimer?.invalidate(); blinkTimer = nil; if seen && pose != "asleep" && pose != "gone" && !calm { nextBlink() }
     }
     private func nextLine(_ wait: TimeInterval) {
         if calm { return }

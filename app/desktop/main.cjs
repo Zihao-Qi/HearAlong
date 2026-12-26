@@ -152,7 +152,7 @@ function launch() {
     if (!hare || !hareChoices?.shown || placed === JSON.stringify(place)) return;
     const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); }
   }
-  const show = next => { if (!sameState(shown, next)) hare?.send({ state: next }); shown = next; };
+  const show = next => { if (next.mode === 'stopping' && shown.mode !== 'stopping') stopAsked = Date.now(); if (!sameState(shown, next)) hare?.send({ state: next }); shown = next; };
   /** Everything the shell shows comes from this one reply; about one meeting's notes too while the hare follows them. */
   async function ask() {
     const about = waiting ?? (shown.mode === 'notes' ? shown.meeting : null), reply = await api.request('/api/live/window' + (about ? `?meeting=${encodeURIComponent(about)}` : ''));
@@ -186,8 +186,10 @@ function launch() {
       wasFrontmost = frontmost();
       background = live.work;
       showBackground(background);
+      const alone = !hare && !hareStarting && hareLost > 3; // no hare will come: nobody is there to end what only the user ends
+      if (alone && ['stopped', 'problem'].includes(shown.mode)) show(IDLE);
       // A recording in a window that is not shown always shows somewhere: without a hare, or when it does not stop, that is the window.
-      if (hidden && main && live.recording && ((!hare && !hareStarting && hareLost > 3) || (shown.mode === 'stopping' && Date.now() - stopAsked > 45000))) open();
+      if (hidden && main && live.recording && (alone || (shown.mode === 'stopping' && Date.now() - stopAsked > 45000))) open();
       if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) await closeUnseen();
       const active = live.session != null || background.working;
       if (active && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
@@ -200,6 +202,7 @@ function launch() {
   /** Takes the line to a hare that is there: it says what it still shows, and hears what is going on. */
   function takeHare(line) {
     hare = line; hareChoices = line.greeting.settings ?? null; miniTold = false;
+    setTimeout(() => { if (hare === line) hareLost = 0; }, 60000).unref();
     if (line.greeting.ready && shown.mode === 'idle') shown = { mode: 'ready', meeting: line.greeting.ready };
     line.listen(message => { void hearHare(message); }, () => {
       if (hare !== line) return;
@@ -219,6 +222,7 @@ function launch() {
       let line = hare ?? await HareLine.open(config.hareSocket, version);
       if (line && line.greeting.version !== version) { hare = null; await line.quit(); line = null; }
       if (line) { if (!hare) takeHare(line); return; }
+      if (quitting) return;
       spawnHare(binary, config, version, log);
       // Also while quitting: a hare that has just been started is there to be told.
       for (const until = Date.now() + 8000; !line && Date.now() < until;) { await delay(100); line = await HareLine.open(config.hareSocket, version); }
@@ -231,8 +235,7 @@ function launch() {
     asking++;
     try {
       await started.promise;
-      if (!main) makeMain(true);
-      await pageReady;
+      do { if (!main) makeMain(true); await pageReady.catch(error => { if (main) throw error; }); } while (!main); // closed while its page was loading
       const page = main.webContents;
       if (new URL(page.getURL()).pathname !== '/') return undefined;
       return await page.executeJavaScript(`window.hareAct(${JSON.stringify(message)})`, true);
@@ -240,7 +243,7 @@ function launch() {
   }
   /** Closes the window made for the hare's wish. One whose page still records, though nothing arrives, is shown instead. */
   async function closeUnseen() {
-    const page = main, busy = await page.webContents.executeJavaScript("window.hareAct?.({ do: 'busy' }) ?? false").catch(() => false);
+    const page = main, busy = await Promise.race([page.webContents.executeJavaScript("window.hareAct?.({ do: 'busy' }) ?? false").catch(() => true), delay(3000, true, { ref: false })]); // no answer: it may well record
     if (main !== page || !hidden || asking || listing || !windowDone(shown)) return;
     if (busy) open(); else page.close();
   }
@@ -262,7 +265,8 @@ function launch() {
     try {
       await started.promise;
       for (const from = Date.now(); listing === mine && hare && !quitting && Date.now() - from < 90000;) {
-        const reply = await api.request('/api/live/apps'), text = JSON.stringify(reply.apps ?? []);
+        let reply; try { reply = await api.request('/api/live/apps'); } catch { await delay(500); continue; } // asked again
+        const text = JSON.stringify(reply.apps ?? []);
         // Nothing yet in the first seconds only means that the list is still being made.
         if (text !== told && (reply.apps?.length || Date.now() - from > 2500)) { told = text; hare?.send({ calls: reply.apps ?? [] }); }
         await delay(500);
@@ -277,7 +281,7 @@ function launch() {
     nocalls: () => {},
     async stop() {
       if (!live?.recording) return;
-      const { session } = live, before = shown; stopAsked = Date.now(); show({ ...shown, mode: 'stopping' });
+      const { session } = live, before = shown; show({ ...shown, mode: 'stopping' });
       for (let tries = 1; ; tries++) {
         try { await api.request('/api/live/stop', { session }); break; }
         catch (error) { if (tries === 3) { show({ ...before, mode: 'rec' }); throw error; } await delay(200); } // it records on: Stop is there again
@@ -288,7 +292,7 @@ function launch() {
       waiting = text(wish.meeting); show(hareState(shown, { recording: null }, { waiting })); await started.promise; void poll();
     },
     rest() { if (shown.mode === 'stopped') { shown = IDLE; void poll(); } },
-    async transcript(wish) { miniAsked = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
+    async transcript(wish) { miniAsked = miniTold = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
     async open(wish) {
       hare?.send({ heard: true }); shown = ['ready', 'problem'].includes(shown.mode) ? IDLE : shown; open();
       if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
@@ -298,6 +302,7 @@ function launch() {
   async function hearHare(message) {
     if (message.place) place = message.place;
     if (message.settings) hareChoices = message.settings;
+    if (quitting && message.do === 'quit') void hare?.quit();
     if (quitting || typeof message.do !== 'string' || !Object.hasOwn(wishes, message.do)) return; // a wish said now is said again to the next HearAlong
     if (message.do !== 'calls') listing = 0;
     try { await wishes[message.do](message); }
