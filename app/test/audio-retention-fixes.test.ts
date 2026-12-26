@@ -77,6 +77,21 @@ test('goodbye abandons only its page recording durably and only after sources ar
   } finally { await f.close(); }
 });
 
+test('a frame still being saved when its page says goodbye does not bring the recording back', async () => {
+  const f = await serverFixture();
+  try {
+    const m = f.app.store.createMeeting(), source = `mic:${randomUUID()}`;
+    assert.equal((await f.frame(m.id, source)).status, 201); assert.equal(f.app.capture.recording(), true);
+    const real = f.app.store.addFrame.bind(f.app.store), arrived = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+    f.app.store.addFrame = (async (...args: Parameters<typeof real>) => { arrived.resolve(); await go.promise; return real(...args); }) as typeof f.app.store.addFrame;
+    const late = f.frame(m.id, source, 1); await arrived.promise;
+    const bye = f.request(`/api/bye?page=${f.page}`, { method: 'POST' });
+    while (f.app.capture.recording()) await new Promise(resolve => setTimeout(resolve, 5)); // over at once, while the frame is still on its way
+    go.resolve(); assert.equal((await late).status, 201); assert.equal((await bye).status, 204);
+    assert.equal(f.app.capture.recording(), false); assert.deepEqual(f.app.capture.liveSources(m.id), []); assert.equal(f.app.capture.recordingNow(), null);
+  } finally { await f.close(); }
+});
+
 for (const reconnect of [false, true]) test(`restart abandonment waits for sealing and no capture reconnect: reconnect=${reconnect}`, async () => {
   const f = await serverFixture();
   try {
