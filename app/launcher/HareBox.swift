@@ -11,7 +11,8 @@ enum HareBox: Equatable {
     case recording(since: Date, note: String?)
     case stopping
     case saved(seconds: Int, notes: Bool)
-    case writing
+    /** Work that goes on: "Writing notes…". */
+    case working(String)
     case ready
     /** Something HearAlong has to say in its own window. */
     case problem(String)
@@ -112,7 +113,7 @@ final class HareBoxView: NSView {
             if shown.isEmpty { add(label(calls == nil ? "Looking for the call…" : "Play sound in the call, and it shows here.", size: 12, calls == nil ? Ink.muted : Ink.text), x: left - 2, middle: 56) }
         case .preparing: size.width = fit([label("Getting ready…")], left, middle)
         case .stopping: size.width = fit([label("Saving…")], left, middle)
-        case .writing: size.width = fit([label("Writing notes…")], left, middle)
+        case .working(let what): size.width = fit([label(what)], left, middle)
         case .recording(let start, let note):
             let dot = NSView(frame: NSRect(x: left, y: middle - 4, width: 8, height: 8)); dot.wantsLayer = true; dot.layer!.backgroundColor = Ink.dot.cgColor; dot.layer!.cornerRadius = 4; addSubview(dot)
             let word = label("Recording", weight: .medium, Ink.red); add(word, x: left + 14, middle: middle)

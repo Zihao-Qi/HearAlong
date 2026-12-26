@@ -1,12 +1,13 @@
 'use strict';
 const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, shell, systemPreferences, powerSaveBlocker, dialog, screen, session } = require('electron');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { readFileSync, writeFileSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { setTimeout: delay } = require('node:timers/promises');
 const { locations } = require('./locations.cjs');
 const { captureBinary, startCapture } = require('./capture.cjs');
 const { backgroundLabel, backgroundVisible, backgroundQuitText, miniVisible, serverExit, permissionAllowed, navigation } = require('./policy.cjs');
+const { hareState, sameState, pollDelay, windowDone, opensWindow, abovePlace, hareBinary, spawnHare, HareLine, IDLE } = require('./hare.cjs');
 const { logger, logTail, availablePort, quitOtherCopy, startServer, ServerSession } = require('./server.cjs');
 
 let config;
@@ -26,6 +27,11 @@ function launch() {
   let main, mini, server, capture, tray, blocker, timer, pollBusy = false, live, background;
   let quitting = false, finished = false, askingQuit = false, failing = false, loaded = false, wasFrontmost = true;
   let focusCount = 0, startupBusy = false, startupError = null;
+  // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
+  let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', lastCall = null;
+  let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
+  let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
+  startAgain();
   // Chromium leaves literal '%' unescaped in file URLs; preserve it before decoding the path.
   const isStarting = url => { try { return fileURLToPath(url.replace(/%(?![\da-f]{2})/gi, '%25')) === config.starting; } catch { return false; } };
   const startupStatus = () => ({ message: startupError?.message, canQuitOther: Boolean(startupError?.owner), busy: startupBusy });
@@ -70,29 +76,32 @@ function launch() {
         log(`Main window stopped (${details.reason}); reloading.`);
         setTimeout(() => {
           if (!quitting && main && !main.isDestroyed()) {
-            const reload = loaded ? main.loadURL(config.origin) : main.loadFile(config.starting);
+            const reload = loaded ? loadPage() : main.loadFile(config.starting);
             void reload.catch(error => log(`Main window reload failed: ${error.message}`));
           }
         }, 2000);
       }
     });
   }
-  function makeMain() {
-    main = new BrowserWindow({ ...bounds(), minWidth: 640, minHeight: 480, title: 'HearAlong',
+  const loadPage = () => { pageReady = main.loadURL(config.origin); pageReady.catch(() => {}); return pageReady; };
+  function makeMain(unseen = false) {
+    hidden = unseen;
+    main = new BrowserWindow({ ...bounds(), minWidth: 640, minHeight: 480, title: 'HearAlong', show: !unseen,
       backgroundColor: '#f6f3ed', webPreferences: preferences() });
     secure(main);
     main.on('close', () => {
       try { writeFileSync(boundsFile, JSON.stringify(main.getNormalBounds())); } catch { /* Optional preference. */ }
     });
     main.on('closed', () => { main = null; void poll(); });
-    main.on('focus', () => { mini?.hide(); void poll(); });
+    main.on('focus', () => { miniAsked = false; mini?.hide(); void poll(); });
     main.on('blur', () => { void poll(); });
-    if (loaded) void main.loadURL(config.origin);
+    if (loaded) void loadPage().catch(() => {});
     else void main.loadFile(config.starting);
     return main;
   }
   function open() {
     const window = main || makeMain();
+    hidden = false;
     if (window.isMinimized()) window.restore();
     app.show(); window.show(); app.focus({ steal: true }); window.focus(); focusCount++;
   }
@@ -105,7 +114,7 @@ function launch() {
     mini.setAlwaysOnTop(true, 'floating');
     mini.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     secure(mini);
-    mini.on('close', event => { if (!quitting) { event.preventDefault(); mini.hide(); void sendMini('closed'); } });
+    mini.on('close', event => { if (!quitting) { event.preventDefault(); miniAsked = false; mini.hide(); void sendMini('closed'); tellMini(); } });
     mini.webContents.on('did-fail-load', (_event, code) => {
       if (code !== -3 && !quitting) setTimeout(() => { if (!quitting && mini && !mini.isDestroyed()) void mini.loadURL(config.origin + '/mini.html'); }, 2000);
     });
@@ -117,7 +126,8 @@ function launch() {
     try { await api.request('/api/live/mini', { session: live.session, action }); } catch { /* Poll retries/renews the session. */ }
   }
   function showBackground(status) {
-    if (!backgroundVisible(status, Boolean(server))) { tray?.destroy(); tray = null; return; }
+    // The hare shows it, if there is one.
+    if (hare || !backgroundVisible(status, Boolean(server))) { tray?.destroy(); tray = null; return; }
     if (!tray) {
       // A small template waveform, independent of packaging assets.
       const bitmap = Buffer.alloc(18 * 18 * 4);
@@ -134,35 +144,162 @@ function launch() {
       { type: 'separator' }, { label: 'Open HearAlong', click: open }, { label: 'Quit HearAlong', click: () => app.quit() },
     ]));
   }
+  /** Whether the mini view shows, for the hare: a click on it opens or closes it. */
+  function tellMini() { const now = mini?.isVisible() || false; if (now !== miniTold) { miniTold = now; hare?.send({ transcript: now }); } }
+  /** The mini view stands above the hare, unless the user has moved it since the hare was last moved. */
+  function placeMini(window) {
+    if (!hare || !hareChoices?.shown || placed === JSON.stringify(place)) return;
+    const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); }
+  }
+  const show = next => { if (!sameState(shown, next)) hare?.send({ state: next }); shown = next; };
+  /** Everything the shell shows comes from this one reply; about one meeting's notes too while the hare follows them. */
+  async function ask() {
+    const about = waiting ?? (shown.mode === 'notes' ? shown.meeting : null), reply = await api.request('/api/live/window' + (about ? `?meeting=${encodeURIComponent(about)}` : ''));
+    return { ...reply, meeting: reply.meeting ?? (about ? { id: about, coming: false, notes: null } : null) }; // a meeting deleted meanwhile
+  }
+  /** Notes asked for from the hare start once the meeting's last words are in. */
+  async function startNotes() {
+    if (!waiting || live.meeting?.id !== waiting || live.meeting.coming) return;
+    const id = waiting; waiting = null;
+    if (live.meeting.notes !== 'running') await api.request(`/api/meetings/${encodeURIComponent(id)}/notes`, {});
+    live = await ask();
+  }
   async function poll() {
     if (!loaded || quitting || pollBusy) return;
-    pollBusy = true;
+    pollBusy = true; clearTimeout(timer);
     try {
       const previous = live?.session;
-      live = await api.request('/api/live/window');
+      live = await ask();
+      try { await startNotes(); } catch (error) { log(`Notes from the desktop hare: ${error.message}`); show({ mode: 'problem', meeting: shown.meeting, note: 'Write the notes in HearAlong' }); }
+      show(hareState(shown, live, { front: frontmost(), waiting }));
       if (live.session != null && !frontmost() && (previous !== live.session || wasFrontmost)) {
         // Away opens only once per recording, respecting manual close and Settings.
         await sendMini('away');
-        if (previous !== live.session || !live.show) live = await api.request('/api/live/window');
+        if (previous !== live.session || !live.show) live = await ask();
       }
-      if (miniVisible(live, frontmost())) {
+      if (miniVisible(live, frontmost() && !miniAsked)) {
         const window = mini || makeMini();
-        if (!window.isVisible()) { window.showInactive(); void window.webContents.executeJavaScript('window.miniRefresh?.()').catch(() => {}); }
+        if (!window.isVisible()) { placeMini(window); window.showInactive(); void window.webContents.executeJavaScript('window.miniRefresh?.()').catch(() => {}); }
       } else mini?.hide();
+      tellMini();
       wasFrontmost = frontmost();
-      background = await api.request('/api/helper/status');
+      background = live.work;
       showBackground(background);
+      if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) main.close();
       const active = live.session != null || background.working;
       if (active && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
       if (!active && blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
-    } catch { /* A transient failure is retried in 500 ms. */ }
-    finally { pollBusy = false; }
+    } catch { /* A transient failure is retried with the next one. */ }
+    finally { pollBusy = false; if (!quitting) timer = setTimeout(() => { void poll(); }, Date.now() < quickUntil ? 500 : pollDelay(shown.mode, mini?.isVisible())); }
   }
-  async function stop(code = 0) {
+
+  // ---- The desktop hare ----
+  /** Takes the line to a hare that is there: it says what it still shows, and hears what is going on. */
+  function takeHare(line) {
+    hare = line; hareChoices = line.greeting.settings ?? null; miniTold = false;
+    if (line.greeting.ready && shown.mode === 'idle') shown = { mode: 'ready', meeting: line.greeting.ready };
+    line.listen(message => { void hearHare(message); }, () => {
+      if (hare !== line) return;
+      hare = null; log('The desktop hare has gone.');
+      if (!quitting && hareLost++ < 3) setTimeout(() => { void bringHare(); }, 2000 * hareLost);
+    });
+    line.send({ state: shown }); tellMini();
+  }
+  /** Finds the hare or starts it. One of an older version leaves first. */
+  async function bringHare() {
+    if (hareStarting || quitting) return;
+    hareStarting = true;
+    try {
+      const binary = await hareBinary(config, log);
+      if (!binary || quitting) return;
+      const version = `${app.getVersion()} ${Math.round(statSync(binary).mtimeMs)}`;
+      let line = hare ?? await HareLine.open(config.hareSocket, version);
+      if (line && line.greeting.version !== version) { hare = null; await line.quit(); line = null; }
+      if (line) { if (!hare) takeHare(line); return; }
+      spawnHare(binary, config, version, log);
+      for (const until = Date.now() + 8000; !line && !quitting && Date.now() < until;) { await delay(100); line = await HareLine.open(config.hareSocket, version); }
+      if (!line) log('The desktop hare did not answer.'); else if (quitting) line.close(); else takeHare(line);
+    } catch (error) { log(`The desktop hare did not start: ${error.message}`); }
+    finally { hareStarting = false; }
+  }
+  /** Runs in the app's page, in a window that is not shown if there is none. Undefined: the page is still setting HearAlong up. */
+  async function inPage(message) {
+    asking++;
+    try {
+      await started.promise;
+      if (!main) makeMain(true);
+      await pageReady;
+      const page = main.webContents;
+      if (new URL(page.getURL()).pathname !== '/') return undefined;
+      return await page.executeJavaScript(`window.hareAct(${JSON.stringify(message)})`, true);
+    } finally { asking--; }
+  }
+  /** Starts a new recording, or goes on with a meeting. The page records; its window stays unseen unless it has to ask something. */
+  async function record({ meeting = null, call = null }) {
+    if (live?.recording || shown.mode === 'preparing') return;
+    show({ mode: 'preparing' }); quickUntil = Date.now() + 20000;
+    if (!config.testing && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') open();
+    const began = await Promise.race([inPage({ do: 'record', meeting, app: call }), delay(60000, { problem: 'It took longer than a minute.' }, { ref: false })]);
+    if (began === undefined) { show(IDLE); open(); return; }
+    if (began.problem) throw new Error(began.problem);
+    lastCall = { meeting: began.meeting, call };
+    for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
+    if (shown.mode === 'preparing') throw new Error('No sound arrived.');
+  }
+  /** The apps playing sound now, said again whenever they change, while the hare shows the list. */
+  async function listCalls() {
+    const mine = ++listing; let told = null;
+    try {
+      await started.promise;
+      for (const from = Date.now(); listing === mine && hare && !quitting && Date.now() - from < 90000;) {
+        const reply = await api.request('/api/live/apps'), text = JSON.stringify(reply.apps ?? []);
+        // Nothing yet in the first seconds only means that the list is still being made.
+        if (text !== told && (reply.apps?.length || Date.now() - from > 2500)) { told = text; hare?.send({ calls: reply.apps ?? [] }); }
+        await delay(500);
+      }
+    } finally { if (listing === mine) listing = 0; }
+  }
+  const text = (value, most = 200) => typeof value === 'string' && value && value.length <= most ? value : null;
+  const wishes = {
+    start: wish => record({ call: text(wish.app?.id) && text(wish.app?.name) ? { id: wish.app.id, name: wish.app.name } : null }),
+    resume: wish => record({ meeting: text(wish.meeting), call: lastCall?.meeting === wish.meeting ? lastCall?.call : null }),
+    calls: () => listCalls(),
+    nocalls: () => {},
+    async stop() {
+      if (!live?.recording) return;
+      const { session } = live; show({ ...shown, mode: 'stopping' });
+      await api.request('/api/live/stop', { session }); void poll();
+    },
+    async notes(wish) {
+      waiting = text(wish.meeting); show(hareState(shown, { recording: null }, { waiting })); await started.promise; void poll();
+    },
+    rest() { if (shown.mode === 'stopped') { shown = IDLE; void poll(); } },
+    async transcript(wish) { miniAsked = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
+    async open(wish) {
+      hare?.send({ heard: true }); shown = ['ready', 'problem'].includes(shown.mode) ? IDLE : shown; open();
+      if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
+    },
+    quit: () => { hare?.send({ heard: true }); return requestQuit(); },
+  };
+  async function hearHare(message) {
+    if (message.place) place = message.place;
+    if (message.settings) hareChoices = message.settings;
+    if (quitting || typeof message.do !== 'string' || !Object.hasOwn(wishes, message.do)) return; // a wish said now is said again to the next HearAlong
+    if (message.do !== 'calls') listing = 0;
+    try { await wishes[message.do](message); }
+    catch (error) {
+      log(`Desktop hare, ${message.do}: ${error.message}`);
+      if (!['start', 'resume', 'notes'].includes(message.do) || quitting) return;
+      waiting = null; const problem = { mode: 'problem', note: 'Open HearAlong to go on', brief: true, ...(text(message.meeting) ? { meeting: message.meeting } : {}) };
+      show(problem); setTimeout(() => { if (shown === problem) { show(IDLE); void poll(); } }, 60000).unref();
+    }
+  }
+  /** `sleep`: the engine had nothing left to do, so only the hare stays. Quitting takes the hare along. */
+  async function stop(code = 0, sleep = false) {
     if (quitting) return;
-    quitting = true; clearInterval(timer); tray?.destroy(); tray = null; mini?.hide();
+    quitting = true; clearTimeout(timer); tray?.destroy(); tray = null; mini?.hide();
     if (blocker !== undefined) { powerSaveBlocker.stop(blocker); blocker = undefined; }
-    try { try { await capture?.stop(); } finally { await server?.stop(); } }
+    try { if (!sleep) await hare?.quit(); try { await capture?.stop(); } finally { await server?.stop(); } }
     finally {
       log('Helper quitting.'); finished = true;
       // Destroy after graceful server/page drain: no second beforeunload confirmation.
@@ -176,11 +313,11 @@ function launch() {
     const details = logTail(config).replace(/https?:\/\/127\.0\.0\.1(?::\d+)?\S*/g, 'HearAlong').replace(/\b(?:HearAlong Helper|Helper)\b/g, 'HearAlong');
     await dialog.showMessageBox({ type: 'error', title: 'HearAlong could not run', message,
       detail: `Last lines of launcher.log:\n${details}`, buttons: ['OK'] });
-    await stop(1);
+    await stop(1, true);
   }
   async function requestQuit() {
     if (quitting || askingQuit) return;
-    if (!server) { await stop(); return; } // A port conflict must never contact its listener.
+    if (!server || !loaded) { await stop(); return; } // Nothing has begun yet; and a port conflict must never contact its listener.
     askingQuit = true;
     try {
       // Do not rely on a stale 500 ms snapshot for destructive decisions.
@@ -249,12 +386,24 @@ function launch() {
       return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
     });
     ipcMain.on('hearalong:activate', event => { if (trusted(event)) open(); });
+    ipcMain.on('hearalong:recording-starts', event => { if (trusted(event)) { quickUntil = Date.now() + 10000; void poll(); } });
+    // The hare's two choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
+    ipcMain.handle('hearalong:hare', (event, change) => {
+      if (!trusted(event)) throw new Error('Not allowed');
+      const set = Object.fromEntries(['shown', 'keep'].filter(key => typeof change?.[key] === 'boolean').map(key => [key, change[key]]));
+      if (hare && Object.keys(set).length) { hare.send({ set }); hareChoices = { ...hareChoices, ...set }; }
+      return hare ? { shown: hareChoices?.shown !== false, keep: hareChoices?.keep !== false } : null;
+    });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'HearAlong', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
       { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { label: 'Open HearAlong', click: open }] },
     ]));
-    makeMain(); log('Helper started directly.');
+    // A sleeping hare that opened HearAlong says what for: only a wish to see it shows the window.
+    const early = await HareLine.open(config.hareSocket, app.getVersion()), wish = early?.greeting.wants;
+    makeMain(Boolean(wish) && !opensWindow(wish)); log(wish ? `Opened by the desktop hare: ${wish.do}.` : 'Helper started directly.');
+    if (early) takeHare(early);
+    if (wish) void hearHare(wish);
     await bootServer();
   }).catch(error => { void fail(error.message); });
   async function bootServer(quitOther = false) {
@@ -271,7 +420,7 @@ function launch() {
       startupError = null;
       server = startServer(config, log, (code) => {
         const decision = serverExit(code, quitting);
-        if (decision === 'quit') void stop();
+        if (decision === 'quit') void stop(0, true);
         if (decision === 'error') void fail('The server stopped unexpectedly.');
       });
       const deadline = Date.now() + 60000;
@@ -282,20 +431,23 @@ function launch() {
             if (quitting || failing || !server.alive()) return;
             if (binary && !capture) capture = startCapture(binary, config, server.child.pid, log);
             loaded = true;
-            if (main) await main.loadURL(config.origin);
-            timer = setInterval(() => { void poll(); }, 500); await poll(); return;
+            if (main) await loadPage();
+            started.resolve(); await poll(); void bringHare(); return;
           }
         } catch { /* Wait for owned server, never adopt another server. */ }
-        await delay(500);
+        await delay(100);
       }
       if (!quitting && !failing && server.alive()) await fail('The server did not answer within 60 s.');
     } catch (error) {
       if (error.portConflict || (quitOther && startupError)) {
         startupError = error.portConflict ? error : { ...startupError, message: error.message };
+        // The window says what to do; a wish of the hare is not carried out long after it was made.
+        started.reject(new Error(startupError.message)); startAgain(); if (hidden) open();
       } else await fail(`The server could not start: ${error.message}`);
     } finally { startupBusy = false; sendStartup(); }
   }
   // No renderer debug/test IPC. Playwright can inspect the main process only in development.
   if (config.testing) module.exports.state = () => ({ live, background, quitting, focusCount, loaded, serverPid: server?.child.pid, capturePid: capture?.pid(),
-    miniVisible: mini?.isVisible() || false, frontmost: frontmost(), blocker, tray: Boolean(tray) });
+    miniVisible: mini?.isVisible() || false, frontmost: frontmost(), blocker, tray: Boolean(tray), hare: Boolean(hare), hareChoices, shown, place,
+    main: main ? main.isVisible() ? 'shown' : 'hidden' : null, miniBounds: mini?.getBounds() });
 }

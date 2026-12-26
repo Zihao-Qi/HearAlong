@@ -9,6 +9,8 @@ import Foundation
 final class HareLink {
     var received: ([String: Any]) -> Void = { _ in }
     var changed: (Bool) -> Void = { _ in }
+    /** Tests only: a caller may ask or press something beside HearAlong's own line, without taking it over. */
+    var beside: (([String: Any]) -> [String: Any]?)?
     private(set) var connected = false
     private final class Caller { let fd: Int32; var source: DispatchSourceRead!, buffer = Data(); init(_ fd: Int32) { self.fd = fd } }
     private var listening: DispatchSourceRead?, callers: [Caller] = [], client: Caller?
@@ -53,6 +55,7 @@ final class HareLink {
             let line = Data(caller.buffer[caller.buffer.startIndex..<end]); caller.buffer.removeSubrange(caller.buffer.startIndex...end)
             guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             if client !== caller {
+                if let beside, message["hello"] == nil { if let reply = beside(message) { write(reply, to: caller) }; continue }
                 guard message["hello"] != nil else { drop(caller); return }
                 let before = client; client = caller; if let before { drop(before) }; connected = true; changed(true)
             } else { received(message) }
@@ -62,11 +65,12 @@ final class HareLink {
         caller.source.cancel(); callers.removeAll { $0 === caller }
         if client === caller { client = nil; connected = false; changed(false) }
     }
-    func send(_ message: [String: Any]) {
-        guard let client, var data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys]) else { return }
+    func send(_ message: [String: Any]) { if let client { write(message, to: client) } }
+    private func write(_ message: [String: Any], to caller: Caller) {
+        guard var data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys]) else { return }
         data.append(10)
         // Small and rare: a line that does not fit into the socket's own room means HearAlong no longer reads.
-        let sent = data.withUnsafeBytes { Darwin.write(client.fd, $0.baseAddress, data.count) }
-        if sent != data.count { drop(client) }
+        let sent = data.withUnsafeBytes { Darwin.write(caller.fd, $0.baseAddress, data.count) }
+        if sent != data.count { drop(caller) }
     }
 }

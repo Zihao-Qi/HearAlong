@@ -71,7 +71,7 @@ try {
   app.say({ state: { mode: 'stopping' } }); await app.see('saving', l => has(l, 'Saving'));
   app.say({ state: { mode: 'stopped', seconds: 754, notes: true, meeting: 'm1' } }); await app.see('saved', l => l.pose === 'stopped' && has(l, 'Saved · 12:34', 'Continue', 'Write notes'));
   await wait(520); app.say({ press: 'Continue' }); assert.equal((await app.next(m => m.do === 'resume')).meeting, 'm1'); ok('continue names the meeting'); await wait(520); app.say({ press: 'Write notes' }); assert.equal((await app.next(m => m.do === 'notes')).meeting, 'm1'); ok('write notes names it too');
-  app.say({ state: { mode: 'notes', meeting: 'm1' } }); await app.see('writing notes', l => l.pose === 'notes' && has(l, 'Writing notes')); app.say({ state: { mode: 'ready', meeting: 'm1' } }); await app.see('the page is held up', l => l.pose === 'ready');
+  app.say({ state: { mode: 'notes', note: 'Writing notes…', meeting: 'm1' } }); await app.see('writing notes', l => l.pose === 'notes' && has(l, 'Writing notes')); app.say({ state: { mode: 'ready', meeting: 'm1' } }); await app.see('the page is held up', l => l.pose === 'ready');
   app.close(); await wait(200); assert.ok(!existsSync(launched)); app = await App.open(); await app.see('ready stays when HearAlong closes', l => l.pose === 'ready');
   app.say({ click: true }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'notes', meeting: 'm1' }); await app.see('opened, it sleeps', l => l.pose === 'asleep');
   app.say({ drag: -300 }); await app.next(m => 'settings' in m); const saved = JSON.parse(readFileSync(settings, 'utf8')); assert.equal(saved.right, 380); ok('dragged along the edge, and remembered'); await app.see('a drag is no click', l => !l.box.length);

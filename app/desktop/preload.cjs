@@ -40,5 +40,7 @@ if (process.isMainFrame && location.origin === origin) {
     microphoneStatus: () => ipcRenderer.invoke('hearalong:microphone-status'),
     allowMicrophone: () => ipcRenderer.invoke('hearalong:allow-microphone'),
     openMicrophoneSettings: () => ipcRenderer.invoke('hearalong:microphone-settings'),
+    recordingStarts: () => ipcRenderer.send('hearalong:recording-starts'),
+    hare: change => ipcRenderer.invoke('hearalong:hare', change),
   }));
 }

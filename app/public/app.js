@@ -2291,6 +2291,19 @@ $('mini-by-itself').onchange = guarded(async () => {
   try { mini.byItself = (await send('/api/settings', 'PUT', { miniOpensItself: $('mini-by-itself').checked })).miniOpensItself; }
   finally { mini.saves++; $('mini-by-itself').checked = mini.byItself; }
 });
+/** The desktop hare's own switches, in the installed app: the hare keeps them itself, as it also runs while HearAlong is closed. */
+async function refreshHare(change) {
+  const hare = await window.hearalong?.hare?.(change);
+  if (!hare) return;
+  if ($('hare-shown').closest('label').hidden) {
+    for (const id of ['hare-shown', 'hare-keep']) $(id).closest('label').hidden = false;
+    $('mini-heading').textContent = $('settings').querySelector('.settings-nav button[data-section="mini"]').textContent = 'Desktop hare';
+    $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
+  }
+  $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
+}
+$('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
+$('hare-keep').onchange = guarded(() => refreshHare({ keep: $('hare-keep').checked }));
 $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }
   finally { await loadSettings(); }
@@ -2515,6 +2528,7 @@ function openSettings(name, returnFocus = null) {
   closeSelectionMenu();
   if (returnFocus && !returnFocus.hidden && returnFocus.offsetParent !== null) returnFocus.focus();
   renderSettingsNav();
+  void refreshHare().catch(() => {}); // before its section is looked at: it also names the section
   showSettingsSection(name);
   if (!$('settings').open) $('settings').showModal();
   $('settings').querySelector(`.settings-nav button[data-section="${name}"]`)?.focus();
@@ -3020,8 +3034,9 @@ $('call-tab').onclick = guarded(() => {
   if (!capture) return startRecording(true, null, { fresh });
   return attachTab(capture, pickMeetingTab().then(stream => ({ stream }), error => ({ error })));
 });
-async function startRecording(online, app = null, { fresh = false } = {}) {
+async function startRecording(online, app = null, { fresh = false, projectId = menuProjectId() } = {}) {
   closeStartMenu();
+  window.hearalong?.recordingStarts?.(); // the hare and the mini view hear of it at once
   micTest?.stop();
   let path = fresh ? null : base();
   let owner = meetingId;
@@ -3037,7 +3052,6 @@ async function startRecording(online, app = null, { fresh = false } = {}) {
   };
   try {
     if (fresh) {
-      const projectId = menuProjectId();
       closeMeetingMenu();
       const stamp = new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
       const meeting = await post('/api/meetings', { title: `Meeting ${stamp}`, autoTitle: true, ...(projectId ? { projectId } : {}) });
@@ -3123,6 +3137,28 @@ async function attachApp(session, app) {
   }
   controls(); renderLive(lastSnapshot);
 }
+/**
+ * What the desktop hare asks of this page (desktop/main.cjs calls it, often in a window that is not shown): start a recording or go
+ * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
+ */
+window.hareAct = async ({ do: what, meeting = null, app = null }) => {
+  while (!startupDone) await new Promise(done => setTimeout(done, 50));
+  const known = !meeting || status?.meetings.some(m => m.id === meeting);
+  if (what === 'record') {
+    if (capture || requestingMic) return { meeting: capture?.owner ?? meetingId };
+    if (!known) return { problem: 'The meeting is no longer there.' };
+    try {
+      if (meeting) selectMeeting(meeting);
+      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null });
+      return { meeting: capture?.owner ?? meetingId };
+    } catch (error) { log(error.message, true); return { problem: error.message }; }
+  }
+  if (what !== 'settings') closePanel();
+  if (meeting && known && !capture) selectMeeting(meeting);
+  if (what === 'notes') openPane('notes');
+  if (what === 'settings') openSettings('mini');
+  return {};
+};
 let appCapturePolling = false;
 async function pollAppCapture() {
   if (appCapturePolling) return;

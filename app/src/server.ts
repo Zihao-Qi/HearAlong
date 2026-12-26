@@ -11,6 +11,7 @@ import { lockDataDirectory } from './data-lock.ts';
 import { sessionToken } from './session-token.ts';
 import { CaptureConflict } from './capture-error.ts';
 import { downloadDisposition } from './download.ts';
+import { hareRecording } from './hare-facts.ts';
 import { helperStatus, type HelperWork } from './helper-status.ts';
 import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-log.ts';
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
@@ -29,7 +30,7 @@ import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
 import { LiveDrafts, ownsDisplayInterval, type Draft } from './drafts.ts';
 import { miniPreviewWords, miniLog, midpoint, wordText } from '../public/preview-composition.js';
-import { paragraphCachePrefix } from '../public/live-shared.js';
+import { NOTICES, paragraphCachePrefix } from '../public/live-shared.js';
 import { LiveCapture } from './live.ts';
 import type { EchoOptions } from './echo-audio.ts';
 import { captureDiscontinuities } from './capture-gaps.ts';
@@ -1082,7 +1083,17 @@ export async function startServer(options: {
         if (url.pathname === '/api/live/window' && req.method === 'GET') {
           liveView.helperSeen();
           const now = recordingNow();
-          send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null }); return;
+          // All the shell shows, in one reply: its small window, the hare, and the work that keeps it awake. Like /api/helper/status,
+          // asking neither opens a page nor reserves work. `meeting` asks about one meeting's notes too.
+          const asked = url.searchParams.get('meeting'), active = working();
+          const about = asked && appStore.meetings().some(m => m.id === asked) ? asked : null;
+          const written = about && !notesJobs.busy(about) ? await notesJobs.status(about) : null;
+          send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null,
+            recording: now ? { since: clock() - (liveView.clockMs() ?? now.clockMs), stopping: liveView.stopping(),
+              ...hareRecording(clock(), now.sources.map(s => ({ ...s, soundAt: capture.soundAt(s.source) })), liveView.callEnded(now.sources), liveView.notices(now.sources).includes(NOTICES.savingBehind)) } : null,
+            writing: notesJobs.writing(), canWriteNotes: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off'),
+            meeting: about ? { id: about, coming: stillComing(about), notes: !written ? 'running' : written.job ? 'failed' : written.notes ? 'written' : null } : null,
+            work: helperStatus(pageOpen(), active, active ? helperWork() : undefined) }); return;
         }
         if (url.pathname.startsWith('/api/live/') && req.method === 'POST') {
           const value = await json(req);

@@ -71,6 +71,10 @@ export class LiveView {
     this.pending.delete(source);
     if (source.startsWith('tab:') && !stopping && !this.session.stop && this.session.sources.has(source)) this.session.tabEnded = true;
   }
+  /** The call's own sound ended while the recording goes on. */
+  callEnded(live: { source: string }[]): boolean {
+    return (Boolean(this.appNotice) || this.session.tabEnded) && !live.some(s => this.session.sources.has(s.source) && !s.source.startsWith('mic:'));
+  }
   /** Problems with the recording now, most urgent first (`live` as LiveCapture.liveSources). */
   notices(live: { source: string; quiet: boolean; late?: boolean }[]): Notice[] {
     const notices: Notice[] = [];

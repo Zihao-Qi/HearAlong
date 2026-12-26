@@ -797,6 +797,8 @@ export class NotesJobs {
   get enabled() { return Boolean(this.options.runner); }
   /** A job is claimed synchronously and released after publication, so this covers preparation too (moves, §8.2). */
   busy(meetingId: string) { return this.running.has(meetingId); }
+  /** The meeting whose notes are being written now, if any (the first, when several are). */
+  writing(): string | null { return this.running.keys().next().value ?? null; }
   file(meetingId: string) { return new NotesFile(join(this.options.directory, 'notes', `${meetingId}.json`)); }
   /** Saved citations stay inspectable, but new AI calls must not receive their now-hidden echo lines. */
   async forPrompt(meetingId: string): Promise<NotesRecord | null> {

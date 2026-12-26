@@ -152,6 +152,13 @@ test('/api/live: the recording, its clock, Stop through frame replies, the windo
     let window = await (await request('/api/live/window')).json();
     assert.equal(window.show, false);
     assert.equal(window.session, live.session);
+    // The same reply carries what the desktop hare shows, and the work that goes on.
+    assert.ok(Math.abs(window.recording.since - clockStart) < 5, 'the recording\'s time 0 on the wall clock');
+    assert.deepEqual({ ...window.recording, since: 0 }, { since: 0, stopping: false, talking: false, quiet: false, note: null }, 'silence so far, not yet a minute of it');
+    assert.equal(window.writing, null); assert.equal(window.canWriteNotes, false, 'no AI here'); assert.equal(window.meeting, null);
+    assert.deepEqual(Object.keys(window.work).sort(), ['kind', 'label', 'pageOpen', 'title', 'working']);
+    const about = async (id: string) => (await (await request(`/api/live/window?meeting=${id}`)).json()).meeting;
+    assert.deepEqual(await about(meeting.id), { id: meeting.id, coming: true, notes: null }); assert.equal(await about(randomUUID()), null, 'a meeting that is gone');
     assert.equal((await (await request(`/api/meetings/${meeting.id}/segments`)).json()).mini.native, true, 'the helper is there');
     const settings = await (await request('/api/settings')).json();
     assert.equal(settings.miniOpensItself, false, 'off by default');
@@ -174,6 +181,7 @@ test('/api/live: the recording, its clock, Stop through frame replies, the windo
     assert.equal((await (await post('/api/live/stop', { session: live.session + 1 })).json()).stopping, false);
     assert.equal((await (await post('/api/live/stop', { session: live.session })).json()).stopping, true);
     assert.equal((await (await request('/api/live')).json()).recording.stopping, true);
+    assert.equal((await (await request('/api/live/window')).json()).recording.stopping, true);
     assert.equal((await (await frame(3)).json()).stop, true);
     assert.deepEqual((await (await request(`/api/meetings/${meeting.id}/segments`)).json()).stopSources, [source]);
     assert.equal((await post(`/api/meetings/${meeting.id}/pcm/end`, { source, lastSequence: 3, stopping: true })).status, 200);

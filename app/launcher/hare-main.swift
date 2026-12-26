@@ -49,7 +49,7 @@ private final class HareTouch: NSView {
 
 final class Hare: NSObject, NSApplicationDelegate {
     /** What HearAlong says. `idle` is also what a closed HearAlong means. */
-    private struct Told: Equatable { var mode = "idle", since = Date(), note: String?, talking = false, quiet = false, seconds = 0, notes = false, meeting: String? }
+    private struct Told: Equatable { var mode = "idle", since = Date(), note: String?, talking = false, quiet = false, seconds = 0, notes = false, calm = false, meeting: String? }
     private struct Settings: Codable, Equatable {
         var shown = true, keep = true, right: CGFloat = 80, screen: String?, online = false
         init() {}
@@ -64,7 +64,9 @@ final class Hare: NSObject, NSApplicationDelegate {
     let link = HareLink()
     private let options: [String: String], file: URL, testing = ProcessInfo.processInfo.environment["HEARALONG_HARE_TEST"] == "1"
     private var settings = Settings(), told = Told(), calls: [HareBox.Call]?, wants: [String: Any]?
-    private var view = View.main, over = false, auto = false, turn = 0, pointerIn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity
+    /** The list of calls is asked for only while it shows. */
+    private var view = View.main { didSet { if oldValue == .calls && view != .calls { calls = nil; link.send(["do": "nocalls"]) } } }
+    private var over = false, auto = false, turn = 0, pointerIn = 0, held: (x: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = false, opened = 0
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
     private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
@@ -76,6 +78,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         link.received = { [weak self] in self?.hear($0) }
         link.changed = { [weak self] in self?.lineChanged($0) }
         box.act = { [weak self] in self?.act($0) }
+        if testing { link.beside = { [weak self] m in guard let self else { return nil }; self.test(m); self.render(); return m["look"] == nil ? nil : self.look() } }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let content = NSView(frame: NSRect(origin: .zero, size: HareView.size)); content.addSubview(drawing); content.addSubview(touch)
@@ -97,7 +100,8 @@ final class Hare: NSObject, NSApplicationDelegate {
         switch told.mode {
         case "rec": return told.quiet ? "nosound" : told.talking ? "talking" : "quiet"
         case "stopping", "stopped": return "stopped"
-        case "notes", "ready": return told.mode
+        case "notes", "work": return "notes"
+        case "ready": return "ready"
         case "preparing", "problem": return turn % 2 == 0 ? "perk" : "peek"
         default: return over || auto || wants != nil ? (turn % 2 == 0 ? "perk" : "peek") : "asleep"
         }
@@ -109,7 +113,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         case "rec": return .recording(since: told.since, note: told.note)
         case "stopping": return .stopping
         case "stopped": return .saved(seconds: told.seconds, notes: told.notes)
-        case "notes": return .writing
+        case "notes", "work": return .working(told.note ?? "Writing notes…")
         case "ready": return .ready
         case "problem": return .problem(told.note ?? "HearAlong needs you")
         default:
@@ -121,7 +125,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         switch told.mode {
         case "rec": return "Recording. Show the transcript"
         case "stopping", "stopped": return "Recording saved"
-        case "notes": return "Writing notes"
+        case "notes", "work": return told.note ?? "Writing notes"
         case "ready": return "Notes are ready. Open them"
         case "preparing": return "Getting ready"
         default: return "The hare is asleep. Start a recording"
@@ -173,7 +177,8 @@ final class Hare: NSObject, NSApplicationDelegate {
         if inside { cancel("leave"); if !over && held == nil { after("enter", 0.24) { [weak self] in guard let self else { return }; self.over = true; self.turn += 1; self.render() } } }
         else if pointerIn == 0 { cancel("enter"); after("leave", 0.26) { [weak self] in guard let self else { return }; self.over = false; self.leaveView(); self.render() } }
     }
-    private func leaveView() { if view != .main && wants == nil { view = .main } }
+    /** The pointer has left: a box opened by a click closes with it, but the list of calls stays while the user starts the call's sound. */
+    private func leaveView() { if view == .calls && auto { return }; if wants == nil { view = .main; if told.mode == "idle" { auto = false } } }
     fileprivate func grab(_ x: CGFloat) { held = (x, settings.right, x, false) }
     fileprivate func move(_ x: CGFloat) {
         guard var h = held else { return }
@@ -190,7 +195,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         switch told.mode {
         case "rec": transcript.toggle(); over = false; auto = false; link.send(["do": "transcript", "open": transcript])
         case "ready": act(.openNotes)
-        default: let open = over || auto; over = false; auto = !open; if auto { turn += 1 }; leaveView()
+        default: let open = over || auto; over = false; auto = !open; if auto { turn += 1 } else { view = .main }
         }
         render()
     }
@@ -200,9 +205,9 @@ final class Hare: NSObject, NSApplicationDelegate {
         switch a {
         case .pickSource: view = .sources
         case .source(let online): settings.online = online; save(); view = .main
-        case .back: view = .main; wants = nil; calls = nil
-        case .start: guard fresh() else { return }; if settings.online { view = .calls; calls = nil; auto = true; ask(["do": "calls"]) } else { auto = true; ask(["do": "start"]) }
-        case .call(let id): guard fresh() else { return }; view = .main; auto = true; ask(["do": "start", "call": id])
+        case .back: view = .main; wants = nil; cancel("auto")
+        case .start: guard fresh() else { return }; if settings.online { view = .calls; auto = true; ask(["do": "calls"]); after("auto", 90) { [weak self] in guard let self else { return }; self.auto = false; self.view = .main; self.wants = nil; self.render() } } else { auto = true; ask(["do": "start"]) }
+        case .call(let id): guard fresh() else { return }; let name = calls?.first { $0.id == id }?.name ?? ""; view = .main; auto = true; ask(["do": "start", "app": ["id": id, "name": name]])
         case .stop: guard fresh() else { return }; link.send(["do": "stop"])
         case .resume: guard fresh() else { return }; ask(["do": "resume", "meeting": told.meeting ?? ""])
         case .writeNotes: guard fresh() else { return }; ask(["do": "notes", "meeting": told.meeting ?? ""])
@@ -216,11 +221,12 @@ final class Hare: NSObject, NSApplicationDelegate {
     // MARK: HearAlong
     /** Says it now, or opens HearAlong first and says it then. Quietly: nothing to wait for in the box. */
     private func ask(_ message: [String: Any], quietly: Bool = false) {
-        if link.connected { link.send(message); return }
-        wants = message; if quietly { over = false; auto = false }
-        launch(); after("launch", 20) { [weak self] in guard let self, self.wants != nil else { return }; self.wants = nil; self.view = .main; self.told = Told(); self.told.mode = "problem"; self.told.note = "Open HearAlong to go on"; self.auto = true; self.render() }
+        wants = message; opened = 0; if quietly { over = false; auto = false }
+        if link.connected { link.send(message) } else { launch() }
+        after("launch", 20) { [weak self] in guard let self, self.wants != nil else { return }; self.wants = nil; self.view = .main; self.told = Told(); self.told.mode = "problem"; self.told.note = "Open HearAlong to go on"; self.auto = true; self.render() }
     }
     private func launch() {
+        opened += 1
         if let path = options["--app"] {
             // Through the system, not as a child: HearAlong stays the owner of its microphone permission.
             let c = NSWorkspace.OpenConfiguration(); c.activates = false; c.addsToRecentItems = false
@@ -232,10 +238,12 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func lineChanged(_ connected: Bool) {
         if connected {
             cancel("launch", "alone")
-            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? NSNull()]); tellPlace()
+            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? NSNull(), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace()
         } else {
             // HearAlong has closed. Notes that are ready stay to be opened; everything else is over.
-            transcript = false; if told.mode != "ready" { let waiting = wants != nil; if !waiting { settle() } }
+            transcript = false; if told.mode != "ready" && wants == nil { settle() }
+            // A wish said while HearAlong was closing: once it is gone, it is opened again, once.
+            if wants != nil && opened == 0 { after("again", 0.7) { [weak self] in guard let self, self.wants != nil, !self.link.connected else { return }; self.launch() } }
             after("alone", 1) { [weak self] in self?.leaveIfUnwanted() }
         }
         render()
@@ -243,6 +251,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func leaveIfUnwanted() { if !link.connected && wants == nil && idle && !settings.keep { NSApp.terminate(nil) } }
     private func hear(_ m: [String: Any]) {
         if m["quit"] as? Bool == true { NSApp.terminate(nil); return }
+        if m["heard"] as? Bool == true { wants = nil; cancel("launch") }
         if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; save() }
         if let list = m["calls"] as? [[String: Any]] { calls = list.compactMap { c in (c["id"] as? String).flatMap { id in (c["name"] as? String).map { HareBox.Call(id: id, name: $0) } } }; if wants?["do"] as? String == "calls" { wants = nil } }
         if let open = m["transcript"] as? Bool { transcript = open }
@@ -254,15 +263,19 @@ final class Hare: NSObject, NSApplicationDelegate {
         let was = told; var now = Told(); now.mode = mode
         now.since = (s["since"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? was.since
         now.note = s["note"] as? String; now.talking = s["talking"] as? Bool ?? false; now.quiet = s["quiet"] as? Bool ?? false
-        now.seconds = s["seconds"] as? Int ?? 0; now.notes = s["notes"] as? Bool ?? false; now.meeting = s["meeting"] as? String
+        now.calm = s["calm"] as? Bool ?? false; now.seconds = s["seconds"] as? Int ?? 0; now.notes = s["notes"] as? Bool ?? false; now.meeting = s["meeting"] as? String
         if mode == "idle", let asked = wants?["do"] as? String, asked != "calls" { return } // it has heard the wish and is on its way
-        if mode != "idle" { wants = nil; view = .main }
+        if mode != "idle" { wants = nil; view = .main; cancel("launch") }
+        if was.mode != "rec" { warned = false }
         told = now
         guard was.mode != mode || was.quiet != now.quiet else { return }
         cancel("auto", "rest")
         switch mode {
-        case "rec": if was.mode != "rec" || now.quiet { auto = true; after("auto", now.quiet ? 12 : 2.6) { [weak self] in self?.auto = false; self?.render() } } else { auto = false }
-        case "notes": auto = true; after("auto", 1.6) { [weak self] in self?.auto = false; self?.render() }
+        case "rec":
+            // Its box opens by itself when the recording begins, and once per recording when it is quiet.
+            let warn = now.quiet && !warned; if now.quiet { warned = true }
+            auto = !now.calm && (was.mode != "rec" || warn); if auto { after("auto", warn ? 12 : 2.6) { [weak self] in self?.auto = false; self?.render() } }
+        case "notes": auto = !now.calm; after("auto", 1.6) { [weak self] in self?.auto = false; self?.render() }
         case "stopped": auto = true; rest()
         case "preparing", "stopping", "problem": auto = true
         default: auto = false
@@ -314,10 +327,11 @@ final class Hare: NSObject, NSApplicationDelegate {
         if let by = m["drag"] as? Double { grab(0); for i in 1...8 { move(CGFloat(by) * CGFloat(i) / 8) }; release() }
         if let title = m["press"] as? String { (box.subviews.compactMap { $0 as? HareButton }.first { $0.title == title })?.performClick(nil) }
         if m["menu"] as? String == "Hide the hare" { show(false) } else if let t = m["menu"] as? String { menu().items.first { $0.title == t }.map { ($0 as? HareMenuItem)?.run() } }
-        if m["look"] as? Bool == true {
-            let words = boxPanel.isVisible ? box.subviews.compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue } : []
-            link.send(["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "tray": tray != nil]])
-        }
+        if m["look"] as? Bool == true { link.send(look()) }
+    }
+    private func look() -> [String: Any] {
+        let words = boxPanel.isVisible ? box.subviews.compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue } : []
+        return ["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "tray": tray != nil, "connected": link.connected]]
     }
 }
 private final class HareMenuItem: NSMenuItem { var act: () -> Void = {}; @objc func run() { act() } }

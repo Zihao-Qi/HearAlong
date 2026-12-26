@@ -277,6 +277,8 @@ export class LiveCapture {
       clockMs: Math.max(...live.map(([, s]) => s.endMs + now - s.lastFrameAt)),
     };
   }
+  /** When a source last had sound above its level; null before the first. */
+  soundAt(source: string): number | null { return this.sources.get(source)?.lastSoundAt ?? null; }
   /** Seconds of audio saved but not yet in a window, per meeting (coverage and end detection). */
   heldSeconds(meetingId: string): number {
     return this.store.heldFrames(meetingId).reduce((sum, f) => sum + f.samples / FRAME_RATE, 0);

@@ -162,7 +162,7 @@ test('loopback app capture: endpoints, PCM, Them labels, notices, Stop and end p
     const capture = await (await request('/api/live/capture')).json();
     assert.equal(capture.appList, true); assert.equal(capture.appCapture.source, remote);
     const window = await (await request('/api/live/window')).json();
-    assert.deepEqual(Object.keys(window).sort(), ['meetingId', 'session', 'show']);
+    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'session', 'show', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
     assert.equal((await pcm(`tab:${randomUUID()}`, 0)).status, 409);
     assert.equal((await pcm(remote, 0)).status, 201);
     const live = (await (await request('/api/live')).json()).recording;
