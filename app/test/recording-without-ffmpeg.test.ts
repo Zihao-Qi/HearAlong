@@ -92,8 +92,14 @@ test('setup open button and Speech badge ignore the optional missing FFmpeg row'
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   // Evaluate the production badge expression; no browser or page initialization.
   const badge = app.slice(app.indexOf('  const speechReady ='), app.indexOf('  // Nothing to show when all is well:'));
-  for (const [speech, expected] of [[{ state: 'ready' }, ''], [{ state: 'missing' }, 'Speech off'], [{ state: 'ready', pending: {} }, 'Speech off']] as const) {
-    const result = runInNewContext(`${badge}\nword`, { speech, failed: 0, capture: null, status: { config: { available: true }, capabilities: { cloudModels: false } }, setupSnapshot: { rows: [{ id: 'ffmpeg', state: 'missing' }] } });
+  // While the speech model downloads, the bar says how far it is instead of "Speech off".
+  const downloading = { state: 'downloading', percent: 44 };
+  for (const [speech, expected, speechDownload = null, progress = ''] of [[{ state: 'ready' }, ''], [{ state: 'missing' }, 'Speech off'], [{ state: 'ready', pending: {} }, 'Speech off'],
+    [{ state: 'downloading' }, '', downloading, 'Speech model: 44%'], [{ state: 'paused' }, '', { state: 'paused' }, 'Speech model: paused'], [{ state: 'ready' }, '', downloading, '']] as const) {
+    const nodes: Record<string, { hidden?: boolean; textContent?: string }> = {};
+    const $ = (id: string) => nodes[id] ??= {};
+    const result = runInNewContext(`${badge}\nword`, { $, document: { activeElement: null }, speech, failed: 0, capture: null, status: { config: { available: true }, capabilities: { cloudModels: false }, speechDownload }, setupSnapshot: { rows: [{ id: 'ffmpeg', state: 'missing' }] } });
     assert.equal(result, expected);
+    assert.deepEqual([$('open-speech').textContent, $('speech-progress').hidden], [progress, !progress]);
   }
 });

@@ -38,8 +38,11 @@ try {
     const compact = width < 900, tab = (name: string) => page.locator(`#${compact ? 'ctab' : 'tab'}-${name}`);
     const context = await browser.newContext({ viewport: { width, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
     const page: Page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    let letGo = () => {}; // lets a reply held below through; also when a step fails, or closing the page would wait for it
     page.on('pageerror', error => errors.push(`${width}: ${error.message}`));
-    page.on('response', response => { if (response.status() >= 400) errors.push(`${width}: ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname}`); });
+    const gone = new Set<string>(); // deleted in "another window": this page asks about them until its next status
+    page.on('response', response => { if (response.status() >= 400 && !(response.status() === 404 && gone.has(new URL(response.url()).pathname.split('/')[3]))) errors.push(`${width}: ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname}`); });
     const shot = async (name: string) => { const path = join(out, `${width}-${name}.png`); await page.screenshot({ path }); screenshots.push(path); };
     const text = async (selector: string) => (await page.locator(selector).innerText()).replace(/\s+/g, ' ').trim();
     const target = async (selector: string) => { const box = await page.locator(selector).boundingBox(); assert.ok(box && box.height >= 44, `${selector} is a 44 px target (${box?.height})`); };
@@ -154,6 +157,9 @@ try {
       await page.waitForFunction(() => document.querySelectorAll('#transcript .para').length === 11);
       assert.equal(await tab(compact ? 'board' : 'notes').getAttribute('aria-selected'), 'true');
       assert.equal(await text('#after-meeting'), 'Try it · all done ›');
+      await tab('board').click();
+      await page.locator('#actions-list .action-card').nth(1).waitFor();
+      assert.equal(await page.locator('#actions-list .action-card').count(), 2, 'both answers are still there');
 
       // 10. Settings: this Mac's sections only, with the way back to the sample. The top bar's link opens it.
       await page.locator('#open-speech').click();
@@ -207,8 +213,77 @@ try {
       assert.equal(app.store.meetings().some(m => m.id === SAMPLE_ID), false);
       await fits('own meeting');
       await shot('13-own');
-    } catch (error) { await shot('failed').catch(() => {}); throw error; }
-    finally { await context.close(); await app.close(); await rm(directory, { recursive: true, force: true }); }
+
+      // 13. What can happen in between. A reply that comes late never takes the user away from where they went meanwhile.
+      const title = (name: string) => page.waitForFunction(t => document.getElementById('meeting-title')?.textContent === t, name);
+      const pick = async (name: string) => { await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: name }).click(); await title(name); };
+      const call = (path: string, method: string, body = {}) => fetch(`${app.url}${path}`, { method, headers: { Cookie: cookie, Origin: app.url, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+      const listed = (count: number) => page.waitForFunction(n => document.querySelectorAll('#meeting-list button').length === n, count, { timeout: 15_000 });
+      const second = await call('/api/meetings', 'POST', { title: 'Second meeting' }) as { id: string };
+      await listed(3);
+      await page.route('**/api/sample', async route => { await new Promise<void>(done => { letGo = done; }); await route.continue(); });
+      const held = () => page.waitForRequest('**/api/sample'), answered = () => page.waitForResponse('**/api/sample');
+      await pick('Launch check-in');
+      await page.locator('#meeting-button').click();
+      let [asked, reply] = [held(), answered()];
+      await page.locator('#remove-sample').click();
+      await asked; await pick('Own meeting'); letGo(); await reply; await listed(2);
+      assert.equal(await text('#meeting-title'), 'Own meeting', 'removed while another meeting was opened: that one stays');
+      await page.locator('#open-system').click();
+      await page.locator('.settings-nav [data-section="setup"]').click();
+      [asked, reply] = [held(), answered()];
+      await page.locator('.settings #see-sample').click();
+      await asked; await page.keyboard.press('Escape'); await pick('Second meeting'); letGo(); await reply; await listed(3);
+      assert.equal(await text('#meeting-title'), 'Second meeting', 'opened while another meeting was opened: that one stays');
+      await page.unroute('**/api/sample');
+
+      // By keyboard, each "Show me" leaves the focus on what it leads to.
+      await pick('Launch check-in');
+      const focused = () => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.action ?? document.activeElement?.id);
+      await page.locator('#after-meeting').getByRole('button', { name: 'Show me: Click a note' }).press('Enter');
+      await page.locator('#transcript .cited').waitFor();
+      if (compact) { assert.equal(await focused(), 'ctab-live'); await tab('board').click(); }
+      await page.locator('#after-meeting').getByRole('button', { name: 'Show me: Select words' }).press('Enter');
+      await page.waitForFunction(() => (document.activeElement as HTMLElement)?.dataset.action === 'explain');
+      await page.waitForTimeout(300); // the selection's own timer: the menu stays
+      await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
+      await page.locator('#actions-list .answer').waitFor();
+      assert.equal(await focused(), compact ? 'ctab-board' : 'tab-board');
+      assert.match(await text('#after-meeting'), /done .+ done$/);
+
+      // Removed in another window: this one goes on to a meeting, and the sample opened again is as new.
+      await page.evaluate(() => localStorage.setItem('sample-tried', '{}'));
+      gone.add(SAMPLE_ID);
+      await call('/api/sample', 'DELETE');
+      await title('Second meeting');
+      await call('/api/sample', 'POST'); await listed(3); await pick('Launch check-in');
+      assert.match(await text('#after-meeting'), /^TRY IT A made-up .+ Show me .+ Show me$/);
+
+      // A pane left folded: the sample opens with it on screen, also after a reload, and it is folded again after it.
+      if (!compact) {
+        await pick('Second meeting');
+        const divider = (await page.locator('#divider').boundingBox())!;
+        await page.mouse.click(divider.x + divider.width / 2, divider.y + divider.height / 2);
+        await page.locator('#board-pane').waitFor({ state: 'hidden' });
+        await pick('Launch check-in');
+        assert.equal(await page.locator('#after-meeting').isVisible(), true);
+        await page.reload(); await title('Launch check-in');
+        await page.locator('#after-meeting').waitFor();
+        await pick('Second meeting');
+        assert.equal(await page.locator('#board-pane').isVisible(), false);
+      } else await pick('Second meeting');
+
+      // The own meetings deleted in another window while Settings shows one's Export: the sample has no such section.
+      await page.locator('#open-system').click();
+      await page.locator('.settings-nav [data-section="export"]').click();
+      const own1 = app.store.meetings().find(m => m.title === 'Own meeting')!;
+      for (const id of [own1.id, second.id]) { gone.add(id); await call(`/api/meetings/${id}`, 'DELETE'); }
+      await title('Launch check-in');
+      assert.deepEqual(await page.locator('.settings-nav button[aria-current="page"]').evaluateAll(all => all.map(b => [b.textContent, (b as HTMLElement).tabIndex, document.activeElement === b])), [['Setup', 0, !compact]]);
+      // Compact: Settings covers the tabs, so showing the sample's tab closed it, and the focus is back on its button.
+      assert.deepEqual(await page.evaluate(() => [(document.getElementById('settings') as HTMLDialogElement).open, document.activeElement?.id]), compact ? [false, 'open-system'] : [true, '']);
+    } catch (error) { letGo(); await shot('failed').catch(() => {}); throw error; }
+    finally { letGo(); await context.close(); await app.close(); await rm(directory, { recursive: true, force: true }); }
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, screenshots: screenshots.length }));

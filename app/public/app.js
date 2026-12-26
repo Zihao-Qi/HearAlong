@@ -25,6 +25,9 @@ const savedTabs = () => sampleShown() ? { right: 'notes', compact: 'board' } : {
   right: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board',
   compact: ['board', 'notes', 'plans', 'project'].includes(store.get('compact-tab')) ? store.get('compact-tab') : 'live',
 };
+/** Whether the wide layout's right pane was left folded. The sample opens with it on screen (a folded pane would hide what it is about). */
+const savedFold = () => !sampleShown() && store.get('pane-folded') === '1';
+const saveFold = folded => { if (!sampleShown()) store.set('pane-folded', folded ? '1' : '0'); };
 let status;
 let detail;
 let deletingMeeting = null; // the meeting "Delete meeting" is deleting right now
@@ -213,7 +216,7 @@ const materialsHint = () => typeof layoutView !== 'undefined' && layoutView.comp
   ? 'This needs your project files: use Add materials in the meeting menu, top left.'
   : 'This needs your project files: use Add materials next to the meeting name.';
 for (const button of $('selection-menu').querySelectorAll('.selection-actions button')) {
-  button.onclick = guarded(async () => {
+  button.onclick = guarded(async event => {
     const action = button.dataset.action;
     if (!menuSelection) return;
     if (MATERIAL_ACTIONS.has(action) && !actionsView.materials && !sampleShown()) {
@@ -223,10 +226,15 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
     }
     if (action === 'lookUp' && actionsView.web !== true) return;
     if (action === 'other') { $('selection-other').hidden = false; $('selection-prompt').focus(); return; }
-    const owner = meetingId;
+    const generation = selectionGeneration;
     await startAction(action, menuSelection);
-    if (meetingId !== owner) return;
-    if (sampleShown()) { sampleTried('words'); openPane('board'); $('board-panel').scrollTop = 0; } // here the answer is the point
+    if (generation !== selectionGeneration) return; // another meeting is shown by now
+    if (sampleShown()) { // here the answer is the point
+      sampleTried('words');
+      openPane('board');
+      $('board-panel').scrollTop = 0;
+      if (event.detail === 0) $(layoutView.compact ? 'ctab-board' : 'tab-board').focus(); // by keyboard: the menu it was in is gone
+    }
     else if (layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
   });
 }
@@ -735,7 +743,7 @@ const BOARD_DEFAULT = 400, BOARD_MIN = 380, TRANSCRIPT_MIN = 480, DIVIDER = 8, C
 const FOLD_BELOW = 200, DRAG_SLOP = 4, GRIP_HALF = 22;
 const layoutView = {
   boardWidth: Number(store.get('board-width')) || BOARD_DEFAULT,
-  folded: store.get('pane-folded') === '1', // wide layout only: the right pane is folded to a bar at the edge
+  folded: savedFold(), // wide layout only: the right pane is folded to a bar at the edge
   compact: false,
   tab: savedTabs().compact,
   scroll: { board: 0, notes: 0, plans: 0, project: 0 },
@@ -757,7 +765,7 @@ function openPane(tab, jumping = false) {
 /** Fold or open the right pane (wide layout). The width is kept, so opening restores it. */
 let foldScrollPending = false; // a restore waits for the next frame: the pane's scrollTop still reads 0 until then
 function setFolded(folded, save = true, tab = notesView.tab, restore = true) {
-  if (save) store.set('pane-folded', folded ? '1' : '0');
+  if (save) saveFold(folded);
   if (folded === layoutView.folded) return;
   closeSelectionMenu(); // it is placed for the old transcript width
   if (folded) {
@@ -886,6 +894,7 @@ function showCompactTab(tab, jumping = false) {
   const leavingFocus = active && (
     (tab === 'live' && $('board-pane').contains?.(active))
     || (tab !== 'live' && $('transcript-pane').contains?.(active))
+    || $('compact-tabs').contains?.(active) // on the tab that is left
   );
   saveScroll();
   layoutView.tab = tab;
@@ -951,8 +960,8 @@ function setBoardWidth(width, save = true) {
       return;
     }
     if (!moved) { if (wasFolded) setFolded(false); else if (grip) setFolded(true); return; }
-    if (layoutView.folded) { layoutView.boardWidth = restore; store.set('pane-folded', '1'); return; } // opens at the earlier width
-    if (wasFolded) store.set('pane-folded', '0');
+    if (layoutView.folded) { layoutView.boardWidth = restore; saveFold(true); return; } // opens at the earlier width
+    if (wasFolded) saveFold(false);
     store.set('board-width', String(layoutView.boardWidth));
   };
   divider.addEventListener('pointerup', end);
@@ -1466,9 +1475,11 @@ async function startAction(action, selection, prompt, cardId) {
   const { job, merged } = await post(`/api/meetings/${selection.owner}/actions`, { action, selection: { text: selection.text, segmentIds: selection.segmentIds }, prompt, cardId });
   // A slow answer must not close the menu or clear a selection made since (possibly in another meeting).
   if (generation === selectionGeneration && menuSelection === selection) { closeSelectionMenu(); window.getSelection()?.removeAllRanges(); }
-  if (job.readyMade) actionsView.expanded.clear(); // it is on top, open; the earlier answers fold
-  else log(merged ? `${ACTION_LABELS[action]} is already running for this selection.` : `${ACTION_LABELS[action]} started.`);
-  if (generation === selectionGeneration) await refreshActions();
+  if (!job.readyMade) log(merged ? `${ACTION_LABELS[action]} is already running for this selection.` : `${ACTION_LABELS[action]} started.`);
+  if (generation === selectionGeneration) {
+    if (job.readyMade) actionsView.expanded.clear(); // it is on top, open; the earlier answers fold
+    await refreshActions();
+  }
   return job;
 }
 /** The newest card and any running or queued card are open unless the user collapsed them; older answers start collapsed. */
@@ -2521,7 +2532,7 @@ $('settings').querySelector('.settings-nav').addEventListener('keydown', event =
 });
 $('open-meeting').onclick = () => openSettings('materials');
 $('meeting-materials').onclick = () => openSettings('materials', $('meeting-button'));
-$('open-speech').onclick = () => openSettings('setup');
+$('open-speech').onclick = () => openSettings('setup', $('open-speech'));
 // With a warning on the dot, the cog opens where the problem is.
 $('open-system').onclick = () => openSettings($('status-dot').classList.contains('error') ? 'setup' : $('status-dot').classList.contains('warn') ? 'speech' : 'microphone');
 $('close-settings').onclick = () => $('settings').close();
@@ -2531,6 +2542,7 @@ $('settings').addEventListener('close', () => {
   const target = settingsReturnFocus;
   settingsReturnFocus = null;
   if (target && !target.hidden && target.offsetParent !== null) target.focus();
+  else if (target === $('open-speech')) $('open-system').focus(); // its download finished meanwhile
 });
 // A click on the dimmed backdrop closes it too.
 $('settings').addEventListener('click', event => { if (event.target === $('settings')) $('settings').close(); });
@@ -2552,6 +2564,7 @@ function renderStatusDot() {
   const speechReady = speech ? speech.state === 'ready' && !speech.pending : status.config.available;
   const download = speechReady ? null : status.speechDownload;
   const progress = download && `Speech model: ${download.state === 'downloading' ? `${download.percent}%` : download.state}`;
+  if (!progress && document.activeElement === $('open-speech')) $('open-system').focus(); // the download is done: its link goes
   $('speech-progress').hidden = !progress;
   $('open-speech').textContent = progress ?? '';
   const [kind, word, label] = progress ? ['ok', '', progress]
@@ -3644,7 +3657,7 @@ function renderChecklist() {
   if (sampleShown()) {
     checklistView.signature = null; // the box is the sample's now: the next meeting's list is drawn anew
     box.hidden = false;
-    renderTryIt(box, sampleState, { run: step => void guarded(step === 'note' ? showNoteStep : showWordsStep)(), fold: folded => sampleTried('folded', folded) });
+    renderTryIt(box, sampleState, { run: (step, byKeyboard) => void guarded(() => step === 'note' ? showNoteStep() : showWordsStep(byKeyboard))(), fold: folded => sampleTried('folded', folded) });
     return;
   }
   delete box.dataset.signature;
@@ -3702,8 +3715,10 @@ function renderChecklist() {
 
 const emptySampleButton = el('button', 'See a sample meeting', 'button');
 emptySampleButton.type = 'button';
-/** What the user has tried in it ("note", "words"), and whether the card is folded. */
-let sampleState = (() => { try { return { ...JSON.parse(store.get('sample-tried') ?? '{}') }; } catch { return {}; } })();
+/** What the user has tried in it ("note", "words"), and whether the card is folded: read each time the sample is shown, since
+ * removing it (here or in another window) clears it. */
+const readTried = () => { try { return { ...JSON.parse(store.get('sample-tried') ?? '{}') }; } catch { return {}; } };
+let sampleState = readTried();
 function sampleTried(key, value = true) {
   if (!sampleShown() || Boolean(sampleState[key]) === value) return;
   sampleState = { ...sampleState, [key]: value };
@@ -3713,50 +3728,76 @@ function sampleTried(key, value = true) {
 /** The controls that only a meeting of the user's own has, and the one that only the sample has. */
 function syncSample() {
   const sample = sampleShown();
+  if (sample) sampleState = readTried();
   for (const id of ['rename-meeting', 'move-meeting', 'delete-meeting', 'open-meeting', 'rewrite-notes', 'notes-about']) $(id).hidden = sample;
   $('remove-sample').hidden = !sample;
   $('meeting-button').title = sample ? 'Meetings' : 'Meetings · double-click to rename';
   $('after-meeting').setAttribute('aria-label', sample ? 'Try it' : 'After the meeting');
   renderSettingsNav();
+  // The last own meeting was deleted in another window while Settings showed a section about it here.
+  if (sample && $('settings').open && $('settings').querySelector('.settings-nav [aria-current="page"]')?.hidden) {
+    showSettingsSection('setup');
+    if (!$('settings').contains(document.activeElement) || !document.activeElement.offsetParent) $('settings').querySelector('.settings-nav [data-section="setup"]').focus();
+  }
 }
-/** Shows the tabs kept for the meeting shown now (savedTabs): on opening the sample, and on leaving it. */
+/** Shows the tabs and the fold kept for the meeting shown now (savedTabs): on opening the sample, and on leaving it. */
 function showSavedTabs() {
-  const { right, compact } = savedTabs();
-  if (layoutView.compact) { showCompactTab(compact); return; }
+  const { right, compact } = savedTabs(), folded = savedFold();
+  if (layoutView.compact) {
+    if (compact === 'live') showTab(right); // the wide layout's tab and fold too, for a window made wider later
+    layoutView.folded = folded;
+    markFolded();
+    showCompactTab(compact);
+    return;
+  }
   layoutView.tab = compact;
-  const folded = !sampleShown() && store.get('pane-folded') === '1'; // a folded pane would hide what the sample is about
   if (!folded && layoutView.folded) setFolded(false, false, right);
   else { showTab(right); setFolded(folded, false); }
 }
 const seeSample = guarded(async () => {
   if (switchLocked()) return;
+  const generation = selectionGeneration;
   const { id } = await post('/api/sample');
-  closePanel();
-  if (sampleShown()) showSavedTabs(); else selectMeeting(id);
+  // Another meeting or a recording meanwhile: that stays, and the sample waits in the list.
+  if (generation === selectionGeneration && !switchLocked()) {
+    closePanel();
+    if (sampleShown()) showSavedTabs(); else selectMeeting(id);
+    if (!document.activeElement?.offsetParent) $('meeting-button').focus(); // the button pressed is gone; this one names the sample
+  }
   await refreshStatus();
 });
 $('see-sample').onclick = emptySampleButton.onclick = seeSample;
 $('remove-sample').onclick = guarded(async () => {
   closeMeetingMenu(true);
+  const generation = selectionGeneration;
   await send('/api/sample', 'DELETE');
-  sampleState = {};
   store.set('sample-tried', '{}');
-  status = { ...status, meetings: status.meetings.filter(m => !m.sample) };
-  selectMeeting(status.meetings[0]?.id ?? null);
+  if (status) status = { ...status, meetings: status.meetings.filter(m => !m.sample) };
+  if (generation === selectionGeneration && !switchLocked()) selectMeeting(status?.meetings[0]?.id ?? null);
   await refreshStatus();
 });
 $('notes-body').addEventListener('click', event => { if (event.target.closest('.note-sentence')) sampleTried('note'); });
+/** What a step needs, once it is drawn: right after opening, the notes and the lines are still coming. Null once the user went on. */
+async function drawn(tab, find) {
+  const generation = selectionGeneration;
+  const here = () => generation === selectionGeneration && (layoutView.compact ? layoutView.tab === tab : tab === 'live' || notesView.tab === tab);
+  for (let tries = 0; here() && tries < 50; tries++) {
+    const found = find();
+    if (found) return found;
+    await new Promise(done => setTimeout(done, 100));
+  }
+  return null;
+}
 /** "Show me": what the user would do, done for them: a note is clicked, and the transcript goes to the line it came from. */
 async function showNoteStep() {
   openPane('notes');
-  const note = () => [...$('notes-body').querySelectorAll('.note-sentence')].find(n => n.textContent === SAMPLE_TRY_NOTE);
-  for (let tries = 0; !note() && tries < 30; tries++) await new Promise(done => setTimeout(done, 100));
-  if (sampleShown()) note()?.click();
+  (await drawn('notes', () => [...$('notes-body').querySelectorAll('.note-sentence')].find(n => n.textContent === SAMPLE_TRY_NOTE)))?.click();
 }
-/** "Show me": the words are selected in the transcript, which opens the menu beside them as any selection does. */
-function showWordsStep() {
+/** "Show me": the words are selected in the transcript, with the menu beside them as for any selection. By keyboard, the focus
+ * goes into the menu, which is the next thing to use. */
+async function showWordsStep(byKeyboard) {
   if (layoutView.compact) showCompactTab('live', true);
-  const line = $('transcript').querySelector(`span[data-id="${CSS.escape(SAMPLE_NUMBERS_LINE)}"]`), words = line?.firstChild;
+  const line = await drawn('live', () => $('transcript').querySelector(`span[data-id="${CSS.escape(SAMPLE_NUMBERS_LINE)}"]`)), words = line?.firstChild;
   const start = words?.data?.indexOf(SAMPLE_TRY_WORDS) ?? -1;
   if (start < 0) return;
   view.following = false;
@@ -3764,8 +3805,9 @@ function showWordsStep() {
   view.jumped();
   const range = document.createRange();
   range.setStart(words, start); range.setEnd(words, start + SAMPLE_TRY_WORDS.length);
-  document.activeElement?.blur();
   getSelection().removeAllRanges(); getSelection().addRange(range);
+  placeSelectionMenu();
+  if (byKeyboard) $('selection-menu').querySelector('.selection-actions button:not([hidden])')?.focus();
 }
 
 /** Capture before any synchronous rebuild (including card replacements), then restore only focus lost by that rebuild. */

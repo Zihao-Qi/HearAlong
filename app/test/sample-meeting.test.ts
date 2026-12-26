@@ -38,6 +38,11 @@ test('every note, card, plan and Try it word of the sample points at words that 
   assert.ok(items.some(i => i.text === SAMPLE_TRY_NOTE));
   for (const item of items) for (const cite of item.cites) assert.equal(text.get(cite), item.quote);
   for (const card of sample.board().cards) for (const line of card.occurrences[0].lines) { assert.equal(text.get(line.id), line.text); assert.equal(card.firstMs, line.startMs); }
+  // Plans answer the notes' open questions, and their numbers follow from the line they are about.
+  const plans = sample.plans().current!.plans, numbers = text.get(SAMPLE_NUMBERS_LINE)!;
+  assert.deepEqual(plans.map(p => p.question), notes.openQuestions.map(q => q.text));
+  for (const n of ['340', '500']) { assert.ok(numbers.includes(n)); assert.ok((plans[0] as unknown as { why: string }).why.includes(n)); }
+  assert.match(plans[0].answer!.text, new RegExp(`^${500 - 340} to go in two weeks, about ${Math.ceil((500 - 340) / 14)} a day\\.$`));
   for (const id of [SAMPLE_ID, ...sample.board().cards.map(c => c.id)]) assert.match(id, /^[a-f0-9-]{36}$/);
   // Each line is a paragraph of its own, as in the picture of it.
   assert.equal(paragraphsOf(segments).length, segments.length);
@@ -104,7 +109,7 @@ test('the sample is in the list only once it is opened, never in the database, a
 
   // Nothing that records, asks an AI, renames, moves or deletes exists for it.
   for (const [method, path] of [['PATCH', ''], ['DELETE', ''], ['POST', '/notes'], ['POST', '/plans/runs'], ['POST', '/board/scan'], ['POST', `/board/cards/${card.id}/investigate`],
-    ['POST', '/project'], ['POST', '/materials'], ['POST', '/memory/update'], ['POST', '/frames'], ['PUT', '/glossary']]) {
+    ['POST', '/project'], ['POST', '/materials'], ['POST', '/memory/update'], ['POST', '/pcm'], ['POST', '/pcm/end'], ['POST', '/upload'], ['POST', '/replay'], ['POST', '/retry'], ['PUT', '/glossary']]) {
     assert.equal((await f.request(`${f.base}${path}`, method, {})).status, 409, `${method} ${path}`);
   }
   for (const path of ['/audio', '/transcript.md', '/deletion', '/glossary']) assert.equal((await f.request(`${f.base}${path}`)).status, 404, path);
@@ -153,5 +158,7 @@ test('status says how far the speech model download is while it runs, and nothin
   assert.deepEqual(await until(s => s?.percent === 44), { state: 'downloading', percent: 44 });
   await f.request('/api/setup/speech/pause', 'POST', {});
   assert.deepEqual(await now(), { state: 'paused' });
+  await f.request('/api/setup/speech/cancel', 'POST', {});
+  assert.equal(await now(), null);
   more();
 });

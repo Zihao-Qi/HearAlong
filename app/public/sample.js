@@ -16,7 +16,8 @@ export function sampleActions(segmentIds, text) {
 const STEPS = [['note', 'Click a note to see where it was said'], ['words', 'Select words to ask about them']];
 /**
  * The "Try it" card, where a meeting of the user's own has its after-meeting checklist. Drawn only when it changes, so a poll
- * never takes the focus from it. `state` ({note, words, folded}) belongs to the page, which keeps it; `run(step)` shows a step.
+ * never takes the focus from it. `state` ({note, words, folded}) belongs to the page, which keeps it; `run(step, byKeyboard)`
+ * shows a step.
  */
 export function renderTryIt(box, state, { run, fold }) {
   const all = STEPS.every(([step]) => state[step]);
@@ -39,13 +40,17 @@ export function renderTryIt(box, state, { run, fold }) {
   } else {
     const head = make('div', 'checklist-head');
     head.append(make('h3', 'checklist-title', 'Try it'));
-    if (all) head.append(button('link-button', 'Fold', 'try-fold', () => fold(true)));
+    if (all) {
+      const close = button('link-button', 'Fold', 'try-fold', () => fold(true));
+      close.setAttribute('aria-expanded', 'true');
+      head.append(close);
+    }
     box.replaceChildren(head, make('p', 'muted small try-about', 'A made-up meeting to look around in.'), ...STEPS.map(([step, label]) => {
       const row = make('div', 'checklist-row');
-      row.append(button('checklist-label', label, `try:${step}`, () => run(step)));
+      row.append(button('checklist-label', label, `try:${step}`, event => run(step, event.detail === 0)));
       if (state[step]) row.append(make('span', 'muted small checklist-note', 'done'));
       else {
-        const show = button('button small-button', 'Show me', `show:${step}`, () => run(step));
+        const show = button('button small-button', 'Show me', `show:${step}`, event => run(step, event.detail === 0));
         show.setAttribute('aria-label', `Show me: ${label}`);
         row.append(show);
       }
