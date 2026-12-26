@@ -6,6 +6,8 @@
 
 HearAlong is a Mac app for people who mostly listen in meetings and lectures. It transcribes on your Mac as people speak, explains any line you select, and afterwards turns the meeting into notes and next steps that point back to what was actually said.
 
+For a quick tour, visit the [HearAlong website](https://zihao-qi.github.io/HearAlong/).
+
 ![HearAlong: the transcript beside the meeting's notes](docs/screenshots/notes.png)
 
 *The transcript, with notes linked to the moment each point was said. Every example in this repository is fictional.*
