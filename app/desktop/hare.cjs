@@ -20,7 +20,8 @@ const IDLE = Object.freeze({ mode: 'idle' });
 /**
  * What the hare shows next. `was`: what it shows; `live`: the engine's reply (/api/live/window); `front`: HearAlong's own window is
  * in front, where the user already sees all this, so nothing opens by itself. `waiting`: the meeting whose notes were asked for and
- * start once its last words are in. `warn`: the note opens by itself, once; a quiet call is only a note while the user talks. Modes that only the user ends (saved, ready, a problem) stay until they do.
+ * start once its last words are in. `warn`: the note opens by itself, once; a quiet call is only a note while the user talks. Modes
+ * that only the user ends (saved, ready, a problem) stay until they do.
  */
 function hareState(was, live, { front = false, waiting = null, now = Date.now() } = {}) {
   const r = live.recording;
