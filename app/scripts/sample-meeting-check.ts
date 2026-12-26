@@ -239,17 +239,18 @@ try {
 
       // By keyboard, each "Show me" leaves the focus on what it leads to.
       await pick('Launch check-in');
-      const focused = () => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.action ?? document.activeElement?.id);
+      /** Closing Settings, or a link that goes, hands the focus over a moment later. */
+      const focusIs = (id: string) => page.waitForFunction(i => document.activeElement?.id === i, id);
       await page.locator('#after-meeting').getByRole('button', { name: 'Show me: Click a note' }).press('Enter');
       await page.locator('#transcript .cited').waitFor();
-      if (compact) { assert.equal(await focused(), 'ctab-live'); await tab('board').click(); }
+      if (compact) { await focusIs('ctab-live'); await tab('board').click(); }
       else assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.focus), 'try:note', 'the button gave way to "done": its row keeps the focus');
       await page.locator('#after-meeting').getByRole('button', { name: 'Show me: Select words' }).press('Enter');
       await page.waitForFunction(() => (document.activeElement as HTMLElement)?.dataset.action === 'explain');
       await page.waitForTimeout(300); // the selection's own timer: the menu stays
       await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
       await page.locator('#actions-list .answer').waitFor();
-      assert.equal(await focused(), compact ? 'ctab-board' : 'tab-board');
+      await focusIs(compact ? 'ctab-board' : 'tab-board');
       assert.match(await text('#after-meeting'), /done .+ done$/);
 
       // Removed in another window: this one goes on to a meeting, and the sample opened again is as new.
@@ -278,7 +279,7 @@ try {
       const project = await call('/api/projects', 'POST', { name: 'Example project', fromMeetingId: second.id }) as { project?: { id: string }; id?: string };
       assert.ok(project.project?.id ?? project.id, JSON.stringify(project));
       const selected = () => page.locator(compact ? '#compact-tabs [aria-selected="true"]' : '.board-pane .tabs [aria-selected="true"]').evaluateAll(all => all.map(t => [t.id, t.getClientRects().length > 0]));
-      const tabIs = (id: string) => page.waitForFunction(i => { const t = document.getElementById(i); return t?.getAttribute('aria-selected') === 'true' && t.getClientRects().length > 0; }, id);
+      const tabIsShown = (id: string) => page.waitForFunction(i => { const t = document.getElementById(i); return t?.getAttribute('aria-selected') === 'true' && t.getClientRects().length > 0; }, id);
       /** Through "Show another project's meetings" when the meeting is not in the shown one's project. */
       const go = async (name: string, group: string | null) => {
         await page.locator('#meeting-button').click();
@@ -295,10 +296,22 @@ try {
       await go('Launch check-in', null);
       assert.deepEqual(await selected(), [[compact ? 'ctab-board' : 'tab-notes', true]]);
       await go('Second meeting', 'Example project');
-      await tabIs(compact ? 'ctab-project' : 'tab-project');
+      await tabIsShown(compact ? 'ctab-project' : 'tab-project');
       await go('Launch check-in', null);
       await go('Own meeting', null);
       assert.deepEqual(await selected(), [[compact ? 'ctab-live' : 'tab-board', true]]);
+      // From one own meeting to another it is the same, also when the window has been made narrower in between.
+      await go('Second meeting', 'Example project');
+      await tabIsShown(compact ? 'ctab-project' : 'tab-project');
+      if (!compact) { await page.setViewportSize({ width: 700, height: 900 }); await page.locator('#ctab-project').click(); await page.setViewportSize({ width, height: 900 }); }
+      await go('Own meeting', null);
+      await page.waitForFunction(() => document.getElementById('ctab-project')!.hidden); // its details are here
+      if (!compact) await page.setViewportSize({ width: 700, height: 900 });
+      await tabIsShown('ctab-live');
+      if (!compact) await page.setViewportSize({ width, height: 900 });
+      await go('Second meeting', 'Example project');
+      await tabIsShown(compact ? 'ctab-project' : 'tab-project');
+      await go('Own meeting', null);
 
       // The own meetings deleted in another window while Settings shows one's Export: the sample has no such section.
       await page.locator('#open-system').click();
@@ -308,7 +321,8 @@ try {
       await title('Launch check-in');
       assert.deepEqual(await page.locator('.settings-nav button[aria-current="page"]').evaluateAll(all => all.map(b => [b.textContent, (b as HTMLElement).tabIndex, document.activeElement === b])), [['Setup', 0, !compact]]);
       // Compact: Settings covers the tabs, so showing the sample's tab closed it, and the focus is back on its button.
-      assert.deepEqual(await page.evaluate(() => [(document.getElementById('settings') as HTMLDialogElement).open, document.activeElement?.id]), compact ? [false, 'open-system'] : [true, '']);
+      assert.equal(await page.evaluate(() => (document.getElementById('settings') as HTMLDialogElement).open), !compact);
+      if (compact) await focusIs('open-system');
 
       // The download ends: its link goes, and the focus that was on it (or comes back to it from Settings) goes to the gear.
       if (!compact) await page.locator('#close-settings').click();
@@ -317,12 +331,12 @@ try {
       await call('/api/setup/speech/cancel', 'POST');
       await link.waitFor({ state: 'hidden' });
       await page.keyboard.press('Escape');
-      assert.equal(await focused(), 'open-system');
+      await focusIs('open-system');
       await call('/api/setup/speech/download', 'POST', { use: true });
       await link.waitFor(); await link.focus();
       await call('/api/setup/speech/cancel', 'POST');
       await link.waitFor({ state: 'hidden' });
-      assert.equal(await focused(), 'open-system');
+      await focusIs('open-system');
     } catch (error) { letGo(); await shot('failed').catch(() => {}); throw error; }
     finally { letGo(); await context.close(); await app.close(); await rm(directory, { recursive: true, force: true }); }
   }

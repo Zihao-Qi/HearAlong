@@ -3463,10 +3463,10 @@ function setProject(project) {
   $('tab-project').hidden = !project;
   $('ctab-project').hidden = !project;
   $('compact-tabs').style.setProperty('--tab-count', String(compactTabs().length));
-  if (!project) {
-    if (notesView.tab === 'project') showTab('board');
-    if (layoutView.compact && layoutView.tab === 'project') showCompactTab('live');
-  } else if (tabsWaitFor === meetingId) showSavedTabs();
+  if (!project) { // both fall back (Board, Transcript) and keep the choice, which comes back below
+    if (notesView.tab === 'project') showTab('project');
+    if (layoutView.tab === 'project') { if (layoutView.compact) showCompactTab('project'); else layoutView.tab = 'live'; }
+  }
   $('project-none').hidden = Boolean(project);
   $('project-settings').hidden = !project;
   if (!changed) return;
@@ -3744,20 +3744,16 @@ function syncSample() {
   }
 }
 /** Shows the tabs and the fold kept for the meeting shown now (savedTabs): on opening the sample, and on leaving it. */
-let tabsWaitFor = null; // the meeting whose saved Project tab is shown once its project has loaded (setProject)
 function showSavedTabs() {
-  const saved = savedTabs(), folded = savedFold(), right = saved.right;
-  const later = !projectView.project && Boolean(status?.meetings.find(m => m.id === meetingId)?.projectId);
-  tabsWaitFor = later && [right, saved.compact].includes('project') ? meetingId : null;
-  const compact = saved.compact === 'project' && !projectView.project ? 'live' : saved.compact;
+  const { right, compact } = savedTabs(), folded = savedFold();
   if (layoutView.compact) {
     if (compact === 'live') showTab(right); // the wide layout's tab and fold too, for a window made wider later
     layoutView.folded = folded;
     markFolded();
-    showCompactTab(saved.compact);
+    showCompactTab(compact);
     return;
   }
-  layoutView.tab = compact;
+  layoutView.tab = compact === 'project' && !projectView.project ? 'live' : compact; // setProject brings a Project tab back
   if (!folded && layoutView.folded) setFolded(false, false, right);
   else { showTab(right); setFolded(folded, false); }
 }
