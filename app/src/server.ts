@@ -38,6 +38,7 @@ import { ROLE_LABEL, compareSegments, isRemote } from './speakers.ts';
 import { callFinalsFromMs, filterPreviewEchoes } from './preview-echo.ts';
 import { AppCaptureControl } from './app-capture.ts';
 import { SegmentsTag } from './segments-tag.ts';
+import { SAMPLE_ID, SampleMeeting } from './sample-meeting.ts';
 import { searchRoots } from './materials.ts';
 import { PdfText } from './pdf-text.ts';
 import { Projects, meetingScope, projectScope } from './projects.ts';
@@ -163,6 +164,7 @@ export async function startServer(options: {
       '/transcript-view.js': ['transcript-view.js', 'text/javascript'],
       '/listen.js': ['listen.js', 'text/javascript'],
       '/segments-poll.js': ['segments-poll.js', 'text/javascript'],
+      '/sample.js': ['sample.js', 'text/javascript'],
       '/capture-clock.js': ['capture-clock.js', 'text/javascript'],
       '/upload-retry.js': ['upload-retry.js', 'text/javascript'],
       '/storage-error.js': ['storage-error.js', 'text/javascript'],
@@ -833,6 +835,42 @@ export async function startServer(options: {
     };
     const appStore = store;
     const appJobs = jobs;
+    const speechRow = () => speechSetup.status().rows.find(row => row.id === 'speech')!;
+    const speechReady = () => speechRow().state === 'ready' && !speechSetup.pending;
+    /** For the top bar while no speech model runs yet: how far the download is, 0 to 100, or that it is paused or being checked. */
+    const speechDownload = () => {
+      const { state } = speechSetup.download;
+      if (state.state === 'downloading') return { state: 'downloading', percent: Math.min(100, Math.floor(state.bytes / state.total * 100)) };
+      return state.state === 'paused' || state.state === 'interrupted' ? { state: 'paused' } : state.state === 'checking' ? { state: 'checking' } : null;
+    };
+    const sample = new SampleMeeting(clock);
+    /** Everything the page asks of the sample meeting. What is not here (recording, AI, files, deleting) does not exist for it. */
+    const answerForSample = async (req: IncomingMessage, res: ServerResponse, action: string | undefined, params: URLSearchParams) => {
+      const card = action?.match(/^board\/cards\/([a-f0-9-]{36})\/(dismiss|restore)$/);
+      if (req.method === 'POST' && card) { send(res, 200, sample.setDismissed(card[1], card[2] === 'dismiss')); return; }
+      if (req.method === 'POST' && action === 'actions') { send(res, 200, sample.ask(await json(req) ?? {})); return; }
+      if (req.method !== 'GET') throw new HttpError(409, 'This is the sample meeting. Start a new recording for a meeting of your own.');
+      switch (action) {
+        case undefined: send(res, 200, sample.detail()); return;
+        case 'segments': send(res, 200, { meetingId: SAMPLE_ID, captureGaps: [], paragraphBarriers: [], replay: null, drafts: [], pending: [], draftsAvailable: false, sources: [], shuttingDown,
+          notices: [], stopSources: [], reveal: null, labelled: false, ...segmentsTag.delta(SAMPLE_ID, sample.segments(), params.get('have')),
+          mini: { native: liveView.native(), state: liveView.miniState(), session: null, opensItself: settings.miniOpensItself },
+          correction: { enabled: false, canBuild: null, glossary: null, building: null, state: null } }); return;
+        case 'segment-location': {
+          const id = params.get('id') ?? '';
+          if (!sample.hasLine(id)) throw new HttpError(404, 'Line not found.');
+          send(res, 200, { id }); return;
+        }
+        case 'notes': send(res, 200, sample.notes()); return;
+        case 'notes.md':
+          res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': downloadDisposition(sample.meeting().title, 'notes.md') });
+          res.end(sample.notesMarkdown()); return;
+        case 'actions': send(res, 200, sample.actions()); return;
+        case 'board': send(res, 200, sample.board()); return;
+        case 'plans': send(res, 200, sample.plans()); return;
+        default: throw new HttpError(404, 'Not found.');
+      }
+    };
     const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       let admitted = false;
       let releasePcm: (() => void) | undefined;
@@ -848,9 +886,9 @@ export async function startServer(options: {
           // The mini page also starts a session: the helper's web view opens it directly.
           if (['/', '/setup', '/setup.html', '/mini.html'].includes(url.pathname)) res.setHeader('Set-Cookie', `meeting_session=${token}; HttpOnly; SameSite=Strict; Path=/`);
           if (url.pathname === '/') {
-            const speech = speechSetup.status().rows.find(row => row.id === 'speech')!;
-            const neededReady = speech.state === 'ready' && !speechSetup.pending;
-            if (!settings.setupSeen || (!neededReady && appStore.meetings().length === 0)) {
+            const neededReady = speechReady();
+            // The sample can be opened while the speech model still downloads: then the app shows, not the setup page.
+            if (!settings.sample && (!settings.setupSeen || (!neededReady && appStore.meetings().length === 0))) {
               res.writeHead(302, { Location: '/setup', 'Cache-Control': 'no-store' }).end(); return;
             }
           }
@@ -1086,11 +1124,25 @@ export async function startServer(options: {
         }
         if (req.method === 'GET' && url.pathname === '/api/status') {
           const ready = fingerprint.ready();
-          send(res, 200, { update: { ready, canRestart }, working: working(), config: speechSetup.runningConfig, meetings: appStore.meetings(), recording: capture.recording(), recordingAnywhere: recordingAnywhere(), shuttingDown, audioRetentionNotice: audioRetention.notice,
+          send(res, 200, { update: { ready, canRestart }, working: working(), config: speechSetup.runningConfig, speechDownload: speechDownload(), meetings: settings.sample ? [...appStore.meetings(), sample.meeting()] : appStore.meetings(), recording: capture.recording(), recordingAnywhere: recordingAnywhere(), shuttingDown, audioRetentionNotice: audioRetention.notice,
             queued: appStore.queuedCount(), transcriptionStorageError: appJobs.storageError, sttBackend: switchable ? switchable.backend : modelAvailable() ? 'test adapter' : 'unavailable',
             ai: ai.status(),
             capabilities: { microphone: true, systemAudio: false, cloudModels: ai.mode() !== 'off' && Boolean(quick), mainModel: ai.current('main'), correctionModel: quick ? ai.currentCorrection() : null, notesModel: notesRunner ? ai.current('main') : null, actionModel: actionRunner ? ai.current('main') : null, quickModel: quick ? ai.current('quick') : null, heavyModel: heavy ? ai.current('main') : null, participationScheduler: false, pdfExtraction: false },
           }); return;
+        }
+        // The sample meeting (sample-meeting.ts): "See a sample meeting" puts it in the list, "Remove the sample" takes it out.
+        if (url.pathname === '/api/sample') {
+          if (req.method === 'POST') {
+            if (!settings.sample) { sample.reset(); await saveSettings({ sample: true }); }
+            send(res, 200, { id: SAMPLE_ID }); return;
+          }
+          if (req.method === 'DELETE') {
+            // Opened from the setup page and left there: with speech ready, or meetings of the user's own, setup is behind them.
+            await saveSettings({ sample: false, ...(speechReady() || appStore.meetings().length ? { setupSeen: true } : {}) });
+            sample.reset();
+            send(res, 200, { removed: true }); return;
+          }
+          throw new HttpError(405, 'Method not allowed.');
         }
         if (req.method === 'POST' && url.pathname === '/api/meetings') {
           const value = await json(req);
@@ -1263,6 +1315,7 @@ export async function startServer(options: {
         const match = url.pathname.match(/^\/api\/meetings\/([a-f0-9-]{36})(?:\/(.+))?$/);
         if (!match) throw new HttpError(404, 'Not found.');
         const [, meetingId, action] = match;
+        if (meetingId === SAMPLE_ID && settings.sample) { await answerForSample(req, res, action, url.searchParams); return; }
         try { appStore.meeting(meetingId); } catch { throw new HttpError(404, 'Meeting not found.'); }
         if (req.method === 'GET' && action === 'audio') {
           await serveMeetingAudio(req, res, appStore, meetingId, url.searchParams.get('metadata') === '1', recordingAnywhere()); return;

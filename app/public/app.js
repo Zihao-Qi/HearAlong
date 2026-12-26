@@ -9,6 +9,7 @@ import { uploadWithRetry } from '/upload-retry.js';
 import { createRecordingEnds } from '/recording-end.js';
 import { SetupUI, setupRequest, aiDialog } from '/setup-ui.js';
 import { pageId, pageHeaders, pageRequest as api, startPageSession } from '/page-session.js';
+import { SAMPLE_ID, SAMPLE_NUMBERS_LINE, SAMPLE_TRY_NOTE, SAMPLE_TRY_WORDS, renderTryIt, sampleActions } from '/sample.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -16,6 +17,14 @@ const store = {
   set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } },
 };
 let meetingId = store.get('meeting-id') || null;
+/** The sample meeting is shown: made up, answered from the app itself; no recording, AI, files or project (src/sample-meeting.ts). */
+const sampleShown = () => meetingId === SAMPLE_ID;
+/** The tab the user left open in each layout. The sample opens on its notes (compact: on the Board, whose top has "Try it"); its
+ * tabs are never saved, so the user's own come back after it. */
+const savedTabs = () => sampleShown() ? { right: 'notes', compact: 'board' } : {
+  right: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board',
+  compact: ['board', 'notes', 'plans', 'project'].includes(store.get('compact-tab')) ? store.get('compact-tab') : 'live',
+};
 let status;
 let detail;
 let deletingMeeting = null; // the meeting "Delete meeting" is deleting right now
@@ -27,8 +36,8 @@ let busy = false;
 let glossaryOwner = null; // the meeting whose glossary is open in the editor
 let selectionGeneration = 0;
 let statusSequence = 0;
-const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => listen.open(ms), changed: updateJump,
-  emptyText: snapshot => emptyTranscriptText(snapshot) });
+const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => listen.open(ms), canListen: () => !sampleShown(), changed: updateJump,
+  emptyText: snapshot => emptyTranscriptText(snapshot), emptyAction: () => meetingId ? null : emptySampleButton });
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
   request: api, hear: ms => view.hear(ms) });
@@ -49,7 +58,7 @@ let plansView = null;
  * something left during this visit (it stays open once all is done, so nothing moves under the pointer; it folds on the next visit);
  * `signature` keeps a poll from rebuilding an unchanged list. */
 const checklistView = { unfolded: new Set(), signature: null, read: null, watched: null };
-const notesView = { tab: ['notes', 'plans', 'project'].includes(store.get('right-tab')) ? store.get('right-tab') : 'board', data: null, owner: null, busy: false, sequence: 0 };
+const notesView = { tab: savedTabs().right, data: null, owner: null, busy: false, sequence: 0 };
 // Project memory (M6): the project of the shown meeting, what the Project tab shows, and rows resolved in the last 15 s.
 const projectView = { owner: null, project: null, data: null, run: null, filter: null, expanded: new Map(), editing: null, resolved: new Map(), resolvedEdits: new Map(), sources: new Map(), wordings: new Map(), commits: null, commitsFor: null, menu: null, sequence: 0, tell: null, menuProject: undefined, projects: [] };
 
@@ -152,7 +161,12 @@ function closeSelectionMenu() {
   menuSelection = null;
 }
 function renderSelectionActions() {
-  $('selection-menu').querySelector('[data-action="lookUp"]').hidden = actionsView.web !== true;
+  // The sample offers only what it has an answer for; the menu is then as wide as its buttons.
+  const ready = sampleShown() ? sampleActions(menuSelection?.segmentIds ?? [], menuSelection?.text ?? '') : null;
+  $('selection-menu').classList.toggle('ready-made', Boolean(ready));
+  for (const button of $('selection-menu').querySelectorAll('.selection-actions button')) {
+    button.hidden = ready ? !ready.includes(button.dataset.action) : button.dataset.action === 'lookUp' && actionsView.web !== true;
+  }
 }
 function placeSelectionMenu() {
   const menu = $('selection-menu');
@@ -202,7 +216,7 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
   button.onclick = guarded(async () => {
     const action = button.dataset.action;
     if (!menuSelection) return;
-    if (MATERIAL_ACTIONS.has(action) && !actionsView.materials) {
+    if (MATERIAL_ACTIONS.has(action) && !actionsView.materials && !sampleShown()) {
       $('selection-hint').textContent = materialsHint();
       $('selection-hint').hidden = false;
       return;
@@ -211,7 +225,9 @@ for (const button of $('selection-menu').querySelectorAll('.selection-actions bu
     if (action === 'other') { $('selection-other').hidden = false; $('selection-prompt').focus(); return; }
     const owner = meetingId;
     await startAction(action, menuSelection);
-    if (meetingId === owner && layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
+    if (meetingId !== owner) return;
+    if (sampleShown()) { sampleTried('words'); openPane('board'); $('board-panel').scrollTop = 0; } // here the answer is the point
+    else if (layoutView.folded && !layoutView.compact) openPane('board'); // the answer appears on the Board
   });
 }
 $('selection-other').onsubmit = guarded(async event => {
@@ -399,6 +415,7 @@ function renderStorageError(error) {
   connection.append(document.createTextNode(transcriptionStorageMessage(error)), details);
   if (!seenStorageErrors.has(error)) { seenStorageErrors.add(error); log(`Transcription storage: ${error}`, true); }
 }
+let speechSeen = null; // what the last status said about the speech model
 async function refreshStatus() {
   const sequence = ++statusSequence;
   const generation = selectionGeneration;
@@ -413,6 +430,10 @@ async function refreshStatus() {
     renderChecklist(); // a recording started or ended
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
+    // The setup rows are read once, not polled: read them again when speech becomes ready or its download changes state.
+    const speech = JSON.stringify([fresh.config?.available, fresh.speechDownload?.state]);
+    if (speechSeen !== null && speechSeen !== speech) void refreshSetupSnapshot();
+    speechSeen = speech;
     // Only a snapshot requested after the current selection may say that meeting no longer exists.
     // While "Delete meeting" runs, that click picks the next meeting itself (its neighbour, not the newest overall).
     if (generation === selectionGeneration && !capture && !requestingMic && !deletingMeeting && !status.meetings.some(m => m.id === meetingId)) selectMeeting(status.meetings[0]?.id ?? null);
@@ -513,6 +534,7 @@ function selectMeeting(id) {
   if (capture) void stopCapture();
   closeStartMenu();
   listen.close();
+  const sampleBefore = sampleShown();
   meetingId = id;
   renderAudioRemoved(status?.meetings.find(m => m.id === id));
   $('retry').hidden = true;
@@ -527,7 +549,7 @@ function selectMeeting(id) {
   citedLines = new Set();
   lastSnapshot = undefined;
   segmentsPoll.reset();
-  updateTranscriptDownloads(id);
+  updateTranscriptDownloads(sampleShown() ? null : id);
   closeTranscriptMenu();
   // Invalidate everything shown for the previous meeting's notes, including in-flight requests and the export link.
   notesView.owner = null; notesView.signature = null; notesView.data = null; notesView.sequence++; notesView.busy = false;
@@ -551,6 +573,7 @@ function selectMeeting(id) {
   renderSelectionActions();
   $('board-empty').hidden = Boolean(id); // a meeting: wait for its board; none left: say what the Board will do
   $('actions-status').textContent = '';
+  $('requests-title').hidden = $('answers-note').hidden = true;
   void refreshActions();
   boardView.sequence++;
   resetBoardView(null);
@@ -559,6 +582,8 @@ function selectMeeting(id) {
   resetProjectView();
   checklistView.read = null; // the next tick reads the new meeting's notes and plans for its list
   checklistView.watched = null; checklistView.unfolded.clear(); // a new visit: a list that is all done folds
+  syncSample();
+  if (sampleBefore !== sampleShown()) showSavedTabs();
   renderChecklist(); // the old meeting's list goes at once (its detail is not loaded yet)
   void refreshSegments();
   void refreshDetail();
@@ -570,7 +595,14 @@ function selectMeeting(id) {
  * names the top bar's own button only while it is shown and usable (not disabled, not tucked into ⋯), in its own words.
  */
 function emptyTranscriptText(snapshot) {
-  if (!meetingId) return 'Start a new recording, or replay a recording from the meeting menu (top left).';
+  const shown = button => !button.hidden && !button.disabled && button.getClientRects().length ? button.innerText.replace(/\s+/g, ' ').trim() : null; // as shown: "Start" when narrow
+  if (!meetingId) {
+    if (!status) return '';
+    if (status.speechDownload && !status.config?.available) return 'You can record once the speech model is here.';
+    if (!status.config?.available) return 'Set up speech in Settings to record.';
+    const button = shown($('start-new'));
+    return button ? `Press ${button} to begin.` : 'Ready to record.';
+  }
   const waiting = 'Waiting for transcribed speech…';
   const meeting = status?.meetings.find(m => m.id === meetingId);
   const audio = snapshot?.meetingId === meetingId ? snapshot.audio : undefined;
@@ -578,8 +610,7 @@ function emptyTranscriptText(snapshot) {
   // Asked before this page's recording ended, or before any audio arrived in a meeting that has been recorded (status can be newer
   // than the transcript): its last audio may not be counted yet.
   if (!(snapshot.askedAt >= captureEndedAt) || (!audio.pieces && meeting.recorded)) return waiting;
-  const start = $('start');
-  const button = !start.hidden && !start.disabled && start.getClientRects().length ? start.innerText.replace(/\s+/g, ' ').trim() : null; // as shown: "Start" when narrow
+  const button = shown($('start'));
   if (!audio.pieces && !meeting.recorded) {
     if (!status.config?.available) return 'Set up speech in Settings to record.';
     return button ? `Ready to record. Press ${button} to begin.` : 'Ready to record.';
@@ -609,7 +640,7 @@ function controls() {
   renderChecklist(); // recording (or asking for the mic) hides it at once
   const ready = Boolean(status?.config.available && meetingId) && !busy && !requestingMic && !quitView.seen;
   const meeting = status?.meetings.find(m => m.id === meetingId);
-  $('start').hidden = recording || !meeting || Boolean(meeting.replay);
+  $('start').hidden = recording || !meeting || Boolean(meeting.replay || meeting.sample);
   // Next to New recording, "Continue" is clear; alone in an empty meeting, Start says what it starts.
   const label = meeting?.recorded ? 'Continue' : 'Start<span class="wide-only">&nbsp;recording</span>';
   const className = meeting?.recorded ? 'button' : 'button primary';
@@ -633,6 +664,9 @@ function controls() {
   // Deleting waits for this page's recording to stop; the server refuses while other work for the meeting runs.
   $('delete-meeting').disabled = locked || !meetingId;
   $('delete-meeting-note').hidden = !capture;
+  // Opening the sample and removing it switch meetings too.
+  $('see-sample').disabled = $('remove-sample').disabled = emptySampleButton.disabled = locked;
+  $('see-sample').title = capture ? 'Available after you stop recording' : '';
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
   for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
@@ -656,7 +690,7 @@ function showTab(tab) {
     || (tab !== 'plans' && ($('plans-panel').contains?.(active) || $('plans-options-slot').contains?.(active)))
     || (tab !== 'project' && $('project-panel').contains?.(active))
   );
-  if (!fallback) store.set('right-tab', tab);
+  if (!fallback && !sampleShown()) store.set('right-tab', tab);
   $('tab-board').setAttribute('aria-selected', String(tab === 'board'));
   $('tab-notes').setAttribute('aria-selected', String(tab === 'notes'));
   $('tab-project').setAttribute('aria-selected', String(tab === 'project'));
@@ -703,7 +737,7 @@ const layoutView = {
   boardWidth: Number(store.get('board-width')) || BOARD_DEFAULT,
   folded: store.get('pane-folded') === '1', // wide layout only: the right pane is folded to a bar at the edge
   compact: false,
-  tab: ['board', 'notes', 'plans', 'project'].includes(store.get('compact-tab')) ? store.get('compact-tab') : 'live',
+  tab: savedTabs().compact,
   scroll: { board: 0, notes: 0, plans: 0, project: 0 },
 };
 /** Whether the board's cards are on screen (badge counting). */
@@ -855,7 +889,7 @@ function showCompactTab(tab, jumping = false) {
   );
   saveScroll();
   layoutView.tab = tab;
-  store.set('compact-tab', tab);
+  if (!sampleShown()) store.set('compact-tab', tab);
   if (tab !== 'live') showTab(tab);
   selectCompactTab(tab);
   if (leavingFocus) $(`ctab-${tab}`)?.focus?.();
@@ -1311,7 +1345,7 @@ function bindMenuKeys(menu, close) {
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
     if (event.key === 'Tab') { close(true); return; }
-    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const items = [...menu.querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden);
     const at = items.indexOf(document.activeElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
@@ -1337,7 +1371,7 @@ function openNotesMenu(opener = $('notes-options'), last = false) {
   notesMenuOpener = opener;
   $('notes-menu').hidden = false;
   $('notes-options').setAttribute('aria-expanded', 'true');
-  const items = $('notes-menu').querySelectorAll('[role="menuitem"]');
+  const items = [...$('notes-menu').querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden);
   items[last ? items.length - 1 : 0]?.focus();
 }
 function toggleNotesMenu(opener) {
@@ -1432,7 +1466,8 @@ async function startAction(action, selection, prompt, cardId) {
   const { job, merged } = await post(`/api/meetings/${selection.owner}/actions`, { action, selection: { text: selection.text, segmentIds: selection.segmentIds }, prompt, cardId });
   // A slow answer must not close the menu or clear a selection made since (possibly in another meeting).
   if (generation === selectionGeneration && menuSelection === selection) { closeSelectionMenu(); window.getSelection()?.removeAllRanges(); }
-  log(merged ? `${ACTION_LABELS[action]} is already running for this selection.` : `${ACTION_LABELS[action]} started.`);
+  if (job.readyMade) actionsView.expanded.clear(); // it is on top, open; the earlier answers fold
+  else log(merged ? `${ACTION_LABELS[action]} is already running for this selection.` : `${ACTION_LABELS[action]} started.`);
   if (generation === selectionGeneration) await refreshActions();
   return job;
 }
@@ -1494,13 +1529,14 @@ function stateText(job) {
   switch (job.state) {
     case 'queued': return job.queuePosition > 1 ? `Queued · ${job.queuePosition - 1} ahead · starts when a running action finishes` : 'Queued · starts when a running action finishes';
     case 'running': return `Running · ${elapsed(now - job.startedAt)}`;
-    case 'done': return `Done · ${elapsed(job.result?.ms ?? 0)}`;
+    case 'done': return job.readyMade ? 'Done' : `Done · ${elapsed(job.result?.ms ?? 0)}`;
     case 'failed': return 'Failed';
     case 'cancelled': return 'Cancelled';
     default: return 'Interrupted';
   }
 }
 const CHECK_OK = new Set(['quote found']);
+const ANSWERS_NOTE = $('answers-note').textContent;
 const DRAFT_NOTE = 'AI draft — the badges check that the quoted words occur in the cited source, not that the answer is right.';
 function checkPill(result) {
   if (!result.metaError && !result.checks.length && !result.uncitedRefs.length) return el('span', result.summary, 'check-pill neutral');
@@ -1537,7 +1573,8 @@ function sourceRow(job, check) {
     chip.onclick = () => { if (sameMeeting(owner)) scrollToSegment(owner, check.segmentId); };
     item.append(el('blockquote', `“${check.excerpt}”`, 'note-quote'), chip);
   }
-  if (check.type === 'file' && check.excerpt !== undefined) {
+  if (job.readyMade) item.append(el('pre', check.excerpt, 'source-preview')); // the sample's files are only their quotes
+  else if (check.type === 'file' && check.excerpt !== undefined) {
     const where = check.matchedFrom ? `quote found at lines ${check.matchedFrom}–${check.matchedTo}; showing ${check.excerptFrom}–${check.excerptTo}` : `showing ${check.excerptFrom ?? check.from}–${check.excerptTo ?? check.to}`;
     // A PDF's lines are those of the text the app extracted from it; the page is where to find them in the PDF.
     item.append(el('p', `${check.path}${check.pages ? `, page ${check.pages} (lines of its extracted text)` : ''}, cited lines ${check.ranges ?? `${check.from}–${check.to}`} · ${where}`, 'muted small'));
@@ -1607,7 +1644,7 @@ function actionCard(job, childrenOf, owner, depth = 0, options = {}) {
   head.append(el('span', ACTION_LABELS[job.action] ?? job.action, 'tag'));
   if (depth === 0 && !options.embedded) head.append(el('span', 'Your request', 'prov user'));
   head.append(el('span', stateText(job), 'muted small action-state'));
-  if (job.state === 'done' && job.result && !options.embedded) head.append(checkPill(job.result)); // a board card shows it in its own header
+  if (job.state === 'done' && job.result && !options.embedded && !job.readyMade) head.append(checkPill(job.result)); // a board card shows it in its own header
   card.append(head);
   // Older top-level cards are collapsed to their header and question; a click opens them (G1, review 2).
   if (depth === 0 && !isExpanded(job)) {
@@ -1676,6 +1713,7 @@ function actionCard(job, childrenOf, owner, depth = 0, options = {}) {
     const copy = el('button', 'Copy', 'button small-button');
     copy.onclick = guarded(async () => {
       const r = job.result;
+      if (job.readyMade) return void await copied(r.markdown.replace(/\*\*/g, ''));
       const list = (title, items) => items.length ? `\n\n**${title}**\n${items.map(x => `- ${x}`).join('\n')}` : '';
       const warnings = [...(r.notes ?? []), ...(r.manifest && r.manifest.status !== 'no change seen' ? [`Material files: ${r.manifest.status} (who changed them is not known)`] : [])];
       const text = [`> AI draft (${ACTION_LABELS[job.action]}, ${stamp(job.context.selection.startMs)}). ${DRAFT_NOTE.replace(/^AI draft — /, '')} Sources: ${r.summary}.`,
@@ -1683,10 +1721,13 @@ function actionCard(job, childrenOf, owner, depth = 0, options = {}) {
         `**Question:** ${job.prompt || ACTION_LABELS[job.action]}`, `**Said in the meeting:** “${job.context.selection.text}”`, '',
         r.markdown + list('Assumptions', r.assumptions) + list('Open points', r.openPoints), '',
         ...r.checks.map(c => `[${c.id}] ${c.label} — ${c.status}${c.detail ? ` (${c.detail})` : ''}${c.inherited ? ' (from the earlier answer)' : ''}${c.url ? ` ${c.url}` : ''}`)].join('\n');
+      await copied(text);
+    });
+    const copied = async text => {
       await navigator.clipboard.writeText(`${text}\n`);
       copy.textContent = 'Copied';
       setTimeout(() => { copy.textContent = 'Copy'; }, 1800);
-    });
+    };
     const follow = el('button', 'Ask a follow-up', 'button small-button');
     const form = el('form', undefined, 'follow-form');
     form.hidden = true;
@@ -1705,7 +1746,8 @@ function actionCard(job, childrenOf, owner, depth = 0, options = {}) {
       await refreshActions();
     });
     // Follow-ups stop at the server's depth limit (5 below the first answer); the deepest card says so instead of failing.
-    if (depth >= 5) controls.append(copy, el('span', 'Ask a new question from the transcript to go further.', 'muted small'));
+    if (job.readyMade) controls.append(copy); // nobody there to ask a follow-up
+    else if (depth >= 5) controls.append(copy, el('span', 'Ask a new question from the transcript to go further.', 'muted small'));
     else controls.append(copy, follow);
     for (const note of job.result.notes ?? []) card.append(el('p', note, 'notes-warning warn'));
     card.append(controls, form);
@@ -1790,6 +1832,7 @@ function renderActions(owner) {
   $('board-empty').hidden = !boardView.data || jobs.length > 0 || boardView.data.cards.length > 0;
   $('requests-title').hidden = !tops.length;
   $('answers-note').hidden = !jobs.some(j => j.state === 'done' && j.result);
+  $('answers-note').textContent = jobs.some(j => j.readyMade) ? 'Ready-made here. In your meetings, AI writes them.' : ANSWERS_NOTE;
   if (boardView.data && boardView.owner === owner) renderBoard(owner); // card answers follow their jobs
 }
 function updateBoardBadge() {
@@ -1908,7 +1951,8 @@ function boardCard(card, owner) {
   node.append(line);
   const controls = line; // the one action sits beside the text
   // A non-project question runs a web lookup: no button while web lookups are off (the selection menu hides Look up too).
-  const plan = card.type === 'question' ? (card.nonProject ? (actionsView.web === true ? 'Look up' : null) : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check' : null;
+  const sample = sampleShown(); // its cards jump and can be dismissed; no AI to ask about them
+  const plan = sample ? null : card.type === 'question' ? (card.nonProject ? (actionsView.web === true ? 'Look up' : null) : 'Investigate') : card.type === 'claim' && !card.nonProject ? 'Check' : null;
   if (plan && !(latest && (latest.state === 'queued' || latest.state === 'running'))) {
     const go = el('button', latest ? `${plan} again` : plan, 'button small-button primary-light');
     go.onclick = guarded(async () => {
@@ -1921,7 +1965,7 @@ function boardCard(card, owner) {
     });
     controls.append(go);
   }
-  if (card.type === 'decision' || card.type === 'action') {
+  if (!sample && (card.type === 'decision' || card.type === 'action')) {
     const ask = el('button', 'Ask about this', 'button small-button');
     const form = el('form', undefined, 'follow-form');
     form.hidden = true;
@@ -2101,7 +2145,7 @@ function renderBoard(owner) {
     el('p', 'Select words in the transcript to ask, explain, compute or look something up yourself.', 'muted'),
   ] : [el('p', 'Cards need AI models, which are off. The transcript and your notes stay on this Mac.', 'muted')]));
   $('scan-board').disabled = !data.enabled;
-  $('scan-board').hidden = !data.enabled;
+  $('scan-board').hidden = !data.enabled || sampleShown();
   // The order only matters once there are cards.
   $('board-sort').hidden = notesView.tab !== 'board' || !all.length; // a board control, on the Board tab only
   $('scan-board').title = "Let the quick model read this meeting's transcript and propose cards";
@@ -2256,6 +2300,7 @@ void loadSettings();
 
 // The meeting menu: switch, new, rename, replay. A WAI-ARIA menu button: arrows move, Home/End jump, Escape or Tab closes.
 function meetingWhen(m) {
+  if (m.sample) return 'sample';
   const day = new Date(m.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return new Date(m.createdAt).toDateString() === new Date().toDateString() ? 'today' : day;
 }
@@ -2264,14 +2309,14 @@ function renderMeetingMenu() {
   $('meeting-title').textContent = current?.title ?? (status?.meetings.length ? 'Choose a meeting' : 'No meetings yet');
   // The project shows as a small label above the meeting's name; the menu lists that project's meetings (or those without one).
   const project = projectView.projects.find(p => p.id === current?.projectId);
-  $('meeting-project').textContent = project?.name ?? '';
-  $('meeting-project').hidden = !project;
+  $('meeting-project').textContent = current?.sample ? 'Sample' : project?.name ?? '';
+  $('meeting-project').hidden = !project && !current?.sample;
   const scope = projectView.menuProject !== undefined ? projectView.menuProject : current?.projectId ?? null;
   const scopeName = projectView.projects.find(p => p.id === scope)?.name;
   $('meeting-list-label').textContent = scope ? `${scopeName ?? 'Project'} · meetings` : projectView.projects.length ? 'Meetings without a project' : 'Meetings';
   $('switch-project').hidden = !projectView.projects.length;
   $('move-meeting').disabled = !meetingId;
-  if ($('meeting-materials')) $('meeting-materials').hidden = !layoutView.compact || !meetingId;
+  if ($('meeting-materials')) $('meeting-materials').hidden = !layoutView.compact || !meetingId || sampleShown();
   keepFocus($('meeting-list'), () => $('meeting-list').replaceChildren(...(status?.meetings ?? []).filter(m => (m.projectId ?? null) === scope).map(m => {
     const item = focusKey(el('button', undefined, 'menu-item'), m.id);
     item.setAttribute('role', 'menuitemradio');
@@ -2325,7 +2370,7 @@ $('meeting-menu').addEventListener('click', event => {
 document.addEventListener('click', event => { if (!event.target.closest?.('.meeting-wrap')) closeMeetingMenu(); });
 // Rename in place: the name becomes a text field; Enter or leaving it saves, Escape cancels.
 function startRename(selectAll = true) {
-  if (!meetingId) return;
+  if (!meetingId || sampleShown()) return;
   const field = $('meeting-name');
   field.value = status?.meetings.find(m => m.id === meetingId)?.title ?? '';
   field.dataset.owner = meetingId;
@@ -2466,7 +2511,7 @@ function closePanel() { if ($('settings').open) $('settings').close(); }
 for (const button of $('settings').querySelectorAll('.settings-nav button')) button.onclick = () => showSettingsSection(button.dataset.section);
 $('settings').querySelector('.settings-nav').addEventListener('keydown', event => {
   if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-  const buttons = [...$('settings').querySelectorAll('.settings-nav button')];
+  const buttons = [...$('settings').querySelectorAll('.settings-nav button')].filter(button => !button.hidden);
   const at = buttons.indexOf(document.activeElement);
   if (at < 0) return;
   event.preventDefault();
@@ -2476,6 +2521,7 @@ $('settings').querySelector('.settings-nav').addEventListener('keydown', event =
 });
 $('open-meeting').onclick = () => openSettings('materials');
 $('meeting-materials').onclick = () => openSettings('materials', $('meeting-button'));
+$('open-speech').onclick = () => openSettings('setup');
 // With a warning on the dot, the cog opens where the problem is.
 $('open-system').onclick = () => openSettings($('status-dot').classList.contains('error') ? 'setup' : $('status-dot').classList.contains('warn') ? 'speech' : 'microphone');
 $('close-settings').onclick = () => $('settings').close();
@@ -2495,7 +2541,7 @@ function renderMeetingChip() {
   const full = roots.length ? `Materials: ${roots[0].label}${roots.length > 1 ? ` +${roots.length - 1}` : ''}${glossary ? ` · Glossary v${glossary.version}` : ''}` : 'Add materials';
   $('open-meeting').textContent = layoutView.compact ? (roots.length ? 'Materials' : 'Add materials') : full;
   $('open-meeting').title = `This meeting: materials, glossary and export${roots.length ? ` (${full})` : ''}`;
-  $('meeting-materials').hidden = !layoutView.compact || !meetingId;
+  $('meeting-materials').hidden = !layoutView.compact || !meetingId || sampleShown();
   $('meeting-materials').textContent = roots.length ? 'Materials…' : 'Add materials…';
 }
 /** Green: ready with cloud models. Grey "Local": ready without them (a normal setup). Amber: audio waiting or failed. Red: no local model. */
@@ -2504,7 +2550,12 @@ function renderStatusDot() {
   const failed = (detail?.chunks ?? []).filter(c => c.status === 'failed').length;
   const speech = setupSnapshot?.rows.find(row => row.id === 'speech');
   const speechReady = speech ? speech.state === 'ready' && !speech.pending : status.config.available;
-  const [kind, word, label] = !speechReady ? ['error', 'Speech off', 'Speech needs setup on this Mac']
+  const download = speechReady ? null : status.speechDownload;
+  const progress = download && `Speech model: ${download.state === 'downloading' ? `${download.percent}%` : download.state}`;
+  $('speech-progress').hidden = !progress;
+  $('open-speech').textContent = progress ?? '';
+  const [kind, word, label] = progress ? ['ok', '', progress]
+    : !speechReady ? ['error', 'Speech off', 'Speech needs setup on this Mac']
     : failed ? ['warn', `${failed} failed`, `${failed} piece(s) of audio failed to transcribe`]
     // A queue is normal (each 16–24 s piece passes through it; a replay queues its whole file): only a live backlog is a problem.
     : capture && status.queued > 3 ? ['warn', `${status.queued} waiting`, `Transcription is falling behind: ${status.queued} pieces of audio waiting`]
@@ -3590,6 +3641,13 @@ function checklistSteps() {
 }
 function renderChecklist() {
   const box = $('after-meeting');
+  if (sampleShown()) {
+    checklistView.signature = null; // the box is the sample's now: the next meeting's list is drawn anew
+    box.hidden = false;
+    renderTryIt(box, sampleState, { run: step => void guarded(step === 'note' ? showNoteStep : showWordsStep)(), fold: folded => sampleTried('folded', folded) });
+    return;
+  }
+  delete box.dataset.signature;
   const shown = checklistShown();
   const steps = shown ? checklistSteps() : [];
   const allDone = steps.length > 0 && steps.every(s => s.done);
@@ -3638,6 +3696,76 @@ function renderChecklist() {
       box.append(row);
     }
   });
+}
+
+// ---------- The sample meeting ("Launch check-in"): opening and removing it, and its "Try it" card ----------
+
+const emptySampleButton = el('button', 'See a sample meeting', 'button');
+emptySampleButton.type = 'button';
+/** What the user has tried in it ("note", "words"), and whether the card is folded. */
+let sampleState = (() => { try { return { ...JSON.parse(store.get('sample-tried') ?? '{}') }; } catch { return {}; } })();
+function sampleTried(key, value = true) {
+  if (!sampleShown() || Boolean(sampleState[key]) === value) return;
+  sampleState = { ...sampleState, [key]: value };
+  store.set('sample-tried', JSON.stringify(sampleState));
+  renderChecklist();
+}
+/** The controls that only a meeting of the user's own has, and the one that only the sample has. */
+function syncSample() {
+  const sample = sampleShown();
+  for (const id of ['rename-meeting', 'move-meeting', 'delete-meeting', 'open-meeting', 'rewrite-notes', 'notes-about']) $(id).hidden = sample;
+  $('remove-sample').hidden = !sample;
+  $('meeting-button').title = sample ? 'Meetings' : 'Meetings · double-click to rename';
+  $('after-meeting').setAttribute('aria-label', sample ? 'Try it' : 'After the meeting');
+  renderSettingsNav();
+}
+/** Shows the tabs kept for the meeting shown now (savedTabs): on opening the sample, and on leaving it. */
+function showSavedTabs() {
+  const { right, compact } = savedTabs();
+  if (layoutView.compact) { showCompactTab(compact); return; }
+  layoutView.tab = compact;
+  const folded = !sampleShown() && store.get('pane-folded') === '1'; // a folded pane would hide what the sample is about
+  if (!folded && layoutView.folded) setFolded(false, false, right);
+  else { showTab(right); setFolded(folded, false); }
+}
+const seeSample = guarded(async () => {
+  if (switchLocked()) return;
+  const { id } = await post('/api/sample');
+  closePanel();
+  if (sampleShown()) showSavedTabs(); else selectMeeting(id);
+  await refreshStatus();
+});
+$('see-sample').onclick = emptySampleButton.onclick = seeSample;
+$('remove-sample').onclick = guarded(async () => {
+  closeMeetingMenu(true);
+  await send('/api/sample', 'DELETE');
+  sampleState = {};
+  store.set('sample-tried', '{}');
+  status = { ...status, meetings: status.meetings.filter(m => !m.sample) };
+  selectMeeting(status.meetings[0]?.id ?? null);
+  await refreshStatus();
+});
+$('notes-body').addEventListener('click', event => { if (event.target.closest('.note-sentence')) sampleTried('note'); });
+/** "Show me": what the user would do, done for them: a note is clicked, and the transcript goes to the line it came from. */
+async function showNoteStep() {
+  openPane('notes');
+  const note = () => [...$('notes-body').querySelectorAll('.note-sentence')].find(n => n.textContent === SAMPLE_TRY_NOTE);
+  for (let tries = 0; !note() && tries < 30; tries++) await new Promise(done => setTimeout(done, 100));
+  if (sampleShown()) note()?.click();
+}
+/** "Show me": the words are selected in the transcript, which opens the menu beside them as any selection does. */
+function showWordsStep() {
+  if (layoutView.compact) showCompactTab('live', true);
+  const line = $('transcript').querySelector(`span[data-id="${CSS.escape(SAMPLE_NUMBERS_LINE)}"]`), words = line?.firstChild;
+  const start = words?.data?.indexOf(SAMPLE_TRY_WORDS) ?? -1;
+  if (start < 0) return;
+  view.following = false;
+  line.scrollIntoView({ block: 'center' });
+  view.jumped();
+  const range = document.createRange();
+  range.setStart(words, start); range.setEnd(words, start + SAMPLE_TRY_WORDS.length);
+  document.activeElement?.blur();
+  getSelection().removeAllRanges(); getSelection().addRange(range);
 }
 
 /** Capture before any synchronous rebuild (including card replacements), then restore only focus lost by that rebuild. */
@@ -4933,7 +5061,7 @@ $('delete-go').onclick = async () => {
   if (!owner || !meeting) { dialog.close(); return; }
   // Chosen before the request, from the list as shown: the next older meeting in the same list, else the newer one before it,
   // else any other meeting.
-  const list = status.meetings.filter(m => (m.projectId ?? null) === (meeting.projectId ?? null));
+  const list = status.meetings.filter(m => !m.sample && (m.projectId ?? null) === (meeting.projectId ?? null));
   const at = list.findIndex(m => m.id === owner);
   const next = list[at + 1] ?? list[at - 1] ?? status.meetings.find(m => m.id !== owner);
   const error = $('delete-dialog-error');
@@ -4970,6 +5098,8 @@ function renderSettingsNav() {
   after.after(button('materials'), button('glossary'));
   if (!projectView.project) $('nav-meeting-label').after(button('materials'), button('glossary'), button('export'));
   else $('nav-meeting-label').after(button('export'));
+  // The sample has no project, files, glossary or transcript of its own to set up.
+  for (const node of [$('nav-project-label'), $('nav-meeting-label'), ...['project', 'materials', 'glossary', 'export'].map(button)]) node.hidden = sampleShown();
 }
 $('save-project-name').onclick = guarded(async () => {
   const { projectBase, send } = projectAccess();
@@ -5027,10 +5157,7 @@ function applyInitialLayoutClasses() {
   document.body.classList.toggle('topbar-narrow', width < 620);
   document.body.classList.toggle('topbar-tiny', width < 480);
 
-  const savedCompact = store.get('compact-tab');
-  const compactTab = ['board', 'notes', 'plans', 'project'].includes(savedCompact) ? savedCompact : 'live';
-  const savedRight = store.get('right-tab');
-  const rightTab = ['notes', 'plans', 'project'].includes(savedRight) ? savedRight : 'board';
+  const { right: rightTab, compact: compactTab } = savedTabs();
   const panelTab = compact && compactTab !== 'live' ? compactTab : rightTab;
 
   document.body.dataset.tab = compactTab;
@@ -5095,7 +5222,8 @@ $('plan-after-notes').onchange = async () => {
   }
 };
 
-updateTranscriptDownloads(meetingId);
+updateTranscriptDownloads(sampleShown() ? null : meetingId);
+syncSample();
 try {
   plansApi = await choosePlansApi({ pageId, pageHeaders, segmentIds: () => lastSnapshot?.meetingId === meetingId ? lastSnapshot.segments.map(s => s.id) : [],
     projectId: () => projectView.project?.id ?? null });

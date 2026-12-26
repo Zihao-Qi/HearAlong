@@ -23,6 +23,16 @@ open.onclick = async () => {
     await endPageSession(); location.assign('/');
   } catch (e) { startPageSession(); await ui.start(); showError(e); }
 };
+// A made-up meeting to look around in while the speech model downloads. Setup is not finished by it: that button stays the way on.
+const sample = document.getElementById('see-sample');
+sample.onclick = async () => {
+  sample.disabled = true;
+  try {
+    const { id } = await setupRequest('/api/sample', 'POST'); ui.stop({ dispose: true });
+    try { localStorage.setItem('meeting-id', id); } catch { /* the app then opens on its newest meeting */ }
+    await endPageSession(); location.assign('/');
+  } catch (e) { sample.disabled = false; startPageSession(); await ui.start(); showError(e); }
+};
 window.addEventListener('pagehide', () => ui.stop({ dispose: true }));
 window.addEventListener('pageshow', () => { if (!ui.active) void ui.start(); });
 void ui.start();

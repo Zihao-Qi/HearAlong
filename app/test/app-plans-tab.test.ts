@@ -20,8 +20,9 @@ test('Plans belongs to both tab lists, persists, selects its panel only on reque
   const $ = (id: string) => nodes[id] ??= new Element('button');
   const tabs = new Element('div');
   const saved = new Map<string, string>();
+  let sample = false;
   const context = {
-    $, document: { querySelector: () => tabs }, notesView: { tab: 'board' }, layoutView: { compact: false, tab: 'live' },
+    $, sampleShown: () => sample, document: { querySelector: () => tabs }, notesView: { tab: 'board' }, layoutView: { compact: false, tab: 'live' },
     store: { set: (k: string, v: string) => saved.set(k, v) }, projectView: { project: { id: 'p' } as { id: string } | null },
     closeNotesMenu() {}, plansView: { refresh() {}, closeMenu() {} }, refreshNotes() {}, refreshProject() {}, updateBoardBadge() {}, renderChecklist() {},
     closePanel() {}, closeSelectionMenu() {}, saveScroll() {}, restoreScroll() {},
@@ -46,6 +47,15 @@ test('Plans belongs to both tab lists, persists, selects its panel only on reque
   assert.equal(context.layoutView.tab, 'plans');
   assert.equal(saved.get('compact-tab'), 'plans');
   assert.equal($('ctab-plans').tabIndex, 0);
+  // The sample's tabs work the same and are never saved as the user's own.
+  sample = true;
+  $('ctab-board').click();
+  assert.equal(context.layoutView.tab, 'board');
+  assert.equal(saved.get('compact-tab'), 'plans');
+  context.layoutView.compact = false;
+  $('tab-notes').click();
+  assert.equal(context.notesView.tab, 'notes');
+  assert.equal(saved.get('right-tab'), 'plans');
   assert.match(app, /\['notes', 'plans', 'project'\]\.includes\(store.get\('right-tab'\)\)/);
   assert.match(app, /\['board', 'notes', 'plans', 'project'\]\.includes\(store.get\('compact-tab'\)\)/);
 });
