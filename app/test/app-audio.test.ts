@@ -167,7 +167,7 @@ test('loopback app capture: endpoints, PCM, Them labels, notices, Stop and end p
     const capture = await (await request('/api/live/capture')).json();
     assert.equal(capture.appList, true); assert.equal(capture.appCapture.source, remote);
     const window = await (await request('/api/live/window')).json();
-    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'session', 'show', 'unsaved', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
+    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'saving', 'session', 'show', 'unsaved', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
     assert.equal((await pcm(`tab:${randomUUID()}`, 0)).status, 409);
     assert.equal((await pcm(remote, 0)).status, 201);
     const live = (await (await request('/api/live')).json()).recording;
@@ -270,6 +270,18 @@ test('call sound that could not be saved is told, unless its page was left', asy
   try {
     assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: false, unsaved: true, message: 'Fictional failure' })).status, 200);
     assert.equal((await (await f.request('/api/live/window')).json()).unsaved, true);
+  } finally { await f.close(); }
+});
+
+test('a call whose first sound is still on its way when the microphone has ended is being saved, not over', async () => {
+  const f = await appFixture(false);
+  try {
+    const now = async () => { const { recording, saving, unsaved } = await (await f.request('/api/live/window')).json(); return { recording: Boolean(recording), saving, unsaved }; };
+    assert.deepEqual(await now(), { recording: true, saving: false, unsaved: false });
+    await f.end(f.mic);
+    assert.deepEqual(await now(), { recording: false, saving: true, unsaved: false });
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: true, unsaved: true })).status, 200);
+    assert.deepEqual(await now(), { recording: false, saving: false, unsaved: true });
   } finally { await f.close(); }
 });
 

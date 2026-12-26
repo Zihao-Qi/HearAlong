@@ -3435,11 +3435,12 @@ try { navigator.mediaSession.setActionHandler('enterpictureinpicture', () => { i
  * What the desktop hare asks of this page (desktop/main.cjs calls it, often in a window that is not shown): start a recording or go
  * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
  */
-window.hareAct = async ({ do: act, what = null, meeting = null, app = null, until = Infinity }) => {
+window.hareAct = async ({ do: act, what = null, meeting = null, app = null, until = Infinity, problem = '' }) => {
   if (act === 'busy') return Boolean(capture || requestingMic);
   while (!startupDone) await new Promise(done => setTimeout(done, 50));
   const known = !meeting || status?.meetings.some(m => m.id === meeting);
   const refuse = problem => { log(problem, true); return { problem }; }; // the hare's Open leads to Activity
+  if (act === 'failed') return refuse(problem);
   if (act === 'record') {
     await capture?.stopping; // Continue, asked for while the recording before is still being saved
     if (Date.now() > until) return refuse('Asked too long ago.');

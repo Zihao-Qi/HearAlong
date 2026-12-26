@@ -100,6 +100,7 @@ try {
   await step('a recording that cannot start says so', async () => {
     await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });
     assert.ok((await act(page, { do: 'record' })).problem);
+    await act(page, { do: 'failed', problem: 'Fictional reason' }); assert.match((await page.locator('#log .error').first().textContent())!, /Fictional reason/, 'what only the shell knows is in Activity too');
   });
   await step('without a hare the section stays the mini window\'s', async () => {
     const plain = await open(false); await act(plain, { do: 'show', what: 'settings' }); await plain.locator('#mini-by-itself').waitFor({ state: 'visible' });

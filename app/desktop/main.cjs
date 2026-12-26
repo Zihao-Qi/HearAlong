@@ -198,7 +198,7 @@ function launch() {
       if (alone && shown.mode === 'stopped') show(IDLE);
       // Nobody sees a problem of a hidden hare, or of none: the window says it.
       if (shown.mode === 'problem' && (alone || hareChoices?.shown === false)) {
-        const { activity } = shown; if (!main?.isVisible()) open(); show(IDLE);
+        const { activity } = shown; if (!frontmost()) open(); show(IDLE); // also a window that is open behind another app
         if (activity) void inPage({ do: 'show', what: 'activity' }).catch(() => {});
       }
       // A recording in a window that is not shown always shows somewhere: without a hare, or when it does not stop, that is the window.
@@ -270,7 +270,11 @@ function launch() {
     if (began === undefined) { show(IDLE); open(); return; }
     if (began.problem) throw Object.assign(new Error(began.problem), { activity: true });
     for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
-    if (shown.mode === 'preparing') throw new Error('No sound arrived.');
+    if (shown.mode === 'preparing') {
+      const problem = 'No sound was saved in the first 15 seconds.';
+      await Promise.race([inPage({ do: 'failed', problem }), delay(3000, null, { ref: false })]).catch(() => {}); // Activity says it too
+      if (shown.mode === 'preparing') throw Object.assign(new Error(problem), { activity: true });
+    }
   }
   /** The apps playing sound now, said again whenever they change, while the hare shows the list. */
   async function listCalls() {

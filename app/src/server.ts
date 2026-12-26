@@ -1098,7 +1098,8 @@ export async function startServer(options: {
           const about = asked && appStore.meetings().some(m => m.id === asked) ? asked : null;
           const written = about && !notesJobs.busy(about) ? await notesJobs.status(about) : null;
           send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null,
-            unsaved: liveView.unsaved(),
+            // The call's first sound may still be on its way when the microphone has ended: not over until the call is.
+            saving: !now && appCapture.command()?.recordingId === liveView.recordingId(), unsaved: liveView.unsaved(),
             recording: now ? { since: clock() - (liveView.clockMs() ?? now.clockMs), stopping: liveView.stopping(),
               call: appCapture.state && appCapture.state.recordingId === liveView.recordingId() ? appCapture.state.app : null,
               ...hareRecording(clock(), now.sources.map(s => ({ ...s, soundAt: capture.soundAt(s.source) })), liveView.callEnded(now.sources), liveView.notices(now.sources).includes(NOTICES.savingBehind)) } : null,
@@ -1686,13 +1687,15 @@ export async function startServer(options: {
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }
           lastPcmAt.set(meetingId, clock());
           recording.set(meetingId, (recording.get(meetingId) ?? new Set()).add(source));
-          if (late()) await leave(pageId as string); // handled only after its page's goodbye: saved, and over again at once
+          const left = late();
+          if (left) await leave(pageId as string); // handled only after its page's goodbye: saved, and over again at once
           if (source.startsWith('app:')) appCapture.frame(source);
           boardActive.add(meetingId);
           const pending = Number(req.headers['x-pending']);
           const clockStart = Number(req.headers['x-clock-start']);
           const named = String(req.headers['x-recording'] ?? '');
-          liveView.frame(source, /^[a-f0-9-]{36}$/.test(named) ? named : null, req.headers['x-pending'] !== undefined && Number.isInteger(pending) && pending >= 0 ? pending : null,
+          // A left recording's frame never takes the place of the one that may have begun since.
+          if (!left) liveView.frame(source, /^[a-f0-9-]{36}$/.test(named) ? named : null, req.headers['x-pending'] !== undefined && Number.isInteger(pending) && pending >= 0 ? pending : null,
             req.headers['x-clock-start'] !== undefined && Number.isFinite(clockStart) ? clockStart : null);
           // A Stop asked from the mini view, and a quit, reach the page here: frames keep coming while a hidden page's timers are slowed.
           send(res, 201, { id: frame.id, sequence: frame.sequence, stop: liveView.stopFor(source), quit: shuttingDown }); return;

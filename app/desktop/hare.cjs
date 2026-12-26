@@ -32,8 +32,10 @@ function hareState(was, live, { front = false, waiting = null, now = Date.now() 
       talking: r.talking, quiet: r.quiet, note: NOTES[r.note] ?? null, warn: r.quiet || r.note === 'call-ended' || r.note === 'saving', calm: front };
   }
   if (was.mode === 'preparing') return was;
+  if (['rec', 'stopping'].includes(was.mode) && live.saving) return { ...was, mode: 'stopping' };
   if (['rec', 'stopping'].includes(was.mode) && live.unsaved) return { mode: 'problem', meeting: was.meeting, note: 'Check the recording in HearAlong', brief: true, activity: true };
   if (was.mode === 'rec' || was.mode === 'stopping') return front ? IDLE : { mode: 'stopped', seconds: was.seconds, notes: Boolean(live.canWriteNotes), meeting: was.meeting };
+  if (was.activity) return was; // only a new recording comes before it, not another meeting's notes
   const writing = waiting ?? live.writing;
   if (writing) return { mode: 'notes', meeting: writing, note: WORK.notes, calm: front };
   if (was.mode === 'notes' && was.meeting && live.meeting?.id === was.meeting) {
@@ -42,7 +44,7 @@ function hareState(was, live, { front = false, waiting = null, now = Date.now() 
     return live.meeting.notes === 'written' ? { mode: 'ready', meeting: was.meeting } : { mode: 'problem', meeting: was.meeting, note: 'Write the notes in HearAlong' };
   }
   if (was.mode === 'notes' && was.meeting) return was; // the reply is about another meeting: ask again
-  if (front && !was.activity) return IDLE;
+  if (front) return IDLE;
   if (['stopped', 'ready', 'problem'].includes(was.mode)) return was;
   return live.work?.working && !live.work.pageOpen ? { mode: 'work', note: WORK[live.work.kind] ?? 'Working…', calm: true } : IDLE;
 }
