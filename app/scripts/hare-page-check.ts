@@ -79,7 +79,7 @@ try {
     let letGo = () => {}; const held = new Promise<void>(done => { letGo = done; }); await page.route('**/upload', async route => { await held; await route.abort(); });
     await page.locator('#replay-file').setInputFiles({ name: 'fictional.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(64) });
     const asked = page.waitForRequest('**/upload'); await page.evaluate(() => document.getElementById('replay')!.click()); await asked;
-    assert.match((await act(page, { do: 'record' })).problem!, /import or replay/); const over = page.waitForEvent('requestfailed'); letGo(); await over; await page.unroute('**/upload');
+    assert.match((await act(page, { do: 'record' })).problem!, /import or replay/); assert.match((await page.locator('#log .error').first().textContent())!, /import or replay/, 'also in Activity, where the hare\'s Open leads'); const over = page.waitForEvent('requestfailed'); letGo(); await over; await page.unroute('**/upload');
     assert.equal((await (await page.request.get(`${app.url}/api/live/window`)).json()).recording, null);
   });
   await step('the microphone is allowed only after the hare has given up: no recording begins, and it is let go', async () => {

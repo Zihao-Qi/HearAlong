@@ -200,11 +200,12 @@ export class LiveCapture {
   }
   /** Goodbye is explicit, not inferred from a missing heartbeat or a sleeping laptop. */
   async abandonPage(pageId: string) {
-    for (const session of this.store.openRecordings().filter(s => s.pageId === pageId)) {
-      this.state(session.meetingId, session.source).left = true; // nothing records there now; a frame would say otherwise
-      await this.abandon(session.meetingId, session.source, false);
-    }
+    const sessions = this.store.openRecordings().filter(s => s.pageId === pageId);
+    for (const s of sessions) this.state(s.meetingId, s.source).left = true; // all at once, before any is sealed: nothing records there now
+    for (const s of sessions) await this.abandon(s.meetingId, s.source, false);
   }
+  /** Its page said goodbye, so its last part-second is refused on purpose. */
+  wasLeft(meetingId: string, source: string): boolean { const s = this.sources.get(source); return s?.meetingId === meetingId && s.left; }
   private abandon(meetingId: string, source: string, recoveringOnly: boolean) {
     const state = this.state(meetingId, source);
     return this.checkpoint(state, source, async () => {

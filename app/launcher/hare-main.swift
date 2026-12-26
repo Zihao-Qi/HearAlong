@@ -68,7 +68,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private var going: [String: Any]?
     /** The list of calls is asked for only while it shows. */
     private var view = View.main { didSet { if oldValue == .calls && view != .calls { calls = nil; link.send(["do": "nocalls"]) } } }
-    private var over = false, auto = false, turn = 0, held: (x: CGFloat, y: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0
+    private var over = false, auto = false, turn = 0, held: (x: CGFloat, y: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0, backed = false
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
     private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
@@ -215,7 +215,10 @@ final class Hare: NSObject, NSApplicationDelegate {
         switch a {
         case .pickSource: view = .sources
         case .source(let online): settings.online = online; save(); view = .main
-        case .back: view = .main; wants = nil; cancel("auto")
+        case .back:
+            // HearAlong is on its way already: it hears that nothing is wanted, and closes again unseen.
+            if wants != nil, !link.connected { backed = true; after("backed", 20) { [weak self] in self?.backed = false } }
+            view = .main; wants = nil; cancel("auto")
         case .start: guard fresh() else { return }; if settings.online { view = .calls; auto = true; ask(["do": "calls"]); after("auto", 90) { [weak self] in guard let self else { return }; self.auto = false; self.view = .main; self.wants = nil; self.render() } } else { auto = true; ask(["do": "start"]) }
         case .call(let id): guard fresh() else { return }; let name = calls?.first { $0.id == id }?.name ?? ""; view = .main; auto = true; ask(["do": "start", "app": ["id": id, "name": name]])
         case .stop: guard fresh() else { return }; link.send(["do": "stop"])
@@ -252,7 +255,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func lineChanged(_ connected: Bool) {
         if connected {
             cancel("launch", "alone"); if wants != nil { after("launch", 50) { [weak self] in self?.unheard() } } // it is there, and starts
-            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? NSNull(), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace()
+            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? (backed ? ["do": "nocalls"] : NSNull()), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace(); backed = false; cancel("backed")
         } else {
             // HearAlong has closed. Notes that are ready stay to be opened; everything else is over.
             if wants == nil, told.mode == "preparing" { wants = going }; going = nil
@@ -338,7 +341,7 @@ final class Hare: NSObject, NSApplicationDelegate {
 
     // MARK: tests (only with HEARALONG_HARE_TEST=1): the same functions the mouse reaches
     private func test(_ m: [String: Any]) {
-        if let wait = m["later"] as? Double { var rest = m; rest["later"] = nil; after("test", wait) { [weak self] in self?.test(rest) }; return }
+        if let wait = m["later"] as? Double { var rest = m; rest["later"] = nil; after("test\(wait)", wait) { [weak self] in self?.test(rest) }; return }
         if let inside = m["point"] as? Bool { pretend = inside; pointed(inside) }
         if m["click"] as? Bool == true { clicked() }
         if let by = m["drag"] as? Double, let f = screen?.frame { pretendMouse = NSPoint(x: f.midX, y: f.minY + 20); grab(0); for i in 1...8 { move(CGFloat(by) * CGFloat(i) / 8) }; release(); pretendMouse = nil }
@@ -347,7 +350,10 @@ final class Hare: NSObject, NSApplicationDelegate {
             pretendMouse = NSPoint(x: x, y: f.minY + 20); grab(x); pretendMouse = NSPoint(x: x, y: to.minY + 20); move(x); release(); pretendMouse = nil
         }
         if let title = m["press"] as? String { (box.subviews.compactMap { $0 as? HareButton }.first { $0.title == title })?.performClick(nil) }
-        if m["menu"] as? String == "Hide the hare" { show(false) } else if let t = m["menu"] as? String { menu().items.first { $0.title == t }.map { ($0 as? HareMenuItem)?.run() } }
+        if m["menu"] as? String == "Hide the hare" { show(false) } else if let t = m["menu"] as? String {
+            let bar = NSMenu(); if tray != nil { menuNeedsUpdate(bar) }
+            (bar.items + menu().items).first { $0.title == t }.map { ($0 as? HareMenuItem)?.run() }
+        }
         if m["look"] as? Bool == true { link.send(look()) }
     }
     private func look() -> [String: Any] {
@@ -362,7 +368,7 @@ extension Hare: NSMenuDelegate {
         if told.mode == "rec" { let line = NSMenuItem(title: "Recording \(hareClock(Int(Date().timeIntervalSince(told.since))))", action: nil, keyEquivalent: ""); line.isEnabled = false; items += [line, item("Stop") { [weak self] in self?.act(.stop) }] }
         else if told.mode == "ready" { items.append(item("Open the notes") { [weak self] in self?.act(.openNotes) }) }
         else if let what = told.note, told.mode == "notes" || told.mode == "work" { let line = NSMenuItem(title: what, action: nil, keyEquivalent: ""); line.isEnabled = false; items.append(line) }
-        else if idle { items.append(item("Start recording") { [weak self] in self?.ask(["do": "start"]); self?.render() }) }
+        else if idle { items.append(item(settings.online ? "Start recording in person" : "Start recording") { [weak self] in self?.ask(["do": "start"]); self?.render() }) }
         items += [.separator(), item("Show the hare") { [weak self] in self?.show(true) }, item("Open HearAlong") { [weak self] in self?.open("window") }, .separator(), item("Quit HearAlong") { [weak self] in self?.quit() }]
         m.autoenablesItems = false; m.items = items
     }

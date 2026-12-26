@@ -3439,19 +3439,20 @@ window.hareAct = async ({ do: act, what = null, meeting = null, app = null, unti
   if (act === 'busy') return Boolean(capture || requestingMic);
   while (!startupDone) await new Promise(done => setTimeout(done, 50));
   const known = !meeting || status?.meetings.some(m => m.id === meeting);
+  const refuse = problem => { log(problem, true); return { problem }; }; // the hare's Open leads to Activity
   if (act === 'record') {
     await capture?.stopping; // Continue, asked for while the recording before is still being saved
-    if (Date.now() > until) return { problem: 'Asked too long ago.' };
+    if (Date.now() > until) return refuse('Asked too long ago.');
     if (capture || requestingMic) return { meeting: capture?.owner ?? meetingId };
-    if (!known) return { problem: 'The meeting is no longer there.' };
+    if (!known) return refuse('The meeting is no longer there.');
     // As the page's own Start: an import that ends would show its meeting, and stop this recording.
-    if (busy || replayPlaying()) return { problem: 'Wait for the import or replay to finish.' };
-    if (!status?.config.available) return { problem: 'Get the speech model first.' };
+    if (busy || replayPlaying()) return refuse('Wait for the import or replay to finish.');
+    if (!status?.config.available) return refuse('Get the speech model first.');
     try {
       if (meeting) selectMeeting(meeting);
       await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null, until });
       return { meeting: capture?.owner ?? meetingId };
-    } catch (error) { log(error.message, true); return { problem: error.message }; }
+    } catch (error) { return refuse(error.message); }
   }
   if (what !== 'settings' && what !== 'activity') closePanel();
   if (meeting && known && !capture) selectMeeting(meeting);

@@ -664,6 +664,13 @@ export async function startServer(options: {
     // page id → the last request number its goodbye covered: a numbered request at or below it arrived late, after the
     // goodbye, and does not register the page again. Kept 3 min, as long as a silent page would count anyway.
     const departed = new Map<string, { seq: number; at: number }>();
+    /** The page has closed: what it recorded is over. */
+    const leave = async (id: string) => {
+      const left = appStoreRef.openRecordings().filter(s => s.pageId === id);
+      await capture.abandonPage(id);
+      for (const s of left) recording.get(s.meetingId)?.delete(s.source);
+      audioRetention.observe();
+    };
     // The installed app's server stops by itself once its window is gone and nothing is in progress. A page silent for 3 min
     // (hidden and throttled, or closed without its goodbye) no longer counts. Until a first page has come, a minute's grace.
     let seenPage = false;
@@ -916,8 +923,9 @@ export async function startServer(options: {
         // Open pages (the installed app's window, tabs): each says who it is with every request, and goodbye when it closes.
         const pageId = req.headers['x-page'];
         const pageSeq = Number(req.headers['x-page-seq']);
-        const late = typeof pageId === 'string' && Number.isSafeInteger(pageSeq) && pageSeq <= (departed.get(pageId)?.seq ?? -1);
-        if (typeof pageId === 'string' && pageId.length <= 64 && !late) {
+        // Without a number it is the capture program's, sent for that page: after the goodbye it does not open the page again.
+        const late = () => typeof pageId === 'string' && (Number.isSafeInteger(pageSeq) ? pageSeq <= (departed.get(pageId)?.seq ?? -1) : departed.has(pageId));
+        if (typeof pageId === 'string' && pageId.length <= 64 && !late()) {
           pages.set(pageId, Date.now()); seenPage = true;
           if (Number.isSafeInteger(pageSeq)) departed.delete(pageId);
           // Only an actual frame reclaims a recovering source; a page heartbeat does not prove it is still capturing.
@@ -931,10 +939,7 @@ export async function startServer(options: {
             appCapture.stop();
             appCapture.ended(appCapture.state.source);
           }
-          const departedSources = appStore.openRecordings().filter(s => s.pageId === departedId);
-          await capture.abandonPage(departedId);
-          for (const session of departedSources) recording.get(session.meetingId)?.delete(session.source);
-          audioRetention.observe();
+          await leave(departedId);
           res.writeHead(204).end(); return;
         }
         if (req.method === 'GET' && url.pathname === '/api/setup') { send(res, 200, setupStatus()); return; }
@@ -1681,6 +1686,7 @@ export async function startServer(options: {
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }
           lastPcmAt.set(meetingId, clock());
           recording.set(meetingId, (recording.get(meetingId) ?? new Set()).add(source));
+          if (late()) await leave(pageId as string); // handled only after its page's goodbye: saved, and over again at once
           if (source.startsWith('app:')) appCapture.frame(source);
           boardActive.add(meetingId);
           const pending = Number(req.headers['x-pending']);
@@ -1696,7 +1702,7 @@ export async function startServer(options: {
           const source = String(value.source ?? '');
           if (!/^(mic|tab|app):[a-f0-9-]{36}$/.test(source)) throw new HttpError(400, 'Invalid audio source ID.');
           const lastSequence = value.lastSequence === null ? null : numberInRange(value.lastSequence, 0, 1_000_000, 'Last sequence');
-          if (value.unsaved === true) liveView.lost(source);
+          if (value.unsaved === true && !capture.wasLeft(meetingId, source)) liveView.lost(source);
           let result;
           try { result = await capture.end(meetingId, source, lastSequence); }
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }

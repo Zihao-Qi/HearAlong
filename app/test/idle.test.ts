@@ -92,6 +92,7 @@ test('a request that arrives after its page\'s goodbye does not reopen the page;
     await call('/api/status', 'closing', 2);
     await fetch(`${app.url}/api/bye?page=closing&seq=2`, { method: 'POST', headers: { Cookie: cookie, Origin: app.url } });
     await call('/api/status', 'closing', 2);
+    await call('/api/live/capture', 'closing'); // the capture program, for that page: it has no number
     t.mock.timers.tick(5000);
     assert.deepEqual(reasons, [], 'the restored page is open');
     await fetch(`${app.url}/api/bye?page=restored&seq=3`, { method: 'POST', headers: { Cookie: cookie, Origin: app.url } });

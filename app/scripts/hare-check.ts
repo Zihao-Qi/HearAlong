@@ -103,6 +103,11 @@ try {
   app.say({ state: { mode: 'work', note: 'Transcribing…', calm: true } }); await app.see('other work shows without a box', l => l.pose === 'notes' && !l.box.length); app.say({ state: { mode: 'idle' } });
   app.say({ state: { ...rec, since: Date.now(), calm: true } }); await app.see('HearAlong in front: no box by itself', l => l.pose === 'quiet' && !l.box.length); app.say({ state: { mode: 'idle' } });
   app.say({ click: true }); await app.see('the box by a click', l => has(l, 'Start')); app.say({ press: 'Online call' }); await app.see('the sources again', l => has(l, 'Microphone')); app.say({ press: 'Microphone' }); await app.see('in person again', l => has(l, 'In person'));
+  // Back while HearAlong is only on its way: it hears that nothing is wanted, so its window stays unseen. Only that one time.
+  app.say({ press: 'In person' }); await app.see('the sources once more', l => has(l, 'Microphone + online call')); app.say({ press: 'Microphone + online call' }); await app.see('online', l => has(l, 'Online call', 'Start'));
+  await wait(520); app.say({ later: 0.3, press: 'Start' }); app.say({ later: 0.6, press: 'Back' }); app.close(); await wait(1000); assert.ok(existsSync(launched)); rmSync(launched);
+  app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'nocalls' }); app.close(); app = await App.open(); assert.equal(app.greeting.wants, null); ok('Back before HearAlong is there: nothing is wanted');
+  app.say({ click: true }); await app.see('the box for the last part', l => has(l, 'Online call')); app.say({ press: 'Online call' }); await app.see('sources', l => has(l, 'Microphone')); app.say({ press: 'Microphone' }); await app.see('in person for the last part', l => has(l, 'In person'));
   // With nobody on the line, Start opens HearAlong; a caller that says nothing hears nothing. The test hook works over the line, so
   // the press is asked for just before the line closes and falls due after it.
   await wait(520); app.say({ later: 0.3, press: 'Start' }); app.close(); await wait(700); assert.ok(existsSync(launched)); ok('Start with HearAlong closed opens it');

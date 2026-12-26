@@ -253,12 +253,23 @@ test('goodbye permanently ends app admission; a late frame cannot reopen an aban
     const endedAt = f.endedAt();
     assert.notEqual(endedAt, null);
     assert.equal((await f.pcm(f.source, 1)).status, 409);
+    // The capture program then says that its last part-second was not saved: refused on purpose, so nothing is missing.
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: false, unsaved: true, message: 'Fictional refusal' })).status, 200);
+    assert.equal((await (await f.request('/api/live/window')).json()).unsaved, false, 'left, as the user chose');
     assert.equal(f.endedAt(), endedAt);
     assert.equal(f.server.store.openRecordings().length, 0);
     assert.equal(f.server.capture.sourceEnded(f.source), true);
     assert.equal((await f.state()).ended, true);
     assert.throws(() => f.server.store.claimRecording(f.meeting.id, f.source, 'page'), /ended|abandoned/i);
     assert.equal(f.endedAt(), endedAt);
+  } finally { await f.close(); }
+});
+
+test('call sound that could not be saved is told, unless its page was left', async () => {
+  const f = await appFixture();
+  try {
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: false, unsaved: true, message: 'Fictional failure' })).status, 200);
+    assert.equal((await (await f.request('/api/live/window')).json()).unsaved, true);
   } finally { await f.close(); }
 });
 

@@ -91,6 +91,8 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     await delay(2500); await say({ click: true }); await until(() => windows(pid)[0], 'the transcript again');
     await inPage('/mini.html', async page => { await page.locator('.stop').click(); await page.getByRole('button', { name: 'Stop recording' }).click(); });
     const seen = []; await see('saved again', l => { seen.push(...windows(pid).filter(w => w.Width >= 640)); return has(l, 'Saved', 'Write notes'); }, 12000); assert.deepEqual(seen, [], 'HearAlong\'s window does not come up'); passed('the transcript\'s own Stop leaves HearAlong\'s window unseen'); await see('saved again', l => has(l, 'Saved', 'Write notes'), 12000);
+    // Another meeting is the one last looked at: the notes' own must come back with them.
+    const other_ = await engine('/api/meetings', {}); await inPage(`:${PORT}/`, page => page.evaluate(id => localStorage.setItem('meeting-id', id), other_.id));
     await press('Write notes'); await see('writing notes', l => l.pose === 'notes'); await see('ready', l => l.pose === 'ready', 20000); passed('the notes are written once the last words are in');
     await until(() => !alive(pid), 'HearAlong closes by itself', 25000); assert.equal((await say({})).pose, 'ready'); passed('HearAlong has closed by itself; the hare still holds the notes up');
 
@@ -119,6 +121,13 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     await say({ click: true }); await see('Start is there', l => has(l, 'Start')); await delay(520); process.kill(ending, 'SIGTERM'); await say({ press: 'Start' });
     await until(() => !alive(stuck), 'HearAlong ends', 20000); cookie = ''; await see('recording in the next one', l => ['quiet', 'talking'].includes(l.pose) && has(l, 'Stop'), 25000); await recording(); passed('Start while HearAlong is ending records in the next one');
     await press('Stop'); await see('saved at last', l => has(l, 'Saved'), 12000);
+    // Nobody sees the box of a hidden hare: when sound is not saved, HearAlong's window comes, open where the reason is.
+    await see('at rest', l => l.pose === 'asleep', 15000); await say({ menu: 'Hide the hare' }); await see('hidden', l => l.tray); await say({ menu: 'Start recording' }); await until(async () => (await engine('/api/live/window')).recording, 'the menu bar starts one', 25000);
+    const unseen = await until(shell, 'its process'); assert.deepEqual(windows(unseen).filter(w => w.Width >= 640), [], 'recorded unseen');
+    await inPage(`:${PORT}/`, async page => {
+      await page.route('**/pcm', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Fictional refusal"}' }));
+      await until(() => windows(unseen).some(w => w.Width >= 640), 'its window comes', 12000); await page.locator('#log .error').first().waitFor({ state: 'visible', timeout: 4000 }); assert.match(await page.locator('#log .error').first().textContent(), /could not be saved/);
+    }); passed('a hidden hare: the window says what was not saved');
     }
     console.log(`hare and HearAlong${part ? ` (${part})` : ''}: ALL OK`);
   } catch (error) {
