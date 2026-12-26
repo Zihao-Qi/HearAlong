@@ -31,6 +31,7 @@ function hareState(was, live, { front = false, waiting = null, now = Date.now() 
       talking: r.talking, quiet: r.quiet, note: NOTES[r.note] ?? null, warn: r.quiet || r.note === 'call-ended' || r.note === 'saving', calm: front };
   }
   if (was.mode === 'preparing') return was;
+  if (['rec', 'stopping'].includes(was.mode) && live.unsaved && !front) return { mode: 'problem', meeting: was.meeting, note: 'Check the recording in HearAlong', brief: true };
   if (was.mode === 'rec' || was.mode === 'stopping') return front ? IDLE : { mode: 'stopped', seconds: was.seconds, notes: Boolean(live.canWriteNotes), meeting: was.meeting };
   const writing = waiting ?? live.writing;
   if (writing) return { mode: 'notes', meeting: writing, note: WORK.notes, calm: front };
@@ -52,8 +53,15 @@ function sameState(a, b) {
 /** How long until the engine is asked again: often only while there is something to follow. */
 function pollDelay(mode, miniShown) { return miniShown || ['rec', 'stopping', 'preparing'].includes(mode) ? 500 : ['idle', 'ready', 'problem'].includes(mode) ? 2000 : 1000; }
 /** A window made only for a recording started from the hare goes once nothing needs it; the engine then ends by itself. `brief`: a
- * recording that did not start, whose page says why. */
+ * recording that did not start, or could not be saved to its end: its page says why. */
 function windowDone(state) { return !['preparing', 'rec', 'stopping', 'stopped'].includes(state.mode) && !state.brief; }
+/** The call recorded with the microphone now, however it was begun, so that Continue goes on with the same: the engine's, or else the
+ * one the hare asked for (`wanted`), which may only play sound later. `last`: what was known until now. */
+function callNow(last, live, wanted) {
+  if (!live.recording) return last;
+  const same = last?.session === live.session;
+  return { session: live.session, meeting: live.meetingId, call: live.recording.call ?? (same ? last.call : wanted) ?? null };
+}
 /** Whether what the hare asks for shows HearAlong's window. */
 function opensWindow(wish) { return wish?.do === 'open'; }
 /** The mini view above the hare: `place` is in the Mac's own coordinates, which count up from the main screen's lower edge. */
@@ -122,4 +130,4 @@ class HareLine {
   }
   close() { this.onClose = () => {}; this.closed = true; this.socket.destroy(); }
 }
-module.exports = { hareState, sameState, pollDelay, windowDone, opensWindow, abovePlace, hareBinary, spawnHare, HareLine, IDLE, HARE_SOURCES: SOURCES, HARE_SWIFT: SWIFT };
+module.exports = { hareState, sameState, pollDelay, windowDone, opensWindow, callNow, abovePlace, hareBinary, spawnHare, HareLine, IDLE, HARE_SOURCES: SOURCES, HARE_SWIFT: SWIFT };

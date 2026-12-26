@@ -1093,7 +1093,9 @@ export async function startServer(options: {
           const about = asked && appStore.meetings().some(m => m.id === asked) ? asked : null;
           const written = about && !notesJobs.busy(about) ? await notesJobs.status(about) : null;
           send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null,
+            unsaved: liveView.unsaved(),
             recording: now ? { since: clock() - (liveView.clockMs() ?? now.clockMs), stopping: liveView.stopping(),
+              call: appCapture.state && appCapture.state.recordingId === liveView.recordingId() ? appCapture.state.app : null,
               ...hareRecording(clock(), now.sources.map(s => ({ ...s, soundAt: capture.soundAt(s.source) })), liveView.callEnded(now.sources), liveView.notices(now.sources).includes(NOTICES.savingBehind)) } : null,
             writing: notesJobs.writing(), canWriteNotes: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off'),
             meeting: about ? { id: about, coming: stillComing(about), notes: !written ? 'running' : written.job ? 'failed' : written.notes ? 'written' : null } : null,
@@ -1694,6 +1696,7 @@ export async function startServer(options: {
           const source = String(value.source ?? '');
           if (!/^(mic|tab|app):[a-f0-9-]{36}$/.test(source)) throw new HttpError(400, 'Invalid audio source ID.');
           const lastSequence = value.lastSequence === null ? null : numberInRange(value.lastSequence, 0, 1_000_000, 'Last sequence');
+          if (value.unsaved === true) liveView.lost(source);
           let result;
           try { result = await capture.end(meetingId, source, lastSequence); }
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }

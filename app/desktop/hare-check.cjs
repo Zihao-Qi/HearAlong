@@ -83,7 +83,9 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);
     await press('Continue'); await see('recording again', l => ['quiet', 'talking'].includes(l.pose), 12000);
     assert.equal((await until(async () => { const w = await engine('/api/live/window'); return w.recording && w; }, 'recording again')).meetingId, first.meetingId); passed('Continue goes on with the same meeting');
-    const [crashed] = hares(); process.kill(crashed, 'SIGKILL'); await see('a new hare shows the recording', l => ['quiet', 'talking'].includes(l.pose), 8000); assert.equal(hares().length, 1); assert.notEqual(hares()[0], crashed); passed('a hare that is gone comes back, and the recording went on');
+    const saved_ = async () => (await engine(`/api/meetings/${first.meetingId}`)).audioEndMs ?? 0, growing = async label => { const from = await saved_(); await until(async () => await saved_() > from, label, 6000); };
+    await growing('its sound is saved');
+    const [crashed] = hares(); process.kill(crashed, 'SIGKILL'); await see('a new hare shows the recording', l => ['quiet', 'talking'].includes(l.pose), 8000); assert.equal(hares().length, 1); assert.notEqual(hares()[0], crashed); await growing('sound is still saved'); passed('a hare that is gone comes back, and the recording went on');
     // Stopped with the transcript's own button this time: HearAlong's window stays unseen.
     await delay(2500); await say({ click: true }); await until(() => windows(pid)[0], 'the transcript again');
     await inPage('/mini.html', async page => { await page.locator('.stop').click(); await page.getByRole('button', { name: 'Stop recording' }).click(); });

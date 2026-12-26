@@ -6,10 +6,10 @@ import { NOTICES, SAVING_BEHIND_FRAMES, type Notice } from '../public/live-share
 
 export type MiniState = 'auto' | 'open' | 'closed';
 export type MiniAction = 'away' | 'open' | 'closed';
-type Session = { id: number; recording: string | null; sources: Set<string>; state: MiniState; tabEnded: boolean; stop: Set<string> | null; clockStart: number | null };
+type Session = { id: number; recording: string | null; sources: Set<string>; state: MiniState; tabEnded: boolean; stop: Set<string> | null; clockStart: number | null; unsaved: boolean };
 
 export class LiveView {
-  private session: Session = { id: 0, recording: null, sources: new Set(), state: 'auto', tabEnded: false, stop: null, clockStart: null };
+  private session: Session = { id: 0, recording: null, sources: new Set(), state: 'auto', tabEnded: false, stop: null, clockStart: null, unsaved: false };
   private pending = new Map<string, number>();
   private appNotice: Notice | null = null;
   private helperSeenAt = -Infinity;
@@ -31,9 +31,15 @@ export class LiveView {
     if (typeof request.session === 'number') return request.session === this.session.id && this.session.sources.size > 0;
     return Array.isArray(request.sources) && request.sources.some(s => typeof s === 'string' && this.session.sources.has(s));
   }
-  /** A Stop asked from either window, for the sources live now: their frames' replies say stop until the page has stopped. */
+  /** The page could not save all of a source's audio: the end of the recording is said, not only that it is saved. */
+  lost(source: string) { if (this.session.sources.has(source)) this.session.unsaved = true; }
+  unsaved(): boolean { return this.session.unsaved; }
+  /**
+   * A Stop asked from either window, for the whole recording: its frames' replies say stop until the page has stopped. Also for a
+   * source without a frame just now: after the Mac's sleep the microphone may come back later than the call.
+   */
   stop(live: string[]) {
-    this.session.stop = new Set([...(this.session.stop ?? []), ...live]);
+    this.session.stop = new Set([...(this.session.stop ?? []), ...this.session.sources, ...live]);
   }
   /** The sources asked to stop (the app's page also reads them from its transcript poll, in case its uploads are stuck). */
   stopped(): string[] { return [...this.session.stop ?? []]; }
@@ -54,7 +60,7 @@ export class LiveView {
       if (this.session.recording) this.seen.add(this.session.recording);
       for (const old of this.session.sources) this.pending.delete(old);
       this.appNotice = null;
-      this.session = { id: this.session.id + 1, recording: id, sources: new Set(), state: 'auto', tabEnded: false, stop: null, clockStart: null };
+      this.session = { id: this.session.id + 1, recording: id, sources: new Set(), state: 'auto', tabEnded: false, stop: null, clockStart: null, unsaved: false };
     }
     if ((source.startsWith('app:') || source.startsWith('tab:')) && !this.session.sources.has(source)) {
       this.appNotice = null;

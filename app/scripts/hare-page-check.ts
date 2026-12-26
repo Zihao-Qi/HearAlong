@@ -82,6 +82,20 @@ try {
     assert.match((await act(page, { do: 'record' })).problem!, /import or replay/); const over = page.waitForEvent('requestfailed'); letGo(); await over; await page.unroute('**/upload');
     assert.equal((await (await page.request.get(`${app.url}/api/live/window`)).json()).recording, null);
   });
+  await step('the microphone is allowed only after the hare has given up: no recording begins, and it is let go', async () => {
+    await page.evaluate(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); Object.assign(window, { real }); navigator.mediaDevices.getUserMedia = async wanted => { const stream = await real(wanted); await new Promise(done => setTimeout(done, 1500)); Object.assign(window, { late: stream }); return stream; }; });
+    assert.match((await act(page, { do: 'record', until: Date.now() + 700 })).problem!, /over a minute/);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { late: MediaStream }).late.getTracks().map(t => t.readyState)), ['ended']);
+    assert.equal((await (await page.request.get(`${app.url}/api/live/window`)).json()).recording, null);
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = (window as unknown as { real: typeof navigator.mediaDevices.getUserMedia }).real; });
+  });
+  await step('sound that could not be saved is told to the engine, so the hare does not say "Saved"', async () => {
+    const id = (await act(page, { do: 'record' })).meeting!; await recorded(id);
+    const window_ = async () => (await (await page.request.get(`${app.url}/api/live/window`)).json()); assert.equal((await window_()).unsaved, false);
+    await page.route('**/pcm', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Fictional refusal"}' }));
+    const end = Date.now() + 15_000; while ((await window_()).recording) { assert.ok(Date.now() < end, 'the recording ends'); await page.waitForTimeout(150); }
+    assert.equal((await window_()).unsaved, true); await page.unroute('**/pcm'); await page.locator('#start').waitFor({ state: 'visible' });
+  });
   await step('a recording that cannot start says so', async () => {
     await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });
     assert.ok((await act(page, { do: 'record' })).problem);

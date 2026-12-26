@@ -145,7 +145,8 @@ final class HareBoxView: NSView {
     private func fit(_ words: [NSTextField], _ left: CGFloat, _ middle: CGFloat) -> CGFloat { add(words[0], x: left, middle: middle); return ceil(words[0].frame.maxX) + left - 2 }
     private func tick() { if let clock, let since { clock.stringValue = hareClock(Int(Date().timeIntervalSince(since))) } }
     private func run() {
-        timer?.invalidate(); tick()
+        timer?.invalidate(); timer = nil; tick()
+        if let window, window.isVisible, !window.occlusionState.contains(.visible) { return } // the screen is off: sight() goes on with it
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }; t.tolerance = 0.1; RunLoop.main.add(t, forMode: .common); timer = t
     }
     /** With the screen off, the clock waits too. */

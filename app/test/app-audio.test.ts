@@ -167,7 +167,7 @@ test('loopback app capture: endpoints, PCM, Them labels, notices, Stop and end p
     const capture = await (await request('/api/live/capture')).json();
     assert.equal(capture.appList, true); assert.equal(capture.appCapture.source, remote);
     const window = await (await request('/api/live/window')).json();
-    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'session', 'show', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
+    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'session', 'show', 'unsaved', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
     assert.equal((await pcm(`tab:${randomUUID()}`, 0)).status, 409);
     assert.equal((await pcm(remote, 0)).status, 201);
     const live = (await (await request('/api/live')).json()).recording;
@@ -246,7 +246,10 @@ test('capture poll stops stale capture when the microphone ends', async () => {
 test('goodbye permanently ends app admission; a late frame cannot reopen an abandoned meeting', async () => {
   const f = await appFixture();
   try {
+    const now = async () => (await (await f.request('/api/live/window')).json()).recording;
+    assert.deepEqual((await now()).call, app, 'the call of the recording now, for Continue');
     assert.equal((await f.post('/api/bye?page=page', {})).status, 204);
+    assert.equal(await now(), null, 'left: not a recording for another minute');
     const endedAt = f.endedAt();
     assert.notEqual(endedAt, null);
     assert.equal((await f.pcm(f.source, 1)).status, 409);

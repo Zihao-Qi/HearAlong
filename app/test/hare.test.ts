@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hareRecording, TALKING_MS } from '../src/hare-facts.ts';
 const require = createRequire(import.meta.url);
-const { hareState, sameState, pollDelay, windowDone, opensWindow, abovePlace, HareLine, IDLE } = require('../desktop/hare.cjs');
+const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, HareLine, IDLE } = require('../desktop/hare.cjs');
 
 const source = (name: string, over = {}) => ({ source: `${name}:1`, quiet: false, late: false, soundAt: null as number | null, ...over });
 const nothing = { recording: null, writing: null, canWriteNotes: true, meeting: null, session: null, meetingId: null, work: { working: false, pageOpen: true, kind: null } };
@@ -43,6 +43,8 @@ test('a recording from start to notes, as the hare shows it', () => {
   const stopped = after(stopping, {});
   assert.deepEqual(stopped, { mode: 'stopped', seconds: 60, notes: true, meeting: 'm1' });
   assert.equal(after(rec, { canWriteNotes: false }).notes, false);
+  const lost = after(stopping, { unsaved: true }); assert.deepEqual(lost, { mode: 'problem', meeting: 'm1', note: 'Check the recording in HearAlong', brief: true }, 'not "Saved" when its end is missing');
+  assert.equal(windowDone(lost), false, 'its page says what happened'); assert.equal(after(lost, {}), lost); assert.equal(after(stopping, { unsaved: true }, { front: true }).mode, 'idle', 'the page is in front');
   assert.equal(after(stopped, { work: { working: true, pageOpen: false, kind: 'transcription' } }), stopped, 'its box stays while the words come in');
   const writing = after(stopped, {}, { waiting: 'm1' });
   assert.deepEqual(writing, { mode: 'notes', meeting: 'm1', note: 'Writing notes…', calm: false });
@@ -95,4 +97,11 @@ test('the line: greeting first, nothing in between lost, and the end is noticed'
     hare!.destroy(); await new Promise(done => setTimeout(done, 30)); assert.equal(closed, 1); line.send({ late: true });
     heard.length = 0; const again = await HareLine.open(path, '1.2.3'); let told = 0; again.listen(() => {}, () => told++); await again.quit(); assert.deepEqual(heard.at(-1), { quit: true }); assert.equal(told, 0, 'asked to leave: no surprise');
   } finally { server.close(); await rm(folder, { recursive: true, force: true }); }
+});
+test('Continue goes on with the call of the recording before, however that began', () => {
+  const zoom = { id: 'z', name: 'Zoom' }, meet = { id: 'm', name: 'Meet' }, now = (session: number, call: object | null = null) => ({ session, meetingId: 'm1', recording: { call } });
+  const asked = callNow(null, now(4), zoom); assert.deepEqual(asked, { session: 4, meeting: 'm1', call: zoom }, 'asked for by the hare, not there yet');
+  assert.deepEqual(callNow(asked, now(4), null).call, zoom); assert.deepEqual(callNow(asked, now(4, meet), null).call, meet, 'another call was added in HearAlong');
+  assert.equal(callNow(asked, { recording: null }, null), asked, 'kept until Continue');
+  assert.equal(callNow(asked, now(5), null).call, null, 'the next recording began in HearAlong, in person');
 });

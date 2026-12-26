@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { locations } = require('./locations.cjs');
 const { captureBinary, startCapture } = require('./capture.cjs');
 const { backgroundLabel, backgroundVisible, backgroundQuitText, miniVisible, serverExit, permissionAllowed, navigation } = require('./policy.cjs');
-const { hareState, sameState, pollDelay, windowDone, opensWindow, abovePlace, hareBinary, spawnHare, HareLine, IDLE } = require('./hare.cjs');
+const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, hareBinary, spawnHare, HareLine, IDLE } = require('./hare.cjs');
 const { logger, logTail, availablePort, quitOtherCopy, startServer, ServerSession } = require('./server.cjs');
 
 let config;
@@ -29,7 +29,7 @@ function launch() {
   let focusCount = 0, startupBusy = false, startupError = null;
   // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
   let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', lastCall = null;
-  let bringing = null, stopAsked = 0, stopFor = null, listRun = 0;
+  let bringing = null, stopAsked = 0, stopFor = null, listRun = 0, wantedCall = null;
   let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
   let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
   startAgain();
@@ -177,7 +177,7 @@ function launch() {
     pollBusy = true; clearTimeout(timer);
     try {
       const previous = live?.session;
-      live = await ask();
+      live = await ask(); lastCall = callNow(lastCall, live, shown.mode === 'preparing' ? wantedCall : null);
       await askStop();
       try { await startNotes(); } catch (error) { log(`Notes from the desktop hare: ${error.message}`); show({ mode: 'problem', meeting: shown.meeting, note: 'Write the notes in HearAlong' }); }
       show(hareState(shown, live, { front: frontmost(), waiting }));
@@ -259,12 +259,11 @@ function launch() {
   /** Starts a new recording, or goes on with a meeting. The page records; its window stays unseen unless it has to ask something. */
   async function record({ meeting = null, call = null }) {
     if (live?.recording || shown.mode === 'preparing') return;
-    show({ mode: 'preparing' }); quickUntil = Date.now() + 20000;
+    show({ mode: 'preparing' }); quickUntil = Date.now() + 20000; wantedCall = call;
     if (!config.testing && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') open();
     const began = await Promise.race([inPage({ do: 'record', meeting, app: call, until: Date.now() + 60000 }), delay(60000, { problem: 'It took longer than a minute.' }, { ref: false })]);
     if (began === undefined) { show(IDLE); open(); return; }
     if (began.problem) throw new Error(began.problem);
-    lastCall = { meeting: began.meeting, call };
     for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
     if (shown.mode === 'preparing') throw new Error('No sound arrived.');
   }
@@ -302,8 +301,14 @@ function launch() {
     rest() { if (shown.mode === 'stopped') { shown = IDLE; void poll(); } },
     async transcript(wish) { miniAsked = miniTold = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
     async open(wish) {
-      hare?.send({ heard: true }); if (['ready', 'problem'].includes(shown.mode)) show(IDLE); open();
-      if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
+      open();
+      try {
+        if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
+        else if (loaded) await api.request('/api/helper/status');
+      } catch (error) { log(`Desktop hare, open: ${error.message}`); if (loaded) await leaving(); } // the window is there, and says what to do
+      if (quitting) return; // it was just ending: the hare says it again to the next HearAlong
+      if (['ready', 'problem'].includes(shown.mode)) shown = IDLE;
+      hare?.send({ heard: true }); hare?.send({ state: shown });
     },
     quit: () => { hare?.send({ heard: true }); app.focus({ steal: true }); return requestQuit(); }, // its question must be in front
   };
@@ -466,6 +471,7 @@ function launch() {
             if (binary && !capture) capture = startCapture(binary, config, server.child.pid, log);
             loaded = true;
             if (main) await loadPage();
+            if (shown.mode === 'problem') show(IDLE); // it has been put right
             started.resolve(); await poll(); void bringHare(); return;
           }
         } catch { /* Wait for owned server, never adopt another server. */ }

@@ -47,7 +47,7 @@ test('the mini window opens by itself once per recording; closed by hand it stay
   assert.equal(view.has(m1), false);
 });
 
-test('a Stop reaches only the sources live when it was asked, and a late request about an earlier recording does nothing', () => {
+test('a Stop reaches the whole recording it was asked for, and a late request about an earlier recording does nothing', () => {
   const view = new LiveView(() => 0);
   const m1 = mic();
   record(view, 'r1', m1);
@@ -60,9 +60,13 @@ test('a Stop reaches only the sources live when it was asked, and a late request
   assert.equal(view.stopping(), true);
   assert.equal(view.stopFor(m1), true);
   assert.deepEqual(view.stopped(), [m1]);
+  // The microphone without a frame just then (the Mac has slept; only the call is back) is stopped all the same.
+  const call = `app:${crypto.randomUUID()}`; record(view, 'r1', call); view.stop([call]);
+  assert.equal(view.stopFor(m1), true); assert.equal(view.stopFor(call), true); assert.deepEqual(view.stopped(), [m1, call]);
+  assert.equal(view.unsaved(), false); view.lost(mic()); assert.equal(view.unsaved(), false, 'not of this recording'); view.lost(call); assert.equal(view.unsaved(), true);
   const m2 = mic();
   record(view, 'r2', m2);
-  assert.equal(view.stopping(), false, 'a new recording is not stopping');
+  assert.equal(view.unsaved(), false); assert.equal(view.stopping(), false, 'a new recording is not stopping');
   assert.equal(view.current({ sources: [m1] }), false, 'a late Stop naming the earlier recording\'s sources is not for this one');
   assert.equal(view.stopFor(m2), false);
   assert.equal(view.current({ session: old }), false, 'a request naming the earlier recording is not for this one');
@@ -154,7 +158,7 @@ test('/api/live: the recording, its clock, Stop through frame replies, the windo
     assert.equal(window.session, live.session);
     // The same reply carries what the desktop hare shows, and the work that goes on.
     assert.ok(Math.abs(window.recording.since - clockStart) < 5, 'the recording\'s time 0 on the wall clock');
-    assert.deepEqual({ ...window.recording, since: 0 }, { since: 0, stopping: false, talking: false, quiet: false, note: null }, 'silence so far, not yet a minute of it');
+    assert.deepEqual({ ...window.recording, since: 0 }, { since: 0, stopping: false, call: null, talking: false, quiet: false, note: null }, 'silence so far, not yet a minute of it');
     assert.equal(window.writing, null); assert.equal(window.canWriteNotes, false, 'no AI here'); assert.equal(window.meeting, null);
     assert.deepEqual(Object.keys(window.work).sort(), ['kind', 'label', 'pageOpen', 'title', 'working']);
     const about = async (id: string) => (await (await request(`/api/live/window?meeting=${id}`)).json()).meeting;

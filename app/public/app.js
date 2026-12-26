@@ -2789,7 +2789,7 @@ function endSource(session, source, why) {
     try { await source.uploads; } catch { saved = false; /* already reported */ }
     // Always end the source on the server: after a failed upload with an unknown last frame (null), so whatever was saved is
     // transcribed now and its live preview is released.
-    try { await recordingEnds.end(`${session.path}/pcm/end`, { source: source.sourceId, lastSequence: saved && source.sequence ? source.sequence - 1 : null, stopping: Boolean(session.stopping) }); }
+    try { await recordingEnds.end(`${session.path}/pcm/end`, { source: source.sourceId, lastSequence: saved && source.sequence ? source.sequence - 1 : null, stopping: Boolean(session.stopping), unsaved: !saved || source.failed }); }
     catch (error) { log(`${SOURCE_NAMES[source.kind]}: the end could not be confirmed (${error.message}); saved audio is transcribed after a short delay and confirming Stop will keep retrying.`, true); }
     if (why) log(why);
     session.sources.delete(source.kind);
@@ -3034,7 +3034,7 @@ $('call-tab').onclick = guarded(() => {
   if (!capture) return startRecording(true, null, { fresh });
   return attachTab(capture, pickMeetingTab().then(stream => ({ stream }), error => ({ error })));
 });
-async function startRecording(online, app = null, { fresh = false, projectId = menuProjectId() } = {}) {
+async function startRecording(online, app = null, { fresh = false, projectId = menuProjectId(), until = Infinity } = {}) {
   closeStartMenu();
   window.hearalong?.recordingStarts?.(); // the hare and the mini view hear of it at once
   micTest?.stop();
@@ -3049,6 +3049,7 @@ async function startRecording(online, app = null, { fresh = false, projectId = m
   const stillOwner = () => {
     if (quitView.seen) throw new Error('HearAlong is quitting; the recording was not started.');
     if (meetingId !== owner || generation !== captureGeneration) throw new Error('The meeting changed while recording was starting; it was cancelled.');
+    if (Date.now() > until) throw new Error('Getting ready took over a minute. Press Start again.'); // the hare has said so
   };
   try {
     if (fresh) {
@@ -3448,7 +3449,7 @@ window.hareAct = async ({ do: act, what = null, meeting = null, app = null, unti
     if (!status?.config.available) return { problem: 'Get the speech model first.' };
     try {
       if (meeting) selectMeeting(meeting);
-      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null });
+      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null, until });
       return { meeting: capture?.owner ?? meetingId };
     } catch (error) { log(error.message, true); return { problem: error.message }; }
   }
