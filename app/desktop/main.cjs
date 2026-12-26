@@ -179,8 +179,10 @@ function launch() {
       const previous = live?.session;
       live = await ask(); lastCall = callNow(lastCall, live, shown.mode === 'preparing' ? wantedCall : null);
       await askStop();
-      try { await startNotes(); } catch (error) { log(`Notes from the desktop hare: ${error.message}`); show({ mode: 'problem', meeting: shown.meeting, note: 'Write the notes in HearAlong' }); }
-      show(hareState(shown, live, { front: frontmost(), waiting }));
+      const about = waiting;
+      try { await startNotes(); } catch (error) { log(`Notes from the desktop hare: ${error.message}`); if (!shown.activity) show({ mode: 'problem', meeting: about, note: 'Write the notes in HearAlong' }); }
+      const late = shown.mode === 'stopping' && Date.now() - stopAsked > 45000;
+      show(hareState(shown, live, { front: frontmost(), waiting, late }));
       if (live.session != null && !frontmost() && (previous !== live.session || wasFrontmost)) {
         // Away opens only once per recording, respecting manual close and Settings.
         await sendMini('away');
@@ -198,11 +200,11 @@ function launch() {
       if (alone && shown.mode === 'stopped') show(IDLE);
       // Nobody sees a problem of a hidden hare, or of none: the window says it.
       if (shown.mode === 'problem' && (alone || hareChoices?.shown === false)) {
-        const { activity } = shown; if (!main?.isVisible()) open(); show(IDLE);
+        const { activity } = shown; if (!frontmost()) open(); show(IDLE); // also a window that is open behind another app
         if (activity) void inPage({ do: 'show', what: 'activity' }).catch(() => {});
       }
       // A recording in a window that is not shown always shows somewhere: without a hare, or when it does not stop, that is the window.
-      if (hidden && main && live.recording && (alone || (shown.mode === 'stopping' && Date.now() - stopAsked > 45000))) open();
+      if (hidden && main && live.recording && (alone || late)) open();
       if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) await closeUnseen();
       const active = live.session != null || background.working;
       if (active && blocker === undefined) blocker = powerSaveBlocker.start('prevent-app-suspension');
@@ -270,7 +272,11 @@ function launch() {
     if (began === undefined) { show(IDLE); open(); return; }
     if (began.problem) throw Object.assign(new Error(began.problem), { activity: true });
     for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
-    if (shown.mode === 'preparing') throw new Error('No sound arrived.');
+    if (shown.mode === 'preparing') {
+      const problem = 'The recording could not be confirmed within 15 seconds.';
+      await Promise.race([inPage({ do: 'failed', problem }), delay(3000, null, { ref: false })]).catch(() => {}); // Activity says it too
+      if (shown.mode === 'preparing') throw Object.assign(new Error(problem), { activity: true });
+    }
   }
   /** The apps playing sound now, said again whenever they change, while the hare shows the list. */
   async function listCalls() {

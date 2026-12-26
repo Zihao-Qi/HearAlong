@@ -20,6 +20,7 @@ For a quick tour, visit the [HearAlong website](https://zihao-qi.github.io/HearA
 - **Notes and plans afterwards.** Each point links to where it came from, and the quotes are checked against the source.
 - **Project memory.** Decisions carry over to the next meeting of the same project, with history and undo.
 - **A mini window** that stays on top of full-screen calls, with the latest lines and a Stop button.
+- **A hare on your desktop.** It sleeps while HearAlong is idle, and listens and writes along while you record. Point at it to start or stop a recording, click it for the live transcript, or hide it in Settings.
 - **Room for the transcript.** Fold the side pane away by dragging its divider to the edge or clicking the grip; click or drag the grip at the edge to bring it back.
 
 ![Plans: an answer or the next step for each open question](docs/screenshots/plans.png)
@@ -32,7 +33,7 @@ You need an Apple Silicon Mac with macOS 26 or later. Intel Macs are not support
 curl -fsSL https://github.com/Zihao-Qi/HearAlong/releases/latest/download/install.sh | sh
 ```
 
-The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. In Setup, choose **Other options** or **Change** under Speech model for Apple Speech, compact Parakeet Ultra (632 MB, no Chinese), or a local GGUF file. macOS may download the selected Apple language. English Parakeet Unified (731 MB) is also available. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
+The installer verifies and opens one app, `~/Applications/HearAlong.app`. No other software is required. To look around before recording, choose **See a sample meeting** in Setup. In Setup, choose **Other options** or **Change** under Speech model for Apple Speech, compact Parakeet Ultra (632 MB, no Chinese), or a local GGUF file. macOS may download the selected Apple language. English Parakeet Unified (731 MB) is also available. Run the same command again to upgrade; your meetings stay where they are. FFmpeg is optional, for importing media files.
 
 For a call, choose the meeting app playing sound, including a browser. On first capture, allow HearAlong in System Settings › Privacy & Security › Screen & System Audio Recording.
 

@@ -128,6 +128,14 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
       await page.route('**/pcm', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Fictional refusal"}' }));
       await until(() => windows(unseen).some(w => w.Width >= 640), 'its window comes', 12000); await page.locator('#log .error').first().waitFor({ state: 'visible', timeout: 4000 }); assert.match(await page.locator('#log .error').first().textContent(), /could not be saved/);
     }); passed('a hidden hare: the window says what was not saved');
+    // Not one second of sound is saved: Open leads to the reason, as it does when a running recording fails.
+    await say({ menu: 'Show the hare' }); await see('shown again', l => !l.tray && l.pose === 'asleep', 15000);
+    await inPage(`:${PORT}/`, async page => {
+      await page.route('**/pcm', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Refused from the first second"}' }));
+      await page.locator('#close-settings').click(); await page.locator('#log').waitFor({ state: 'hidden' });
+      await say({ click: true }); await see('Start is there', l => has(l, 'Start')); await press('Start'); await see('it did not begin', l => has(l, 'Open HearAlong to go on'), 25000); await press('Open');
+      await page.locator('#log').getByText('could not be confirmed within').first().waitFor({ state: 'visible', timeout: 4000 }); await page.locator('#log').getByText('Refused from the first second').first().waitFor({ state: 'visible', timeout: 4000 });
+    }); passed('a recording whose first sound is refused: Open shows why');
     }
     console.log(`hare and HearAlong${part ? ` (${part})` : ''}: ALL OK`);
   } catch (error) {

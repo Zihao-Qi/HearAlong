@@ -108,6 +108,25 @@ test('a frame handled only after its page\'s goodbye is saved, and the recording
   } finally { await f.close(); }
 });
 
+test('the first frame of a left recording, saved late, does not hide the recording begun since', async () => {
+  const f = await serverFixture();
+  try {
+    const a = f.app.store.createMeeting(), b = f.app.store.createMeeting(), other = `mic:${randomUUID()}`;
+    const real = f.app.store.addFrame.bind(f.app.store); let arrived = () => {}, go = () => {}, first = true;
+    const here = new Promise<void>(done => { arrived = done; }), gate = new Promise<void>(done => { go = done; });
+    f.app.store.addFrame = (async (...args: Parameters<typeof real>) => { if (first) { first = false; arrived(); await gate; } return real(...args); }) as typeof f.app.store.addFrame;
+    const late = f.request(`/api/meetings/${a.id}/pcm`, { method: 'POST', body: Buffer.alloc(64000), headers: { 'Content-Type': 'application/octet-stream', 'X-Audio-Source': `mic:${randomUUID()}`, 'X-Sequence': '0', 'X-Sample-Rate': '16000', 'X-Start-Ms': '0', 'X-Page-Seq': '1' } });
+    await here; const bye = f.request(`/api/bye?page=${f.page}&seq=2`, { method: 'POST' });
+    assert.equal((await f.frame(b.id, other, 0, 'other-page')).status, 201);
+    const now = async () => (await (await f.request('/api/live/window')).json()) as { meetingId: string | null; session: number | null }, before = await now();
+    assert.equal(before.meetingId, b.id);
+    go(); assert.equal((await late).status, 201); assert.equal((await bye).status, 204);
+    assert.equal((await f.frame(b.id, other, 1, 'other-page')).status, 201);
+    const after = await now(); assert.deepEqual([after.meetingId, after.session], [b.id, before.session]);
+    assert.equal(f.app.store.lastFrameSequence(b.id, other), 1); assert.equal(f.app.store.recordingUnended(a.id), false);
+  } finally { await f.close(); }
+});
+
 for (const reconnect of [false, true]) test(`restart abandonment waits for sealing and no capture reconnect: reconnect=${reconnect}`, async () => {
   const f = await serverFixture();
   try {
