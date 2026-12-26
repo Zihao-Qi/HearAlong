@@ -40,6 +40,13 @@ test('installer exchange swaps bundle inodes atomically and can roll back withou
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+test('the package takes every shell file that another one needs', async () => {
+  const at = (file: string) => new URL(`../desktop/${file}`, import.meta.url), text = await readFile(at('scripts/package.cjs'), 'utf8');
+  const taken = JSON.parse(/for \(const file of (\[[^\]]+\])\) cpSync\(join\(source, 'desktop'/.exec(text)![1].replaceAll("'", '"')) as string[];
+  for (const file of taken) for (const [, needed] of (await readFile(at(file), 'utf8')).matchAll(/require\('\.\/([\w-]+\.cjs)'\)/g)) assert.ok(taken.includes(needed), `${file} needs ${needed}`);
+  assert.match(text, /'hearalong-hare'/);
+});
+
 test('package quarantine gate rejects a quarantine attribute on any nested file', { skip: process.platform !== 'darwin' }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'hearalong-quarantine-'));
   try {

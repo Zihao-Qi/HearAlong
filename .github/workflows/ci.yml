@@ -79,6 +79,9 @@ jobs:
           npm run build:ultra
           for helper in apple-speech parakeet-ultra; do test -x "artifacts/bin/$helper"; done
           perl -e 'alarm 20; exec @ARGV' artifacts/bin/apple-speech en-US final < /dev/null || [ $? -ne 142 ]
+      # The desktop hare is a program of its own: compile it and go through its states with a stand-in for HearAlong.
+      - name: Desktop hare
+        run: node --experimental-strip-types scripts/hare-check.ts
       # Experiment, CI only: 3 test files at a time instead of package.json's 2. Many of the slowest tests wait on real
       # timers (18 s keep-alive windows, 10 s disconnect fallbacks), and the macOS runner has 3 cores. Node ignores a
       # --test-concurrency after the file list (npm test -- ...) and refuses it in NODE_OPTIONS, so this runs

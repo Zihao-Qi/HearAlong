@@ -2291,6 +2291,19 @@ $('mini-by-itself').onchange = guarded(async () => {
   try { mini.byItself = (await send('/api/settings', 'PUT', { miniOpensItself: $('mini-by-itself').checked })).miniOpensItself; }
   finally { mini.saves++; $('mini-by-itself').checked = mini.byItself; }
 });
+/** The desktop hare's own switches, in the installed app: the hare keeps them itself, as it also runs while HearAlong is closed. */
+async function refreshHare(change) {
+  const hare = await window.hearalong?.hare?.(change);
+  if (!hare) return;
+  if ($('hare-shown').closest('label').hidden) {
+    for (const id of ['hare-shown', 'hare-keep']) $(id).closest('label').hidden = false;
+    $('mini-heading').textContent = $('settings').querySelector('.settings-nav button[data-section="mini"]').textContent = 'Desktop hare';
+    $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
+  }
+  $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
+}
+$('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
+$('hare-keep').onchange = guarded(() => refreshHare({ keep: $('hare-keep').checked }));
 $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }
   finally { await loadSettings(); }
@@ -2515,6 +2528,7 @@ function openSettings(name, returnFocus = null) {
   closeSelectionMenu();
   if (returnFocus && !returnFocus.hidden && returnFocus.offsetParent !== null) returnFocus.focus();
   renderSettingsNav();
+  void refreshHare().catch(() => {}); // before its section is looked at: it also names the section
   showSettingsSection(name);
   if (!$('settings').open) $('settings').showModal();
   $('settings').querySelector(`.settings-nav button[data-section="${name}"]`)?.focus();
@@ -2775,7 +2789,7 @@ function endSource(session, source, why) {
     try { await source.uploads; } catch { saved = false; /* already reported */ }
     // Always end the source on the server: after a failed upload with an unknown last frame (null), so whatever was saved is
     // transcribed now and its live preview is released.
-    try { await recordingEnds.end(`${session.path}/pcm/end`, { source: source.sourceId, lastSequence: saved && source.sequence ? source.sequence - 1 : null, stopping: Boolean(session.stopping) }); }
+    try { await recordingEnds.end(`${session.path}/pcm/end`, { source: source.sourceId, lastSequence: saved && source.sequence ? source.sequence - 1 : null, stopping: Boolean(session.stopping), unsaved: !saved || source.failed }); }
     catch (error) { log(`${SOURCE_NAMES[source.kind]}: the end could not be confirmed (${error.message}); saved audio is transcribed after a short delay and confirming Stop will keep retrying.`, true); }
     if (why) log(why);
     session.sources.delete(source.kind);
@@ -3020,8 +3034,9 @@ $('call-tab').onclick = guarded(() => {
   if (!capture) return startRecording(true, null, { fresh });
   return attachTab(capture, pickMeetingTab().then(stream => ({ stream }), error => ({ error })));
 });
-async function startRecording(online, app = null, { fresh = false } = {}) {
+async function startRecording(online, app = null, { fresh = false, projectId = menuProjectId(), until = Infinity } = {}) {
   closeStartMenu();
+  window.hearalong?.recordingStarts?.(); // the hare and the mini view hear of it at once
   micTest?.stop();
   let path = fresh ? null : base();
   let owner = meetingId;
@@ -3034,10 +3049,10 @@ async function startRecording(online, app = null, { fresh = false } = {}) {
   const stillOwner = () => {
     if (quitView.seen) throw new Error('HearAlong is quitting; the recording was not started.');
     if (meetingId !== owner || generation !== captureGeneration) throw new Error('The meeting changed while recording was starting; it was cancelled.');
+    if (Date.now() > until) throw new Error('Getting ready took over a minute. Press Start again.'); // the hare has said so
   };
   try {
     if (fresh) {
-      const projectId = menuProjectId();
       closeMeetingMenu();
       const stamp = new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
       const meeting = await post('/api/meetings', { title: `Meeting ${stamp}`, autoTitle: true, ...(projectId ? { projectId } : {}) });
@@ -3415,6 +3430,37 @@ document.addEventListener('visibilitychange', () => {
 // Chrome may offer to open it by itself when the user switches away while recording (automatic Picture-in-Picture), taken only
 // with the same setting.
 try { navigator.mediaSession.setActionHandler('enterpictureinpicture', () => { if (capture && !nativeMini() && mini.byItself) openMini(); }); } catch { /* not offered by this browser */ }
+
+/**
+ * What the desktop hare asks of this page (desktop/main.cjs calls it, often in a window that is not shown): start a recording or go
+ * on with a meeting, or show something. A new meeting gets no project: the hare cannot show which one it would be.
+ */
+window.hareAct = async ({ do: act, what = null, meeting = null, app = null, until = Infinity }) => {
+  if (act === 'busy') return Boolean(capture || requestingMic);
+  while (!startupDone) await new Promise(done => setTimeout(done, 50));
+  const known = !meeting || status?.meetings.some(m => m.id === meeting);
+  const refuse = problem => { log(problem, true); return { problem }; }; // the hare's Open leads to Activity
+  if (act === 'record') {
+    await capture?.stopping; // Continue, asked for while the recording before is still being saved
+    if (Date.now() > until) return refuse('Asked too long ago.');
+    if (capture || requestingMic) return { meeting: capture?.owner ?? meetingId };
+    if (!known) return refuse('The meeting is no longer there.');
+    // As the page's own Start: an import that ends would show its meeting, and stop this recording.
+    if (busy || replayPlaying()) return refuse('Wait for the import or replay to finish.');
+    if (!status?.config.available) return refuse('Get the speech model first.');
+    try {
+      if (meeting) selectMeeting(meeting);
+      await startRecording(Boolean(app), app, { fresh: !meeting, projectId: null, until });
+      return { meeting: capture?.owner ?? meetingId };
+    } catch (error) { return refuse(error.message); }
+  }
+  if (what !== 'settings' && what !== 'activity') closePanel();
+  if (meeting && known && !capture) selectMeeting(meeting);
+  if (what === 'notes') openPane('notes');
+  if (what === 'settings') openSettings('mini');
+  if (what === 'activity') openSettings('activity'); // why a recording did not start, or is not saved to its end
+  return {};
+};
 
 // ---------- Projects and project memory (M6; docs/design/M6-memory.md §2, mockup C v3.1) ----------
 

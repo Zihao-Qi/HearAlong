@@ -77,6 +77,37 @@ test('goodbye abandons only its page recording durably and only after sources ar
   } finally { await f.close(); }
 });
 
+test('a frame still being saved when its page says goodbye does not bring the recording back', async () => {
+  const f = await serverFixture();
+  try {
+    const m = f.app.store.createMeeting(), source = `mic:${randomUUID()}`;
+    assert.equal((await f.frame(m.id, source)).status, 201); assert.equal((await f.frame(m.id, `tab:${randomUUID()}`)).status, 201); assert.equal(f.app.capture.recording(), true);
+    const real = f.app.store.addFrame.bind(f.app.store), gate = () => { let resolve = () => {}; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }, arrived = gate(), go = gate();
+    f.app.store.addFrame = (async (...args: Parameters<typeof real>) => { arrived.resolve(); await go.promise; return real(...args); }) as typeof f.app.store.addFrame;
+    const late = f.frame(m.id, source, 1); await arrived.promise;
+    const bye = f.request(`/api/bye?page=${f.page}`, { method: 'POST' });
+    for (let i = 0; i < 200 && f.app.capture.recording(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(f.app.capture.recording(), false, 'both sources are over at once, while the frame is still on its way');
+    go.resolve(); assert.equal((await late).status, 201); assert.equal((await bye).status, 204);
+    assert.equal(f.app.capture.recording(), false); assert.deepEqual(f.app.capture.liveSources(m.id), []); assert.equal(f.app.capture.recordingNow(), null);
+  } finally { await f.close(); }
+});
+
+test('a frame handled only after its page\'s goodbye is saved, and the recording stays over; a restored page records on', async () => {
+  const f = await serverFixture();
+  try {
+    const m = f.app.store.createMeeting(), source = `mic:${randomUUID()}`;
+    const frame = (n: number, seq: number) => f.request(`/api/meetings/${m.id}/pcm`, { method: 'POST', body: Buffer.alloc(64000), headers: { 'Content-Type': 'application/octet-stream', 'X-Audio-Source': source, 'X-Sequence': String(n), 'X-Sample-Rate': '16000', 'X-Start-Ms': String(n * 1000), 'X-Page-Seq': String(seq) } });
+    assert.equal((await frame(0, 1)).status, 201);
+    assert.equal((await f.request(`/api/bye?page=${f.page}&seq=2`, { method: 'POST' })).status, 204);
+    assert.equal((await frame(1, 2)).status, 201);
+    assert.equal(f.app.store.lastFrameSequence(m.id, source), 1, 'its sound is kept');
+    assert.equal(f.app.capture.recording(), false); assert.equal(f.app.store.recordingUnended(m.id), false); assert.equal(f.app.store.heldFrames(m.id).length, 0);
+    assert.equal((await frame(2, 3)).status, 201);
+    assert.equal(f.app.capture.recording(), true, 'a page that has come back goes on'); assert.equal(f.app.store.recordingUnended(m.id), true);
+  } finally { await f.close(); }
+});
+
 for (const reconnect of [false, true]) test(`restart abandonment waits for sealing and no capture reconnect: reconnect=${reconnect}`, async () => {
   const f = await serverFixture();
   try {

@@ -11,6 +11,7 @@ import { lockDataDirectory } from './data-lock.ts';
 import { sessionToken } from './session-token.ts';
 import { CaptureConflict } from './capture-error.ts';
 import { downloadDisposition } from './download.ts';
+import { hareRecording } from './hare-facts.ts';
 import { helperStatus, type HelperWork } from './helper-status.ts';
 import { lifecycleLines, idleStopMessage, type IdleReason } from './lifecycle-log.ts';
 import { CodeFingerprint, type FingerprintOptions } from './update-guard.ts';
@@ -29,7 +30,7 @@ import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
 import { LiveDrafts, ownsDisplayInterval, type Draft } from './drafts.ts';
 import { miniPreviewWords, miniLog, midpoint, wordText } from '../public/preview-composition.js';
-import { paragraphCachePrefix } from '../public/live-shared.js';
+import { NOTICES, paragraphCachePrefix } from '../public/live-shared.js';
 import { LiveCapture } from './live.ts';
 import type { EchoOptions } from './echo-audio.ts';
 import { captureDiscontinuities } from './capture-gaps.ts';
@@ -663,6 +664,13 @@ export async function startServer(options: {
     // page id → the last request number its goodbye covered: a numbered request at or below it arrived late, after the
     // goodbye, and does not register the page again. Kept 3 min, as long as a silent page would count anyway.
     const departed = new Map<string, { seq: number; at: number }>();
+    /** The page has closed: what it recorded is over. */
+    const leave = async (id: string) => {
+      const left = appStoreRef.openRecordings().filter(s => s.pageId === id);
+      await capture.abandonPage(id);
+      for (const s of left) recording.get(s.meetingId)?.delete(s.source);
+      audioRetention.observe();
+    };
     // The installed app's server stops by itself once its window is gone and nothing is in progress. A page silent for 3 min
     // (hidden and throttled, or closed without its goodbye) no longer counts. Until a first page has come, a minute's grace.
     let seenPage = false;
@@ -915,8 +923,9 @@ export async function startServer(options: {
         // Open pages (the installed app's window, tabs): each says who it is with every request, and goodbye when it closes.
         const pageId = req.headers['x-page'];
         const pageSeq = Number(req.headers['x-page-seq']);
-        const late = typeof pageId === 'string' && Number.isSafeInteger(pageSeq) && pageSeq <= (departed.get(pageId)?.seq ?? -1);
-        if (typeof pageId === 'string' && pageId.length <= 64 && !late) {
+        // Without a number it is the capture program's, sent for that page: after the goodbye it does not open the page again.
+        const late = () => typeof pageId === 'string' && (Number.isSafeInteger(pageSeq) ? pageSeq <= (departed.get(pageId)?.seq ?? -1) : departed.has(pageId));
+        if (typeof pageId === 'string' && pageId.length <= 64 && !late()) {
           pages.set(pageId, Date.now()); seenPage = true;
           if (Number.isSafeInteger(pageSeq)) departed.delete(pageId);
           // Only an actual frame reclaims a recovering source; a page heartbeat does not prove it is still capturing.
@@ -930,10 +939,7 @@ export async function startServer(options: {
             appCapture.stop();
             appCapture.ended(appCapture.state.source);
           }
-          const departedSources = appStore.openRecordings().filter(s => s.pageId === departedId);
-          await capture.abandonPage(departedId);
-          for (const session of departedSources) recording.get(session.meetingId)?.delete(session.source);
-          audioRetention.observe();
+          await leave(departedId);
           res.writeHead(204).end(); return;
         }
         if (req.method === 'GET' && url.pathname === '/api/setup') { send(res, 200, setupStatus()); return; }
@@ -1052,7 +1058,11 @@ export async function startServer(options: {
           const owner = mic && appStore.openRecordings().find(s => s.source === mic.source);
           let accepted;
           try { accepted = appCapture.start(value, now ? { meetingId: now.meetingId, recordingId: liveView.recordingId(), pageId: owner?.pageId ?? null, sources: now.sources.map(s => s.source), stopping: liveView.stopping() || shuttingDown } : null); }
-          catch (error) { throw new HttpError(400, (error as Error).message); }
+          catch (error) {
+            // The recording goes on with the microphone alone: the mini view and the hare say so, wherever the page is.
+            if (now && liveView.recordingId() === value.recordingId && now.sources.every(s => s.source.startsWith('mic:'))) liveView.appMessage(`Recording the microphone only. ${(error as Error).message}`, 'microphone only');
+            throw new HttpError(400, (error as Error).message);
+          }
           if (accepted) {
             appStore.claimRecording(value.meetingId, value.source, value.pageId);
             liveView.frame(value.source, value.recordingId, 0, value.clockStart);
@@ -1082,7 +1092,19 @@ export async function startServer(options: {
         if (url.pathname === '/api/live/window' && req.method === 'GET') {
           liveView.helperSeen();
           const now = recordingNow();
-          send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null }); return;
+          // All the shell shows, in one reply: its small window, the hare, and the work that keeps it awake. Like /api/helper/status,
+          // asking neither opens a page nor reserves work. `meeting` asks about one meeting's notes too.
+          const asked = url.searchParams.get('meeting'), active = working();
+          const about = asked && appStore.meetings().some(m => m.id === asked) ? asked : null;
+          const written = about && !notesJobs.busy(about) ? await notesJobs.status(about) : null;
+          send(res, 200, { show: Boolean(now) && liveView.miniState() === 'open', meetingId: now?.meetingId ?? null, session: now ? liveView.sessionId() : null,
+            unsaved: liveView.unsaved(),
+            recording: now ? { since: clock() - (liveView.clockMs() ?? now.clockMs), stopping: liveView.stopping(),
+              call: appCapture.state && appCapture.state.recordingId === liveView.recordingId() ? appCapture.state.app : null,
+              ...hareRecording(clock(), now.sources.map(s => ({ ...s, soundAt: capture.soundAt(s.source) })), liveView.callEnded(now.sources), liveView.notices(now.sources).includes(NOTICES.savingBehind)) } : null,
+            writing: notesJobs.writing(), canWriteNotes: notesJobs.enabled && (options.notes !== undefined || ai.mode() !== 'off'),
+            meeting: about ? { id: about, coming: stillComing(about), notes: !written ? 'running' : written.job ? 'failed' : written.notes ? 'written' : null } : null,
+            work: helperStatus(pageOpen(), active, active ? helperWork() : undefined) }); return;
         }
         if (url.pathname.startsWith('/api/live/') && req.method === 'POST') {
           const value = await json(req);
@@ -1664,6 +1686,7 @@ export async function startServer(options: {
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }
           lastPcmAt.set(meetingId, clock());
           recording.set(meetingId, (recording.get(meetingId) ?? new Set()).add(source));
+          if (late()) await leave(pageId as string); // handled only after its page's goodbye: saved, and over again at once
           if (source.startsWith('app:')) appCapture.frame(source);
           boardActive.add(meetingId);
           const pending = Number(req.headers['x-pending']);
@@ -1679,6 +1702,7 @@ export async function startServer(options: {
           const source = String(value.source ?? '');
           if (!/^(mic|tab|app):[a-f0-9-]{36}$/.test(source)) throw new HttpError(400, 'Invalid audio source ID.');
           const lastSequence = value.lastSequence === null ? null : numberInRange(value.lastSequence, 0, 1_000_000, 'Last sequence');
+          if (value.unsaved === true && !capture.wasLeft(meetingId, source)) liveView.lost(source);
           let result;
           try { result = await capture.end(meetingId, source, lastSequence); }
           catch (error) { throw new HttpError(error instanceof CaptureConflict ? 409 : 503, (error as Error).message); }

@@ -321,9 +321,15 @@
       <p id="mic-hint" class="muted small" role="status" aria-live="polite">Applies to the next recording.</p>
     </section>
     <section class="settings-section" data-section="mini" hidden>
-      <h3>Mini window</h3>
+      <h3 id="mini-heading">Mini window</h3>
+      <label class="check small" for="hare-shown" hidden><input type="checkbox" id="hare-shown">
+        <span>Show the hare on the desktop<span class="muted block">Hidden, it moves to the menu bar.</span></span>
+      </label>
+      <label class="check small" for="hare-keep" hidden><input type="checkbox" id="hare-keep">
+        <span>Keep it there, asleep, when nothing is recording<span class="muted block">Point at it to start a recording.</span></span>
+      </label>
       <label class="check small" for="mini-by-itself"><input type="checkbox" id="mini-by-itself">
-        <span>Open the mini window by itself when I leave the app<span class="muted block">During a recording, the first time you switch to another app. Otherwise the Mini view button opens it.</span></span>
+        <span id="mini-by-itself-text">Open the mini window by itself when I leave the app<span class="muted block">During a recording, the first time you switch to another app. Otherwise the Mini view button opens it.</span></span>
       </label>
     </section>
     <section class="settings-section" data-section="speech" hidden>

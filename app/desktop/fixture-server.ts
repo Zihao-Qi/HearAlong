@@ -11,12 +11,17 @@ const setup = await dashboardSetup(directory, true);
 if (process.env.HEARALONG_DESKTOP_TEST_SETUP === '1') {
   await writeFile(join(directory, 'settings.json'), JSON.stringify({ setupSeen: false }));
 }
+const withNotes = process.env.HEARALONG_DESKTOP_TEST_NOTES === '1';
 const app = await startServer({ directory, port: Number(process.env.PORT),
   idleMs: Number(process.env.MEETING_IDLE_EXIT_S ?? 20) * 1000,
   onIdle: () => stop(), setup,
-  recognizer: { async transcribe() { return { text: '', words: [], backend: 'scripted', computeMs: 1, decodeMs: 1,
+  recognizer: { async transcribe() { return { text: withNotes ? 'Keep the painted lanterns on the rack.' : '', words: [], backend: 'scripted', computeMs: 1, decodeMs: 1,
     audioSeconds: 1, processRssBytes: 0, timestampKind: 'none' as const }; }, close() {} },
   drafts: null, quick: null, heavy: null, board: null,
+  ...(withNotes ? { notes: async () => {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    return { text: JSON.stringify({ summary: [{ text: 'Keep the lanterns on the rack.', cites: ['S1'], quote: 'Keep the painted lanterns on the rack' }] }), model: 'fictional' };
+  } } : {}),
 });
 // Both remain in the server's group, including an intentionally stubborn grandchild.
 const child = spawn(process.execPath, ['-e', `

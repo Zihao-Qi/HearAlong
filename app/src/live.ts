@@ -40,7 +40,7 @@ export function chooseCut(frames: Pick<Frame, 'samples'>[], loudness: (index: nu
   return best < 0 ? frames.length : best;
 }
 
-type SourceState = { meetingId: string; chain: Promise<unknown>; busy: number; checkpoints: number; lastFrameAt: number; window: string | null; ended: boolean; firstFrameAt: number | null; lastSoundAt: number | null;
+type SourceState = { meetingId: string; chain: Promise<unknown>; busy: number; checkpoints: number; lastFrameAt: number; window: string | null; ended: boolean; left: boolean; firstFrameAt: number | null; lastSoundAt: number | null;
   /** Meeting time at the end of the newest frame saved (the recording's clock). */
   endMs: number;
   /** Ephemeral only. Recovered frames have no entry and are sealed raw. */
@@ -72,7 +72,7 @@ export class LiveCapture {
   sourceEnded(source: string): boolean { return this.sources.get(source)?.ended === true; }
   private state(meetingId: string, source: string): SourceState {
     let state = this.sources.get(source);
-    if (!state) { state = { meetingId, chain: Promise.resolve(), busy: 0, checkpoints: 0, lastFrameAt: this.clock(), window: null, ended: false, firstFrameAt: null, lastSoundAt: null, endMs: 0, audio: new Map(), preview: [] }; this.sources.set(source, state); }
+    if (!state) { state = { meetingId, chain: Promise.resolve(), busy: 0, checkpoints: 0, lastFrameAt: this.clock(), window: null, ended: false, left: false, firstFrameAt: null, lastSoundAt: null, endMs: 0, audio: new Map(), preview: [] }; this.sources.set(source, state); }
     if (state.meetingId !== meetingId) throw new CaptureConflict('This audio source belongs to another meeting.');
     return state;
   }
@@ -100,7 +100,7 @@ export class LiveCapture {
    */
   recording(): boolean {
     const now = this.clock();
-    return [...this.sources.values()].some(s => !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000);
+    return [...this.sources.values()].some(s => !s.ended && !s.left && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000);
   }
   /** Includes admission/sealing in progress, before a frame has reached disk. */
   /** Any source still writing its held frames (Stop seals the last block after the recording has ended). */
@@ -144,7 +144,7 @@ export class LiveCapture {
       const { frame, added } = await this.store.addFrame(meetingId, source, sequence, startMs, pcm, timing);
       // Reclaim only accepted audio: a rejected sequence/body must not reopen a source or reset retention.
       if (pageId !== undefined) this.store.claimRecording(meetingId, source, pageId);
-      state.lastFrameAt = this.clock();
+      state.lastFrameAt = this.clock(); state.left = false;
       state.firstFrameAt ??= state.lastFrameAt;
       state.endMs = Math.max(state.endMs, frame.startMs + frame.samples * 1000 / FRAME_RATE);
       if (rms(asFloats(pcm)) >= (isRemote(source) ? SOUND_LEVEL.tab : SOUND_LEVEL.mic)) state.lastSoundAt = state.lastFrameAt;
@@ -200,16 +200,19 @@ export class LiveCapture {
   }
   /** Goodbye is explicit, not inferred from a missing heartbeat or a sleeping laptop. */
   async abandonPage(pageId: string) {
-    for (const session of this.store.openRecordings().filter(s => s.pageId === pageId)) {
-      await this.abandon(session.meetingId, session.source, false);
-    }
+    const sessions = this.store.openRecordings().filter(s => s.pageId === pageId);
+    for (const s of sessions) this.state(s.meetingId, s.source).left = true; // all at once, before any is sealed: nothing records there now
+    for (const s of sessions) await this.abandon(s.meetingId, s.source, false);
   }
+  /** Its page said goodbye, so its last part-second is refused on purpose. */
+  wasLeft(meetingId: string, source: string): boolean { const s = this.sources.get(source); return s?.meetingId === meetingId && s.left; }
   private abandon(meetingId: string, source: string, recoveringOnly: boolean) {
     const state = this.state(meetingId, source);
     return this.checkpoint(state, source, async () => {
       const eligible = () => this.store.openRecordings().some(s => s.meetingId === meetingId && s.source === source && (!recoveringOnly || s.state === 'recovering'));
       if (!eligible()) return;
       if (source.startsWith('app:')) state.ended = true;
+      if (!recoveringOnly) state.left = true; // again: a frame may have been on its way in
       await this.sealIfDue(state, source, true);
       // A reconnect can arrive during sealing. It wins over startup abandonment.
       if (!eligible()) return;
@@ -255,7 +258,7 @@ export class LiveCapture {
    */
   liveSources(meetingId: string): { source: string; quiet: boolean; late: boolean }[] {
     const now = this.clock();
-    return [...this.sources].filter(([, s]) => s.meetingId === meetingId && !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 15_000)
+    return [...this.sources].filter(([, s]) => s.meetingId === meetingId && !s.ended && !s.left && s.firstFrameAt !== null && now - s.lastFrameAt <= 15_000)
       .map(([source, s]) => ({ source, quiet: now - (s.lastSoundAt ?? s.firstFrameAt!) >= QUIET_MS, late: now - s.lastFrameAt >= LATE_MS }));
   }
   /**
@@ -265,7 +268,7 @@ export class LiveCapture {
    */
   recordingNow(eligible: (source: string) => boolean = () => true): { meetingId: string; sources: { source: string; quiet: boolean; late: boolean }[]; clockMs: number } | null {
     const now = this.clock();
-    const recording = (s: SourceState) => !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000;
+    const recording = (s: SourceState) => !s.ended && !s.left && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000;
     let newest: SourceState | undefined;
     for (const [source, s] of this.sources) if (eligible(source) && recording(s) && (!newest || s.lastFrameAt > newest.lastFrameAt)) newest = s;
     if (!newest) return null;
@@ -277,6 +280,8 @@ export class LiveCapture {
       clockMs: Math.max(...live.map(([, s]) => s.endMs + now - s.lastFrameAt)),
     };
   }
+  /** When a source last had sound above its level; null before the first. */
+  soundAt(source: string): number | null { return this.sources.get(source)?.lastSoundAt ?? null; }
   /** Seconds of audio saved but not yet in a window, per meeting (coverage and end detection). */
   heldSeconds(meetingId: string): number {
     return this.store.heldFrames(meetingId).reduce((sum, f) => sum + f.samples / FRAME_RATE, 0);

@@ -150,6 +150,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'item-links': 50, // added later: about 25 s locally (cards, checklist), not yet a CI mean
   'ai-picks': 15, // added later: about 8 s locally, not yet a CI mean
   'delete-meeting': 30, // added later: about 18 s locally (two held 6 s deletions), not yet a CI mean
+  'hare-page': 12, // added later: about 6 s locally, not yet a CI mean
   'sample-meeting': 30, // added later: about 15 s locally (two sizes), not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
@@ -213,6 +214,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['browser-smoke', check('browser-smoke', join(out, 'browser-smoke'))],
     ['mini-check', check('mini-check', audio, audio, join(out, 'mini'))],
     ['mini-gap', check('mini-gap-check', join(out, 'mini-gap'))],
+    ['hare-page', check('hare-page-check', join(out, 'hare-page'))],
     ['audio-retention', check('audio-retention-check', join(out, 'audio-retention'))],
     ['m9a', check('m9a-page-check', join(out, 'm9a'))],
     ['app-check', check('app-check')],

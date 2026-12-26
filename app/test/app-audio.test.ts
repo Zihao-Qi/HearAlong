@@ -154,15 +154,20 @@ test('loopback app capture: endpoints, PCM, Them labels, notices, Stop and end p
     assert.equal((await post('/api/live/apps', { available: true, apps: [{ id: '../bad', name: 'bad' }] })).status, 400);
     assert.deepEqual((await (await request('/api/live/apps')).json()).apps, [app]);
     const value = { app, meetingId: meeting.id, recordingId, source: remote, pageId: 'page', clockStart };
+    // The app has stopped playing before its capture began: the recording goes on, and the mini view and the hare say what is missing.
+    const note = async () => (await (await request('/api/live/window')).json()).recording.note;
+    assert.equal(await note(), null);
+    assert.equal((await post('/api/live/app-capture', { ...value, app: { id: 'fictional.silent', name: 'Fictional silent' }, source: source() })).status, 400);
+    assert.equal(await note(), 'call-ended'); assert.match(JSON.stringify((await (await request('/api/live')).json()).recording), /Recording the microphone only\. That app is no longer playing sound\./);
     assert.equal((await (await post('/api/live/app-capture', { ...value, recordingId: randomUUID() })).json()).accepted, false);
-    assert.equal((await (await post('/api/live/app-capture', value)).json()).accepted, true);
+    assert.equal((await (await post('/api/live/app-capture', value)).json()).accepted, true); assert.equal(await note(), null, 'the call is there now');
     assert.equal((await post('/api/live/app-capture', { ...value, source: source() })).status, 400);
     assert.equal((await fetch(`${server.url}/api/live/capture`)).status, 403);
     assert.equal((await request('/api/live/capture', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     const capture = await (await request('/api/live/capture')).json();
     assert.equal(capture.appList, true); assert.equal(capture.appCapture.source, remote);
     const window = await (await request('/api/live/window')).json();
-    assert.deepEqual(Object.keys(window).sort(), ['meetingId', 'session', 'show']);
+    assert.deepEqual(Object.keys(window).sort(), ['canWriteNotes', 'meeting', 'meetingId', 'recording', 'session', 'show', 'unsaved', 'work', 'writing'], 'no capture command: only the capturing process asks for those');
     assert.equal((await pcm(`tab:${randomUUID()}`, 0)).status, 409);
     assert.equal((await pcm(remote, 0)).status, 201);
     const live = (await (await request('/api/live')).json()).recording;
@@ -241,16 +246,30 @@ test('capture poll stops stale capture when the microphone ends', async () => {
 test('goodbye permanently ends app admission; a late frame cannot reopen an abandoned meeting', async () => {
   const f = await appFixture();
   try {
+    const now = async () => (await (await f.request('/api/live/window')).json()).recording;
+    assert.deepEqual((await now()).call, app, 'the call of the recording now, for Continue');
     assert.equal((await f.post('/api/bye?page=page', {})).status, 204);
+    assert.equal(await now(), null, 'left: not a recording for another minute');
     const endedAt = f.endedAt();
     assert.notEqual(endedAt, null);
     assert.equal((await f.pcm(f.source, 1)).status, 409);
+    // The capture program then says that its last part-second was not saved: refused on purpose, so nothing is missing.
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: false, unsaved: true, message: 'Fictional refusal' })).status, 200);
+    assert.equal((await (await f.request('/api/live/window')).json()).unsaved, false, 'left, as the user chose');
     assert.equal(f.endedAt(), endedAt);
     assert.equal(f.server.store.openRecordings().length, 0);
     assert.equal(f.server.capture.sourceEnded(f.source), true);
     assert.equal((await f.state()).ended, true);
     assert.throws(() => f.server.store.claimRecording(f.meeting.id, f.source, 'page'), /ended|abandoned/i);
     assert.equal(f.endedAt(), endedAt);
+  } finally { await f.close(); }
+});
+
+test('call sound that could not be saved is told, unless its page was left', async () => {
+  const f = await appFixture();
+  try {
+    assert.equal((await f.post(`/api/meetings/${f.meeting.id}/pcm/end`, { source: f.source, lastSequence: null, stopping: false, unsaved: true, message: 'Fictional failure' })).status, 200);
+    assert.equal((await (await f.request('/api/live/window')).json()).unsaved, true);
   } finally { await f.close(); }
 });
 
