@@ -82,7 +82,7 @@ test('a frame still being saved when its page says goodbye does not bring the re
   try {
     const m = f.app.store.createMeeting(), source = `mic:${randomUUID()}`;
     assert.equal((await f.frame(m.id, source)).status, 201); assert.equal(f.app.capture.recording(), true);
-    const real = f.app.store.addFrame.bind(f.app.store), arrived = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+    const real = f.app.store.addFrame.bind(f.app.store), gate = () => { let resolve = () => {}; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }, arrived = gate(), go = gate();
     f.app.store.addFrame = (async (...args: Parameters<typeof real>) => { arrived.resolve(); await go.promise; return real(...args); }) as typeof f.app.store.addFrame;
     const late = f.frame(m.id, source, 1); await arrived.promise;
     const bye = f.request(`/api/bye?page=${f.page}`, { method: 'POST' });
