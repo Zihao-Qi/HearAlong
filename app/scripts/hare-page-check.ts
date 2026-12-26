@@ -95,6 +95,7 @@ try {
     await page.route('**/pcm', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"Fictional refusal"}' }));
     const end = Date.now() + 15_000; while ((await window_()).recording) { assert.ok(Date.now() < end, 'the recording ends'); await page.waitForTimeout(150); }
     assert.equal((await window_()).unsaved, true); await page.unroute('**/pcm'); await page.locator('#start').waitFor({ state: 'visible' });
+    await act(page, { do: 'show', what: 'activity', meeting: id }); await page.locator('#log').waitFor({ state: 'visible' }); assert.match((await page.locator('#log .error').first().textContent())!, /could not be saved/); await page.locator('#settings').screenshot({ path: join(out, 'activity.png') }); await page.locator('#close-settings').click();
   });
   await step('a recording that cannot start says so', async () => {
     await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });

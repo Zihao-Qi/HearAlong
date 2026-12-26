@@ -61,8 +61,9 @@ test('a Stop reaches the whole recording it was asked for, and a late request ab
   assert.equal(view.stopFor(m1), true);
   assert.deepEqual(view.stopped(), [m1]);
   // The microphone without a frame just then (the Mac has slept; only the call is back) is stopped all the same.
-  const call = `app:${crypto.randomUUID()}`; record(view, 'r1', call); view.stop([call]);
-  assert.equal(view.stopFor(m1), true); assert.equal(view.stopFor(call), true); assert.deepEqual(view.stopped(), [m1, call]);
+  const call = `app:${crypto.randomUUID()}`, slept = new LiveView(() => 0), m0 = mic(); record(slept, 'r0', m0); record(slept, 'r0', call); slept.stop([call]);
+  assert.equal(slept.stopFor(m0), true); assert.equal(slept.stopFor(call), true); assert.deepEqual(slept.stopped(), [m0, call]);
+  record(view, 'r1', call);
   assert.equal(view.unsaved(), false); view.lost(mic()); assert.equal(view.unsaved(), false, 'not of this recording'); view.lost(call); assert.equal(view.unsaved(), true);
   const m2 = mic();
   record(view, 'r2', m2);

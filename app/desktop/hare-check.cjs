@@ -38,7 +38,8 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     HEARALONG_DESKTOP_TEST: '1', HEARALONG_DESKTOP_TEST_HIDE_DOCK: '1', HEARALONG_DESKTOP_TEST_SETUP: '0', HEARALONG_DESKTOP_TEST_NOTES: '1', HEARALONG_DESKTOP_TEST_HARE: binary, HEARALONG_HARE_TEST: '1',
     HEARALONG_DESKTOP_TEST_CAPTURE: join(__dirname, 'fixture-capture.cjs'), HEARALONG_DESKTOP_TEST_CAPTURE_EVENTS: join(scope, 'capture-events.jsonl'),
     HF_HOME: join(scope, 'hf'), XDG_CACHE_HOME: join(scope, 'cache'), XDG_CONFIG_HOME: join(scope, 'config') });
-  const config = { ...locations(process.env), hareOpens: ['--command', JSON.stringify([electron, `--remote-debugging-port=${DEBUG}`, __dirname])] };
+  process.env.HEARALONG_DESKTOP_TEST_HARE_OPENS = JSON.stringify([electron, `--remote-debugging-port=${DEBUG}`, __dirname]);
+  const config = locations(process.env);
   /** Beside HearAlong's own line to the hare: presses what the mouse would, and looks. */
   const say = message => new Promise((resolve, reject) => {
     const socket = connect(config.hareSocket); let text = ''; socket.setTimeout(2000, () => socket.destroy(new Error('The hare does not answer.')));
@@ -93,7 +94,8 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
     await press('Write notes'); await see('writing notes', l => l.pose === 'notes'); await see('ready', l => l.pose === 'ready', 20000); passed('the notes are written once the last words are in');
     await until(() => !alive(pid), 'HearAlong closes by itself', 25000); assert.equal((await say({})).pose, 'ready'); passed('HearAlong has closed by itself; the hare still holds the notes up');
 
-    await say({ click: true }); const again = await until(shell, 'HearAlong opens again'); await until(() => windows(again)[0]?.Width >= 640, 'its window shows'); await see('asleep once opened', l => l.pose === 'asleep'); passed('a click opens the notes in HearAlong\'s window');
+    await say({ click: true }); const again = await until(shell, 'HearAlong opens again'); await until(() => windows(again)[0]?.Width >= 640, 'its window shows');
+    await inPage(`:${PORT}/`, async page => { await page.locator('#notes-panel').waitFor({ state: 'visible', timeout: 10000 }); assert.equal(await page.evaluate(() => localStorage.getItem('meeting-id')), first.meetingId, 'of the meeting asked for'); }); await see('asleep once opened', l => l.pose === 'asleep'); passed('a click opens the notes in HearAlong\'s window');
     await say({ menu: 'Hide the hare' }); await see('hidden', l => l.tray && l.pose === 'gone'); assert.equal(JSON.parse(readFileSync(config.hareSettings, 'utf8')).shown, false);
     await say({ menu: 'Quit HearAlong' }); await until(() => !alive(again), 'HearAlong quits', 15000); await until(async () => !(await say({}).catch(() => null)), 'the hare quits too'); passed('Quit HearAlong takes the hare along');
 

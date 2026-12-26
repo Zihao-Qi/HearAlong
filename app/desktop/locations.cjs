@@ -41,7 +41,7 @@ function locations(env = process.env, packaged = false, resources = process.reso
     packaged: false, root, data, port, testing, node: findNode(env),
     captureBinary: testing && env.HEARALONG_DESKTOP_TEST_CAPTURE ? resolve(env.HEARALONG_DESKTOP_TEST_CAPTURE) : null,
     hareBinary: testing && env.HEARALONG_DESKTOP_TEST_HARE ? resolve(env.HEARALONG_DESKTOP_TEST_HARE) : null,
-    hareSocket: hareSocket(join(userData, 'hare.sock')), hareSettings: join(userData, 'hare.json'), hareOpens: ['--command', JSON.stringify([process.execPath, __dirname])],
+    hareSocket: hareSocket(join(userData, 'hare.sock')), hareSettings: join(userData, 'hare.json'), hareOpens: ['--command', testing && env.HEARALONG_DESKTOP_TEST_HARE_OPENS || JSON.stringify([process.execPath, __dirname])],
     entry: join(root, testing ? 'desktop/fixture-server.ts' : 'src/server.ts'),
     log: join(data, 'logs/launcher.log'), userData,
     origin: `http://127.0.0.1:${port}`,

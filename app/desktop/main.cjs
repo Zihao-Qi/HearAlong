@@ -195,7 +195,12 @@ function launch() {
       background = live.work;
       showBackground(background);
       const alone = !hare && !hareStarting && hareLost > 3; // no hare will come: nobody is there to end what only the user ends
-      if (alone && ['stopped', 'problem'].includes(shown.mode)) show(IDLE);
+      if (alone && shown.mode === 'stopped') show(IDLE);
+      // Nobody sees a problem of a hidden hare, or of none: the window says it.
+      if (shown.mode === 'problem' && (alone || hareChoices?.shown === false)) {
+        const { activity } = shown; if (!main?.isVisible()) open(); show(IDLE);
+        if (activity) void inPage({ do: 'show', what: 'activity' }).catch(() => {});
+      }
       // A recording in a window that is not shown always shows somewhere: without a hare, or when it does not stop, that is the window.
       if (hidden && main && live.recording && (alone || (shown.mode === 'stopping' && Date.now() - stopAsked > 45000))) open();
       if (hidden && main && !main.isVisible() && !asking && !listing && windowDone(shown)) await closeUnseen();
@@ -263,7 +268,7 @@ function launch() {
     if (!config.testing && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') open();
     const began = await Promise.race([inPage({ do: 'record', meeting, app: call, until: Date.now() + 60000 }), delay(60000, { problem: 'It took longer than a minute.' }, { ref: false })]);
     if (began === undefined) { show(IDLE); open(); return; }
-    if (began.problem) throw new Error(began.problem);
+    if (began.problem) throw Object.assign(new Error(began.problem), { activity: true });
     for (const until = Date.now() + 15000; shown.mode === 'preparing' && !quitting && Date.now() < until;) { await poll(); await delay(150); }
     if (shown.mode === 'preparing') throw new Error('No sound arrived.');
   }
@@ -301,9 +306,10 @@ function launch() {
     rest() { if (shown.mode === 'stopped') { shown = IDLE; void poll(); } },
     async transcript(wish) { miniAsked = miniTold = wish.open === true; await sendMini(miniAsked ? 'open' : 'closed'); void poll(); },
     async open(wish) {
+      const what = wish.what === 'window' && shown.activity ? 'activity' : wish.what;
       open();
       try {
-        if (wish.what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what: wish.what, meeting: text(wish.meeting) });
+        if (what !== 'window' || text(wish.meeting)) await inPage({ do: 'show', what, meeting: text(wish.meeting) });
         else if (loaded) await api.request('/api/helper/status');
       } catch (error) { log(`Desktop hare, open: ${error.message}`); if (loaded) await leaving(); } // the window is there, and says what to do
       if (quitting) return; // it was just ending: the hare says it again to the next HearAlong
@@ -328,7 +334,7 @@ function launch() {
       if (!['start', 'resume', 'notes', 'calls'].includes(message.do)) return;
       if (loaded && ['start', 'resume'].includes(message.do)) await leaving();
       if (quitting) return; // the hare says it again to the next HearAlong
-      waiting = null; const problem = { mode: 'problem', note: 'Open HearAlong to go on', brief: true, ...(text(message.meeting) ? { meeting: message.meeting } : {}) };
+      waiting = null; const problem = { mode: 'problem', note: 'Open HearAlong to go on', brief: true, ...(error.activity ? { activity: true } : {}), ...(text(message.meeting) ? { meeting: message.meeting } : {}) };
       show(problem); setTimeout(() => { if (shown === problem) { show(IDLE); void poll(); } }, 60000).unref();
     }
   }

@@ -100,7 +100,7 @@ export class LiveCapture {
    */
   recording(): boolean {
     const now = this.clock();
-    return [...this.sources.values()].some(s => !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000);
+    return [...this.sources.values()].some(s => !s.ended && !s.left && s.firstFrameAt !== null && now - s.lastFrameAt <= 60_000);
   }
   /** Includes admission/sealing in progress, before a frame has reached disk. */
   /** Any source still writing its held frames (Stop seals the last block after the recording has ended). */
@@ -211,6 +211,7 @@ export class LiveCapture {
       const eligible = () => this.store.openRecordings().some(s => s.meetingId === meetingId && s.source === source && (!recoveringOnly || s.state === 'recovering'));
       if (!eligible()) return;
       if (source.startsWith('app:')) state.ended = true;
+      if (!recoveringOnly) state.left = true; // again: a frame may have been on its way in
       await this.sealIfDue(state, source, true);
       // A reconnect can arrive during sealing. It wins over startup abandonment.
       if (!eligible()) return;
@@ -256,7 +257,7 @@ export class LiveCapture {
    */
   liveSources(meetingId: string): { source: string; quiet: boolean; late: boolean }[] {
     const now = this.clock();
-    return [...this.sources].filter(([, s]) => s.meetingId === meetingId && !s.ended && s.firstFrameAt !== null && now - s.lastFrameAt <= 15_000)
+    return [...this.sources].filter(([, s]) => s.meetingId === meetingId && !s.ended && !s.left && s.firstFrameAt !== null && now - s.lastFrameAt <= 15_000)
       .map(([source, s]) => ({ source, quiet: now - (s.lastSoundAt ?? s.firstFrameAt!) >= QUIET_MS, late: now - s.lastFrameAt >= LATE_MS }));
   }
   /**

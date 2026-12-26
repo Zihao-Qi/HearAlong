@@ -156,7 +156,7 @@ final class AppCaptureClient {
         endSent = true
         // Like the page, ending gets its own bounded confirmation attempt after the shared audio drain.
         deadline = Date().addingTimeInterval(10)
-        var value: [String: Any] = ["source": command.source, "lastSequence": failed || sequence == 0 ? NSNull() : sequence - 1, "stopping": message == nil]
+        var value: [String: Any] = ["source": command.source, "lastSequence": failed || sequence == 0 ? NSNull() : sequence - 1, "stopping": message == nil, "unsaved": failed]
         if let message { value["message"] = message }
         let bytes = try! JSONSerialization.data(withJSONObject: value)
         let endValue = value

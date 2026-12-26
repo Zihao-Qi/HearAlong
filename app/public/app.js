@@ -3453,10 +3453,11 @@ window.hareAct = async ({ do: act, what = null, meeting = null, app = null, unti
       return { meeting: capture?.owner ?? meetingId };
     } catch (error) { log(error.message, true); return { problem: error.message }; }
   }
-  if (what !== 'settings') closePanel();
+  if (what !== 'settings' && what !== 'activity') closePanel();
   if (meeting && known && !capture) selectMeeting(meeting);
   if (what === 'notes') openPane('notes');
   if (what === 'settings') openSettings('mini');
+  if (what === 'activity') openSettings('activity'); // why a recording did not start, or is not saved to its end
   return {};
 };
 

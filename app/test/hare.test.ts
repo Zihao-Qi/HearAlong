@@ -43,8 +43,8 @@ test('a recording from start to notes, as the hare shows it', () => {
   const stopped = after(stopping, {});
   assert.deepEqual(stopped, { mode: 'stopped', seconds: 60, notes: true, meeting: 'm1' });
   assert.equal(after(rec, { canWriteNotes: false }).notes, false);
-  const lost = after(stopping, { unsaved: true }); assert.deepEqual(lost, { mode: 'problem', meeting: 'm1', note: 'Check the recording in HearAlong', brief: true }, 'not "Saved" when its end is missing');
-  assert.equal(windowDone(lost), false, 'its page says what happened'); assert.equal(after(lost, {}), lost); assert.equal(after(stopping, { unsaved: true }, { front: true }).mode, 'idle', 'the page is in front');
+  const lost = after(stopping, { unsaved: true }); assert.deepEqual(lost, { mode: 'problem', meeting: 'm1', note: 'Check the recording in HearAlong', brief: true, activity: true }, 'not "Saved" when its end is missing');
+  assert.equal(windowDone(lost), false, 'its page says what happened'); assert.equal(after(lost, {}), lost); assert.deepEqual(after(stopping, { unsaved: true }, { front: true }), lost, 'said also with the page in front, which shows the reason in Activity only'); assert.equal(after(lost, {}, { front: true }), lost);
   assert.equal(after(stopped, { work: { working: true, pageOpen: false, kind: 'transcription' } }), stopped, 'its box stays while the words come in');
   const writing = after(stopped, {}, { waiting: 'm1' });
   assert.deepEqual(writing, { mode: 'notes', meeting: 'm1', note: 'Writing notes…', calm: false });
