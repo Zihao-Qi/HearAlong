@@ -11,7 +11,7 @@ const raw = () => Buffer.from(new Float32Array(16000).fill(0.2).buffer);
 const fake = new URL('./fixtures/echo-worker.ts', import.meta.url);
 
 test('review3: worker-local -1 s UTC step cannot extend a reference wait or disable AEC', async t => {
-  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 120, deadlineMs: 5000,
+  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ ...observed.options, waitMs: 120,
     workerScript: new URL('./fixtures/echo-date-step-worker.ts', import.meta.url), log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });

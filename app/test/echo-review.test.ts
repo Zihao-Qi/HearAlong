@@ -211,7 +211,7 @@ test('pin first remote; other remote frames/end cannot change or retire its sess
 });
 
 test('more than ten total seconds of live-call missing reference logs once, even with fresh endpoints', async () => {
-  let now = 0; const logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 0, clock: () => now, log: line => logs.push(line) });
+  let now = 0; const logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 0, deadlineMs: 20_000, clock: () => now, log: line => logs.push(line) });
   try {
     for (let n = 0; n < 24; n++) {
       now = n * 1000;
