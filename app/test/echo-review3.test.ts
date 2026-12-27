@@ -20,10 +20,10 @@ test('review3: worker-local -1 s UTC step cannot extend a reference wait or disa
     assert.ok(at >= 0, 'the worker deadline, not its transport watchdog, released capture');
     assert.ok(observed.events.slice(0, at).some(event => event.event === 'utc-step'));
     assert.ok(observed.events.slice(0, at + 1).filter(event => event.event === 'drain').every(event => event.wallNow! - event.now! > 1e9), 'scheduler uses monotonic elapsed, never stepped UTC');
-    assert.equal(echo.stats().failures, 0); assert.deepEqual(logs, []);
     echo.reference('m', 'app:call', raw(), { captureWallMs: 2000 });
     const next = echo.microphone('m', 'mic', 'b', raw(), { captureWallMs: 2000 });
     assert.ok(next, 'the recording still has an active canceller'); await echo.flush(); await next;
+    assert.equal(echo.stats().failures, 0); assert.deepEqual(logs, []);
   } finally { await echo.close(); }
 });
 

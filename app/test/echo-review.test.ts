@@ -220,7 +220,7 @@ test('more than ten total seconds of live-call missing reference logs once, even
       if (n < 20) assert.equal(logs.length, 0);
     }
     assert.equal(logs.length, 1); assert.match(logs[0], /more than 10 s.*missing\/late reference/);
-    assert.ok(echo.stats().missingSamples > 160000);
+    assert.ok(echo.stats().missingSamples > 160000); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 
