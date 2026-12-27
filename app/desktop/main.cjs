@@ -28,7 +28,7 @@ function launch() {
   let quitting = false, finished = false, askingQuit = false, failing = false, loaded = false, wasFrontmost = true;
   let focusCount = 0, startupBusy = false, startupError = null;
   // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
-  let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', stands = '', lastCall = null;
+  let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', foot = null, lastCall = null;
   let bringing = null, stopAsked = 0, stopFor = null, listRun = 0, wantedCall = null;
   let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
   let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
@@ -149,10 +149,11 @@ function launch() {
   }
   /** Whether the mini view shows, for the hare: a click on it opens or closes it. */
   function tellMini() { const now = mini?.isVisible() || false; if (now !== miniTold) { miniTold = now; hare?.send({ transcript: now }); } }
+  const bottom = window => { const b = window.getBounds(); return b.y + b.height; };
   /** The mini view stands above the hare, unless the user has moved it since the hare was last moved. */
   function placeMini(window) {
     if (!hare || !hareChoices?.shown || placed === JSON.stringify(place)) return;
-    const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); stands = String(window.getPosition()); }
+    const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); foot = bottom(window); }
   }
   const show = next => { if (next.mode === 'stopping' && shown.mode !== 'stopping') stopAsked = Date.now(); if (!sameState(shown, next)) hare?.send({ state: next }); shown = next; };
   /** Everything the shell shows comes from this one reply; about one meeting's notes too while the hare follows them. */
@@ -331,7 +332,7 @@ function launch() {
   async function hearHare(message) {
     if (message.place) {
       const taller = message.place.above !== place?.above; place = message.place;
-      if (taller && mini?.isVisible() && String(mini.getPosition()) === stands) placeMini(mini); // another size: an open transcript stays above the ears
+      if (taller && mini?.isVisible() && bottom(mini) === foot) placeMini(mini); // another size: an open transcript stays above the ears
     }
     if (message.settings) hareChoices = message.settings;
     if (quitting && message.do === 'quit') void hare?.quit();

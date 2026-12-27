@@ -2303,7 +2303,8 @@ async function refreshHare(change) {
     $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
   }
   $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
-  $('hare-size').value = hare.size; $('hare-size').disabled = !hare.shown;
+  if (!change || 'size' in change) $('hare-size').value = hare.size; // an answer about another choice may still say the size of before
+  $('hare-size').disabled = !hare.shown;
 }
 $('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
 // Seen on the desktop as it moves. Not `guarded`, which would leave out what comes while the last step is on its way.
