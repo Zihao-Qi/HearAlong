@@ -58,11 +58,17 @@ try {
     const position = (text: string) => page.waitForFunction(t => document.getElementById('found-position')?.textContent === t, text);
     const found = (count: number) => page.waitForFunction(n => document.querySelectorAll('#meeting-found .find-row').length === n && !document.getElementById('meeting-found')!.hidden, count);
     /** The marked line is inside the transcript's box, and its text. */
-    const cited = async () => { await page.waitForFunction(() => { // once a smooth scroll has come to rest
-      const w = window as unknown as { at?: number; still?: number }, top = document.getElementById('transcript')!.scrollTop;
-      w.still = top === w.at ? (w.still ?? 0) + 1 : 0; w.at = top; return w.still >= 4 ? !(w.still = 0) : false; }, undefined, { polling: 60 }); return page.evaluate(() => {
+    const lineNow = () => page.evaluate(() => {
       const line = document.querySelector('#transcript .cited')!, box = document.getElementById('transcript')!.getBoundingClientRect(), rect = line.getBoundingClientRect();
-      return { text: [...document.querySelectorAll('#transcript .cited')].map(n => n.textContent!.trim()).join(' '), inView: rect.top >= box.top && rect.bottom <= box.bottom }; }); };
+      return { text: [...document.querySelectorAll('#transcript .cited')].map(n => n.textContent!.trim()).join(' '), inView: rect.top >= box.top && rect.bottom <= box.bottom }; });
+    // A machine without a display can take a while to begin a smooth scroll: the line gets 5 s to come into view, and then the scroll to rest.
+    // A scroll that was stopped on its way never brings it there.
+    const cited = async () => {
+      for (const until = Date.now() + 5000; Date.now() < until && !(await lineNow()).inView;) await page.waitForTimeout(60);
+      await page.waitForFunction(() => {
+        const w = window as unknown as { at?: number; still?: number }, top = document.getElementById('transcript')!.scrollTop;
+        w.still = top === w.at ? (w.still ?? 0) + 1 : 0; w.at = top; return w.still >= 4 ? !(w.still = 0) : false; }, undefined, { polling: 60 });
+      return lineNow(); };
     const words = () => page.evaluate(() => [...(CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('found') ?? []].map(r => r.toString()));
     try {
       await page.goto(app.url);

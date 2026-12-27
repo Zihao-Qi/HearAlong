@@ -671,7 +671,7 @@ function controls() {
   $('start-new').disabled = !status?.config.available || busy || requestingMic || quitView.seen || replayPlaying();
   $('stop').hidden = !recording;
   $('add-tab').hidden = !recording || Boolean(capture?.sources.has('tab') || capture?.sources.has('app')) || Boolean(capture?.stopping);
-  $('mini-view').hidden = !recording || Boolean(capture?.stopping) || (nativeMini() ? lastSnapshot.mini.state === 'open' : !miniSupported() || Boolean(mini.win));
+  $('mini-view').hidden = !recording || Boolean(capture?.stopping) || (nativeMini() ? lastSnapshot?.mini?.state === 'open' : !miniSupported() || Boolean(mini.win));
   if (recording && callMenuAnchor !== 'add-tab') closeStartMenu();
   const snapshotReady = lastSnapshot?.meetingId === meetingId;
   $('start').disabled = !ready || !snapshotReady || Boolean(lastSnapshot?.replay);
