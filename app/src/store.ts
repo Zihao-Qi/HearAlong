@@ -115,6 +115,8 @@ export class MeetingStore {
   private transcriptVersion = 0;
   /** Bounded to four meetings. Entries are private; callers receive fresh segment objects. */
   private transcripts = new Map<string, { version: number; external: number; roles: string; capture: string; all: Segment[]; echoes: Set<string>; wordsFor: (segment: Segment) => EchoWord[] | undefined }>();
+  /** The doubled lines of each call that was searched, until its own lines change (see shownLines). */
+  private doubled = new Map<string, { key: string; ids: Set<string> }>();
   /** Job owners supply their existing in-process busy records, including preparation before persistence. */
   registerDeletionGuard(name: string, busy: (id: string) => boolean) { this.deletionGuards.set(name, busy); }
   deletionBusy(id: string) { return [...this.deletionGuards].filter(([, busy]) => busy(id)).map(([name]) => name); }
@@ -296,7 +298,7 @@ export class MeetingStore {
       if (!existing) this.publishSegments(chunk, result.text, result);
     });
   }
-  private transcript(meetingId: string, speakers = this.speakers(meetingId)) {
+  private transcript(meetingId: string, speakers = this.speakers(meetingId), keep = true) {
     // TEMP triggers cover all writes through this connection, including direct SQL and metadata-only edits.
     // data_version covers commits made by another SQLite connection. Never cache an uncommitted snapshot.
     const external = (this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version;
@@ -344,7 +346,7 @@ export class MeetingStore {
     };
     const result = { version: this.transcriptVersion, external, roles: speakers.cacheKey, capture: captureKey(all), all,
       echoes: echoesFor(all, speakers, s => wordsFor(s as Segment)), wordsFor };
-    if (!this.db.isTransaction) {
+    if (keep && !this.db.isTransaction) {
       this.transcripts.delete(meetingId); this.transcripts.set(meetingId, result);
       if (this.transcripts.size > 4) this.transcripts.delete(this.transcripts.keys().next().value!);
     }
@@ -354,6 +356,35 @@ export class MeetingStore {
   segments(meetingId: string): Segment[] {
     const { all, echoes } = this.transcript(meetingId);
     return all.filter(s => !echoes.has(s.id)).map(s => ({ ...s }));
+  }
+  /**
+   * Of these lines of a meeting, the ones its transcript shows now, each with its speaker. For reading a few lines of many meetings
+   * (search): the transcripts kept above stay the ones being looked at, and only a call's microphone lines cost more than a filter.
+   */
+  shownLines<T extends { id: string; source: string; startMs: number; endMs: number }>(meetingId: string, lines: T[], now = Date.now()): (T & { speaker: string | null })[] {
+    const speakers = this.speakers(meetingId), replay = this.replay(meetingId);
+    let shown = lines.map(line => {
+      const role = speakers.labelled ? speakers.roleOf(line.source, line.startMs, line.endMs) : undefined;
+      return { ...line, speaker: role ? ROLE_LABEL[role] : null };
+    });
+    if (replay) {
+      const position = this.replayPositionMs(replay, now);
+      shown = shown.filter(l => l.source === replay.sourceId && l.endMs - replay.baseMs <= position);
+    }
+    if (shown.some(l => l.speaker === ROLE_LABEL.me)) {
+      const doubled = this.doubledLines(meetingId, speakers);
+      shown = shown.filter(l => !doubled.has(l.id));
+    }
+    return shown;
+  }
+  private doubledLines(meetingId: string, speakers: Speakers): Set<string> {
+    const saved = this.db.prepare('SELECT COUNT(*) AS lines, TOTAL(revision) AS edits, MAX(rowid) AS last FROM segments WHERE meetingId=?').get(meetingId) as { lines: number; edits: number; last: number | null };
+    const key = JSON.stringify([saved.lines, saved.edits, saved.last, speakers.cacheKey, speakers.tabs]);
+    const known = this.doubled.get(meetingId);
+    if (known?.key === key) return known.ids;
+    const ids = this.transcript(meetingId, speakers, false).echoes;
+    this.doubled.set(meetingId, { key, ids });
+    return ids;
   }
   /** Recent call finals for live preview comparison, using real word times where available. */
   recentCallWords(meetingId: string, sources: Set<string>, afterMs: number): EchoWord[] {
@@ -870,5 +901,5 @@ export class MeetingStore {
     const who = labelled ? `Speaker labels are capture channels: "Them" is the ${call} (everyone on the call), "Me" is this microphone during the call.` : 'No speaker labels;';
     return `# ${meeting.title.replace(/[\r\n]/g, ' ')}\n\nTranscript — ${note} ${who}${labelled ? ' Not' : ' not'} verified meeting decisions.\n\n${paragraphs.join('\n\n')}\n`;
   }
-  close() { this.transcripts.clear(); this.db.close(); }
+  close() { this.transcripts.clear(); this.doubled.clear(); this.db.close(); }
 }
