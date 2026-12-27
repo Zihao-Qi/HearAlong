@@ -78,11 +78,17 @@ try {
     const second = (await act(page, { do: 'record' })).meeting!; assert.notEqual(second, first); await recorded(second);
     // Continue at once, while the page still saves the recording before.
     const [, again] = await Promise.all([page.locator('#stop').click(), page.waitForFunction(() => document.getElementById('mini-view')!.hidden).then(() => act(page, { do: 'record', meeting: first }))]);
-    assert.equal(again.meeting, first); await recorded(first);
+    assert.deepEqual(again, { meeting: first }); await recorded(first); // a refusal shows its reason
     await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
     assert.match((await act(page, { do: 'record', meeting: crypto.randomUUID() })).problem!, /no longer there/);
     await act(page, { do: 'show', what: 'notes', meeting: second }); await page.locator('#notes-panel').waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('meeting-id') ?? 'null') ?? localStorage.getItem('meeting-id')).catch(() => page.evaluate(() => localStorage.getItem('meeting-id'))), second, 'its notes are shown');
+  });
+  await step('a recording begins before the page has its meeting\'s first answer: it is not taken for one that failed', async () => {
+    let letGo = () => {}; const held = new Promise<void>(done => { letGo = done; }); await page.route('**/segments*', async route => { await held; await route.continue().catch(() => {}); });
+    const began = await act(page, { do: 'record' }); assert.equal(began.problem, undefined); await recorded(began.meeting!);
+    assert.equal(await page.locator('#mini-view').isVisible(), true);
+    letGo(); await page.unroute('**/segments*'); await page.locator('#stop').click(); await page.locator('#start').waitFor({ state: 'visible' });
   });
   await step('asked too long ago, or while a file is being imported: no recording begins', async () => {
     assert.match((await act(page, { do: 'record', until: Date.now() - 1 })).problem!, /too long ago/);
