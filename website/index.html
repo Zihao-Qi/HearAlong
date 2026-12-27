@@ -228,7 +228,28 @@ footer p{margin-right:auto;color:var(--mist)}footer a{display:inline-flex;align-
 .end .say span{position:relative}.end .say .bye{position:absolute;z-index:-1;right:.38em;bottom:82.5%;width:max(.6em,44px);height:auto}.end .bye use[href='#body']{fill:#fff}
 .end .bye .up{transition:transform .7s var(--ease)}.hid .up{transform:translateY(760px)}.hid .up{transition:transform .35s ease-in!important}
 
-@media (max-width:1000px){.live,.trace .body,.mine .body{grid-template-columns:1fr}}
+/* ---------- the hare on the desktop: this section's lower edge is the edge of the screen ---------- */
+.pet{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(368px,.8fr) minmax(0,1.2fr);gap:0 var(--gap);padding:var(--air) var(--pad) 0;color:#fff;background:linear-gradient(118deg,#0c6677 6%,#155a94 58%,#1b4aa8)}
+.pet .words{padding-bottom:var(--air)}.pet .lead,.pet .how-heard,.pet .fits{color:var(--mist)}.pet .lead{margin-top:18px;text-wrap:balance}.pet .tabs{margin-top:clamp(24px,2.6vw,40px);background:rgba(6,34,66,.42)}
+.tabs button{transition:background-color .15s,color .15s}.pet .tabs button:hover{background:rgba(255,255,255,.14)}.pet .tabs button[aria-pressed=true]{background:#fff;color:#14213d}.pet .how-heard,.pet .fits{font-size:17px}.pet .fits{margin-top:10px}.pet :focus-visible{outline-color:#fff}
+.desk{--in:clamp(20px,2.6vw,48px);--hw:clamp(168px,19vw,300px);--cw:min(100%,clamp(330px,33vw,520px));--up:1;position:relative;min-height:calc(var(--hw) + clamp(282px,25vw,390px))}
+.win{position:absolute;inset:0 0 calc(var(--hw)*.56);padding:62px clamp(20px,2.2vw,40px) 0;border:1px solid rgba(255,255,255,.2);border-radius:14px;background:rgba(255,255,255,.075);color:rgba(255,255,255,.5);overflow:hidden}
+.win::before{content:"";position:absolute;inset:0 0 auto;height:38px;border-bottom:1px solid rgba(255,255,255,.14)}.win i{position:absolute;top:13px;left:16px;width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,.3)}.win i+i{left:36px}.win i+i+i{left:56px}
+.pet .win b{display:block;margin-bottom:.35em;font-size:clamp(24px,2.3vw,38px);line-height:1.1;letter-spacing:-.03em;color:inherit}.win p{font-size:clamp(17px,1.4vw,22px);line-height:1.75}
+.pet-hare{position:absolute;bottom:0;right:calc(var(--in) + var(--cw)/2 - var(--hw)/2);width:var(--hw);height:var(--hw);-webkit-tap-highlight-color:transparent}.pet-hare:focus-visible{outline-offset:-4px;border-radius:14px}
+.pet-hare svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;filter:drop-shadow(0 2px 5px rgba(6,20,60,.3))}
+.pet-hint{position:absolute;right:calc(var(--in) + var(--cw)/2 + var(--hw)*.53);bottom:calc(var(--hw)*.3);font-weight:500;font-size:clamp(17px,1.35vw,21px);line-height:1.2;white-space:nowrap;transition:opacity .2s}.pet-hint:empty{opacity:0}
+.pet-box,.pet-card{position:absolute;bottom:calc(var(--hw)*var(--up) + 8px);right:calc(var(--in) + var(--cw)/2);transform:translateX(50%);color:#14213d;background:#fff;border-radius:12px;box-shadow:0 14px 40px rgba(6,20,60,.32);font-size:17px;white-space:nowrap;transition:bottom .28s var(--ease)}
+.pet-box:not([hidden]),.pet-card:not([hidden]){animation:come .18s ease}.pet-box::after{content:"";position:absolute;left:0;right:0;top:100%;height:24px}
+.pet-box>div,.pet-card .bar{display:flex;align-items:center;gap:9px;min-height:60px;padding:8px 8px 8px 18px}.pet-box small{display:block;padding:0 18px 13px;margin-top:-3px;font-size:15px;line-height:1.35;color:var(--soft)}
+.pet-box i,.pet-card i{flex:none;width:10px;height:10px;border-radius:50%;background:#c62828}.pet b{font-weight:600;color:#9b1c1c}.pet time{min-width:2.5em}
+.pet .line-btn,.pet .blue-btn{margin-left:auto;min-height:44px;padding:0 18px;border-radius:9px;font-weight:600;border:1px solid #c3cddd;background:#fff}.pet .line-btn:hover{border-color:#5a6577}.pet .blue-btn{border-color:var(--blue);background:var(--blue);color:#fff}.pet .blue-btn:hover{background:var(--deep)}.pet-box .word{margin-right:28px}.pet :is(.line-btn,.blue-btn):focus-visible{outline-color:var(--deep);outline-offset:2px}
+.pet-card{width:var(--cw);white-space:normal}.pet-card .bar{border-bottom:1px solid var(--rule)}
+.said-lines{height:clamp(196px,17.4vw,290px);overflow:hidden;display:flex;flex-direction:column-reverse;padding:0 18px 16px;font-size:clamp(20px,1.65vw,26px);line-height:1.28;-webkit-mask:linear-gradient(transparent,#000 34px);mask:linear-gradient(transparent,#000 34px)}.said-lines p+p{margin-top:.42em}.said-lines .grey{color:#66718a}
+@media (max-width:440px){.pet-box small{white-space:normal;width:0;min-width:100%}}
+
+@media (max-width:1000px){.pet{grid-template-columns:1fr}.pet .words{padding-bottom:36px}.desk{--cw:min(100% - 20px,420px);min-height:calc(var(--hw) + 318px)}.pet-hare{right:calc(50% - var(--hw)/2)}.pet-box,.pet-card{right:50%}.pet-hint{right:calc(50% + var(--hw)*.54)}
+.live,.trace .body,.mine .body{grid-template-columns:1fr}}
 @media (max-width:820px){
 nav a:not(.brand):not(.keep){display:none}
 .first{min-height:0}.top{grid-template-columns:1fr}.side p{margin-top:10px}
@@ -306,6 +327,17 @@ nav a:not(.brand):not(.keep){display:none}
 <div class="board"><h4>From last time</h4><p>The review moved one week earlier.</p><p>Priya makes the slides.</p><h4>Still open</h4><p>What to do about pricing.</p></div></div>
 </section>
 
+<section class="pet scene" id="hare-section">
+<div class="words"><h3>Let the hare keep watch</h3><p class="lead">It sits at the bottom of your Mac’s desktop. When both ears are up, HearAlong is recording.</p>
+<div class="tabs" id="petmode" role="group" aria-label="What the hare is doing"><button type="button" aria-pressed="true">Asleep</button><button type="button" aria-pressed="false">Listening</button><button type="button" aria-pressed="false">Live transcript</button></div>
+<div class="pick how-heard" id="petsays"><p class="on">It sleeps until you need it. Point at it and press Start.</p><p>It writes along as people talk. Point at it to stop.</p><p>Click it for the latest lines. They stay on top, even over a <span class="nb">full-screen</span> call.</p></div>
+<p class="fits">Choose its size, or hide it, in Settings.</p></div>
+<div class="desk" id="desk"><div class="win" aria-hidden="true"><i></i><i></i><i></i><b>Launch plan</b><p>500 sign-ups by launch day</p><p>Review before the 14th</p><p>Slides: Priya</p></div><button type="button" class="pet-hare" id="pet" aria-expanded="false" aria-label="The hare is asleep. Show its controls"><svg viewBox="122 144 780 780" aria-hidden="true"><defs><linearGradient id="ht" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".46" stop-color="#fafbff"/><stop offset="1" stop-color="#dfe8ff"/></linearGradient></defs><g data-part="head" transform="translate(0 20) rotate(2.9 512 830)"><path data-part="skin" d="M244 1000C246 889 255 840 277 779 297 725 293 686 275 630 265 604 256 584 249 561 230 601 219 645 203 670 188 693 170 687 161 658 142 582 170 468 222 403 246 374 273 360 306 363 325.8 365.1 343.3 374.9 358.5 389.9 394.2 425.1 418 489.3 432 553 445 610 455 646 512 646C569 646 579 610 586 560 604.2 492.8 630.2 434.4 665.1 403.4 680.1 390.1 696.7 381.8 715 380 745 377 772 393 795 423 840 486 863 597 842 672 833 700 814 705 800 683 785 660 775 620 760 584 757 599 753 615 749 630 731 686 727 725 747 779 769 840 778 889 780 1000V1700H256Z" fill="url(#hf)" stroke="#5f7fc9" stroke-width="11" stroke-linejoin="round" style="paint-order:stroke"/><path data-part="inl" d="M363 604C322 552 292 484 282 424 302 398 328 414 341 444 363 496 389 567 382 604 379 619 374 617 363 604Z" fill="url(#hi)"/><path data-part="inr" d="M659 605C699 554 725 492 735 430 718 404 691 420 678 453 657 508 634 570 640 604 643 619 648 618 659 605Z" fill="url(#hi)"/><g data-part="foldl"><path data-part="s0l" d="M249 561C282 497 349 480 362 417C371 487 303 526 258.6 593Z" fill="#4063b9" opacity=".06"/><path data-part="s1l" d="M249 561C282 497 349 480 362 417C368.3 475 296.7 517.3 255.7 583.4Z" fill="#4063b9" opacity=".06"/><path data-part="s2l" d="M249 561C282 497 349 480 362 417C365.6 463 290.4 508.6 252.8 573.8Z" fill="#4063b9" opacity=".06"/><path data-part="tipl" d="M249 561C282 497 349 480 362 417 365 391 338 366 306 363C273 360 246 374 222 403 170 468 142 582 161 658 170 687 188 693 203 670 219 645 230 601 249 561Z" fill="url(#ht)"/><path data-part="crl" d="M362 417C349 480 282 497 249 561L251 569C286 503 362 477 362 417Z" fill="#5f7fc9"/></g><g data-part="foldr"><path data-part="s0r" d="M760 584C731 518 669 492 659 435C650 505 710 547 750.4 616Z" fill="#4063b9" opacity=".06"/><path data-part="s1r" d="M760 584C731 518 669 492 659 435C652.7 493 716.3 538.3 753.3 606.4Z" fill="#4063b9" opacity=".06"/><path data-part="s2r" d="M760 584C731 518 669 492 659 435C655.4 481 722.6 529.6 756.2 596.8Z" fill="#4063b9" opacity=".06"/><path data-part="tipr" d="M760 584C731 518 669 492 659 435 655 410 683 383 715 380C745 377 772 393 795 423 840 486 863 597 842 672 833 700 814 705 800 683 785 660 775 620 760 584Z" fill="url(#ht)"/><path data-part="crr" d="M659 435C669 492 731 518 760 584L758 592C727 524 656 489 659 435Z" fill="#5f7fc9"/></g><g data-part="open" fill="#10235f" opacity="0"><ellipse data-part="eyel" cx="420" cy="832" rx="27" ry="33"/><ellipse data-part="eyer" cx="604" cy="832" rx="27" ry="33"/></g><path data-part="shut" fill="#10235f" d="M385 838C381 832 387 825 394 829 411 839 429 839 446 829 453 825 459 832 455 838 439 858 401 858 385 838ZM639 838C643 832 637 825 630 829 613 839 595 839 578 829 571 825 565 832 569 838 585 858 623 858 639 838Z"/></g><g data-part="pencil" transform="translate(0 700)"><use href="#pencil"/></g><g data-part="page"></g></svg></button>
+<p class="pet-hint" id="pethint" aria-hidden="true"></p>
+<div class="pet-box" id="petbox" hidden></div>
+<div class="pet-card" id="petcard" hidden><div class="bar"><i></i><b>Recording</b><time></time><button type="button" class="line-btn">Stop</button></div><div class="said-lines say"><div></div></div></div></div>
+</section>
+
 <section class="band diff" id="different"><h2>What is different</h2>
 <ul><li><h3>Made for the listener</h3><p>Help comes during the meeting, on the exact words you missed.</p></li>
 <li><h3>No bot joins your call</h3><p>Your Mac records the call app’s sound directly.</p></li>
@@ -331,7 +363,7 @@ nav a:not(.brand):not(.keep){display:none}
 
 <section class="band adv" id="more"><h2>Advanced use</h2>
 <ul class="tips">
-<li><h3>Let the hare keep watch</h3><p>Point at it to start or stop. Click it for the live transcript, even over a <span class="nb">full-screen</span> call.</p><p class="at">The hare, at the bottom of your screen</p></li>
+<li><h3>Find what was said</h3><p>Type a word to search every meeting. A result opens the meeting at that line, and you can step through the rest.</p><p class="at">Meeting menu › Search all meetings</p></li>
 <li><h3>Get answers from your own files</h3><p>Add PDFs, text files or a folder. Answer and Find source then quote them.</p><p class="at">Add materials, in the top bar</p></li>
 <li><h3>Get names and terms right</h3><p>Build a glossary from your files, then edit it. It helps the transcript spell them your way.</p><p class="at">Settings › Glossary</p></li>
 <li><h3>Bring in an old recording</h3><p>Replay an audio file as if it were live. This needs FFmpeg on your Mac.</p><p class="at">Meeting menu › Replay a recording</p></li></ul>
@@ -450,6 +482,135 @@ choose($('mode'),(k,b)=>{if($('mine').dataset.m!=b.dataset.v){$('mine').dataset.
 
 if(!still&&'IntersectionObserver'in window){const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);e.target.classList.remove('wait')}}),{rootMargin:'0px 0px -8% 0px'});
 all('.scene').forEach(s=>{s.classList.add('wait');seen.observe(s)})}
+
+// The hare's drawing: the icon's outline, with ears that fold forward ("Drowse", drawn by GPT, chosen by the user; folds a little higher and tips a little slimmer than its sheet).
+// Each ear has two numbers: fold (0 = up as in the icon, 1 = the tip hangs in front and shows the ear's plain back) and lean (degrees, outward). All curves are for the left side; the right one is mirrored.
+const hareCut = (p, n) => { const o = []; let q = p.slice(); for (let i = n; i > 1; i--) { const t = 1 / i, m = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], P = [0, 2, 4, 6].map(k => [q[k], q[k + 1]]), a = m(P[0], P[1]), b = m(P[1], P[2]), c = m(P[2], P[3]), d = m(a, b), e = m(b, c), f = m(d, e); o.push(...a, ...d, ...f); q = [...f, ...e, ...c, ...P[3]]; } return [...o, ...q.slice(2)]; };
+const hareCutAt = (p, t) => { const m = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], P = [0, 2, 4, 6].map(k => [p[k], p[k + 1]]), a = m(P[0], P[1]), b = m(P[1], P[2]), c = m(P[2], P[3]), d = m(a, b), e = m(b, c), f = m(d, e); return [...a, ...d, ...f, ...e, ...c, ...P[3]]; };
+// cheek: from the bottom to the ear's root. ear: up its outer edge to the fold (6 numbers), round the hanging tip to the top (24), down its inner edge (12). crown: to the middle of the head.
+const HARE_UP = { cheek: [256, 1000, 258, 885, 268, 835, 293, 785, 321, 729, 319.3, 693, 300.2, 634.1], crown: [462.3, 634, 482, 654, 512, 654],
+  ear: [264.9, 525, 243.7, 397.5, 276, 270, ...hareCut([276, 270, 284, 238, 301.75, 220.5, 321.75, 218.5], 4), 341.75, 216.5, 363, 224, 379, 248, 436, 334, 470, 466, 464, 596],
+  crease: [306, 284, 360, 282, 379, 248, 363, 224, 341.75, 216.5, 321.75, 218.5],
+  blue: [386, 618, 328, 532, 299, 412, 316, 306, 322, 268, 351, 264, 367, 297, 408, 386, 430, 508, 404, 616, 400, 632, 395, 632, 386, 618] };
+const HARE_ONE = { cheek: [256, 1000, 259, 884, 268, 837, 289, 783, 311, 727, 296, 689, 275, 630], crown: [456, 624, 470, 654, 512, 654] }, HARE_BOTH = { cheek: [244, 1000, 246, 889, 255, 840, 277, 779, 297, 725, 293, 686, 275, 630], crown: [445, 610, 455, 646, 512, 646] };
+const HARE_DOWN = [ // left ear, right ear (each a little different, as real ears are)
+  { ear: [265, 604, 256, 584, 249, 561, 230, 601, 219, 645, 203, 670, 188, 693, 170, 687, 161, 658, 142, 582, 170, 468, 222, 403, 246, 374, 273, 360, 306, 363, ...hareCutAt([306, 363, 372, 370, 412, 462, 432, 553], .3)],
+    crease: [282, 497, 349, 480, 362, 417, 365, 391, 338, 366, 306, 363], blue: [363, 604, 322, 552, 292, 484, 282, 424, 302, 398, 328, 414, 341, 444, 363, 496, 389, 567, 382, 604, 379, 619, 374, 617, 363, 604] },
+  { ear: [271, 615, 267, 599, 264, 584, 249, 620, 239, 660, 224, 683, 210, 705, 191, 700, 182, 672, 161, 597, 184, 486, 229, 423, 252, 393, 279, 377, 309, 380, ...hareCutAt([309, 380, 370, 386, 412, 464, 438, 560], .3)],
+    crease: [293, 518, 355, 492, 365, 435, 369, 410, 341, 383, 309, 380], blue: [365, 605, 325, 554, 299, 492, 289, 430, 306, 404, 333, 420, 346, 453, 367, 508, 390, 570, 384, 604, 381, 619, 376, 618, 365, 605] }];
+const hareMix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), hareText = a => a.map(v => +v.toFixed(1)).join(' '), hareTurned = a => { const o = []; for (let i = a.length - 2; i >= 0; i -= 2) o.push(a[i], a[i + 1]); return o; };
+// lean turns everything above the head around the ear's root, more the higher it is, so the join stays smooth
+const hareLean = (a, deg) => { if (!deg) return a; const o = a.slice(); for (let i = 0; i < a.length; i += 2) { const u = Math.min(1, Math.max(0, (668 - a[i + 1]) / 240)), r = -deg * Math.PI / 180 * u * u * (3 - 2 * u), x = a[i] - 378, y = a[i + 1] - 668; o[i] = 378 + x * Math.cos(r) - y * Math.sin(r); o[i + 1] = 668 + x * Math.sin(r) + y * Math.cos(r); } return o; };
+// everything that changes with the ears: the outline, and for each ear the blue inside, the hanging tip, the soft line of the fold and its shadow
+const hareShape = (foldL, leanL, foldR, leanR) => {
+  const both = Math.max(0, Math.min(1, foldL, foldR)), out = {}, halves = [[foldL, leanL], [foldR, leanR]].map(([fold, lean], s) => {
+    const f = Math.max(0, fold); // the spring goes a little past upright; the tip then stays whole
+    const D = HARE_DOWN[s], side = k => hareMix(hareMix(HARE_UP[k], HARE_ONE[k], f), HARE_BOTH[k], both), ear = hareLean(hareMix(HARE_UP.ear, D.ear, f), lean), crease = hareLean(hareMix(HARE_UP.crease, D.crease, f), lean);
+    const w = a => hareText(s ? a.map((v, i) => i % 2 ? v : 1024 - v) : a), A = ear.slice(4, 6), B = crease.slice(4, 6), n = s ? 'r' : 'l', deep = Math.max(0, Math.min(1, f)), under = k => [B[0] + 9 * k, B[1] + 40 * k + 30, crease[0] + 21 * k, crease[1] + 29 * k, A[0] + 9.6 * k, A[1] + 32 * k];
+    out['in' + n] = `M${w(hareLean(hareMix(HARE_UP.blue, D.blue, f), lean).slice(0, 2))}C${w(hareLean(hareMix(HARE_UP.blue, D.blue, f), lean).slice(2))}Z`;
+    out['tip' + n] = `M${w(A)}C${w(crease)}C${w(hareTurned(ear.slice(4, 30)).slice(2))}Z`; // to the end of the fold, over the top, back round the tip
+    out['cr' + n] = `M${w(B)}C${w([crease[2], crease[3], crease[0], crease[1], A[0], A[1]])}L${w([A[0] + 2 * deep, A[1] + 8 * deep])}C${w([crease[0] + 4 * deep, crease[1] + 6 * deep, crease[2] + 13 * deep, crease[3] - 3 * deep, B[0], B[1]])}Z`;
+    [1, .7, .4].forEach((k, i) => { out['s' + i + n] = `M${w(A)}C${w(crease.slice(0, 6))}C${w(under(k * deep))}Z`; });
+    return [...side('cheek'), ...ear, ...side('crown')];
+  }), R = hareTurned(halves[1].map((v, i) => i % 2 ? v : 1024 - v));
+  out.skin = `M${hareText(halves[0].slice(0, 2))}C${hareText(halves[0].slice(2))}C${hareText(R.slice(2))}V1700H256Z`; return out;
+};
+const HARE_SHUT = 'M385 838C381 832 387 825 394 829 411 839 429 839 446 829 453 825 459 832 455 838 439 858 401 858 385 838ZM639 838C643 832 637 825 630 829 613 839 595 839 578 829 571 825 565 832 569 838 585 858 623 858 639 838Z';
+
+// The poses. Both ears up: it is recording. One ear up: it is awake. Both down: it sleeps. Pencil: words are being written down.
+// ears: fold and lean, left then right; y: how far the head sinks; tilt: of the head, in degrees; pen and page: how far each is below its place.
+const HARE_POSES = {
+  asleep: { ears: [1, 0, 1, 0], y: 20, tilt: 2.9, lids: 1, gaze: [0, 0], pen: [0, 700, 0], page: 700 },
+  peek: { ears: [1, 0, 0, 0], y: 0, lids: 0, gaze: [-6, -10], pen: [0, 700, 0], page: 700 },
+  perk: { ears: [0, 0, 1, 0], y: 0, lids: 0, gaze: [-6, -10], pen: [0, 700, 0], page: 700 },
+  quiet: { ears: [0, 0, 0, 0], y: 0, lids: 0, gaze: [-12, -6], pen: [0, 26, 0], page: 700 },
+  talking: { ears: [0, -4, 0, 6], y: -6, lids: 0, gaze: [16, 6], pen: [-20, 10, 4], page: 700 },
+  nosound: { ears: [0, 0, 1, 0], y: 4, tilt: -6, lids: 0, gaze: [8, -6], pen: [0, 700, 0], page: 700 },
+  stopped: { ears: [1, 0, 0, 0], y: 0, lids: 0, gaze: [0, -6], pen: [0, 700, 0], page: 700 },
+  notes: { ears: [1, 0, 0, 0], y: 0, lids: 0, gaze: [16, 10], pen: [-16, 10, 4], page: 700 },
+  ready: { ears: [1, 0, 0, 0], y: 0, lids: 0, gaze: [-12, -4], pen: [0, 700, 0], page: 0 },
+  gone: { ears: [1, 0, 1, 0], y: 780, lids: 0, gaze: [0, 0], pen: [0, 700, 0], page: 700 },
+};
+// Moves the hare from pose to pose. Nothing runs between moves: a hare that keeps still costs nothing.
+const HARE_KEYS = P => [...P.ears, P.y, P.lids, ...P.gaze, ...P.pen, P.page, P.tilt ?? 0]; // 0-3 ears, 4 y, 5 lids, 6-7 gaze, 8-10 pencil, 11 page, 12 tilt
+const HARE_REST = 7000; // the pencil's rest between two lines
+class HareMotion {
+  constructor(pose) { this.pose = pose; this.now = HARE_KEYS(HARE_POSES[pose]); this.sway = 0; this.wig = [0, 0, 0]; this.start = 0; }
+  calm() { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  attach(svg) { if (!svg || svg === this.svg) return; this.svg = svg; this.part = {}; for (const n of svg.querySelectorAll('[data-part]')) this.part[n.getAttribute('data-part')] = n; this.draw(); }
+  to(pose, ms = 440) {
+    if (pose === this.pose && !this.start) return;
+    this.pose = pose; const from = this.now.slice(), goal = HARE_KEYS(HARE_POSES[pose]), id = ++this.start, t0 = performance.now(), pencilUp = goal[9] < from[9] - 200, pageUp = goal[11] < from[11];
+    if (this.calm() || !this.svg) { this.now = goal; this.start = 0; this.draw(); return; }
+    // [wait, time, bounce] for each number; the second ear follows the first, as real ears do
+    const plan = i => i < 2 ? [0, ms, 1.3] : i < 4 ? [70, ms, 1.3] : i === 5 ? [0, 160, 0] : i > 7 && i < 11 ? (pencilUp ? [180, 380, 1] : [0, 200, 0]) : i === 11 ? [pageUp ? 180 : 0, pageUp ? 400 : 220, pageUp ? 1 : 0] : [0, ms, .9];
+    const tick = t => {
+      if (id !== this.start) return; let busy = false;
+      this.now = goal.map((g, i) => { const [wait, long, c] = plan(i), q = Math.min(1, Math.max(0, (t - t0 - wait) / long)); if (q < 1) busy = true; return from[i] + (g - from[i]) * (1 + (c + 1) * (q - 1) ** 3 + c * (q - 1) ** 2); });
+      if (!busy) { this.now = goal; this.start = 0; } this.draw(); if (busy) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  // One calm line, then a long rest. A line that has begun is always finished, so the pencil never jumps.
+  write(on) {
+    if (on === this.writing) return; this.writing = on; clearTimeout(this.rest); if (!on || this.calm()) return;
+    this.rest = setTimeout(() => this.line(), Math.max(500, (this.lined ?? -HARE_REST) + HARE_REST - performance.now()));
+  }
+  line() {
+    const t0 = performance.now(), soft = q => q * q * (3 - 2 * q), part = (s, a, b) => Math.min(1, Math.max(0, (s - a) / (b - a)));
+    const tick = t => {
+      const s = (t - t0) / 1000, there = part(s, 0, .4), over = part(s, .4, 1.9), home = part(s, 1.9, 2.3), press = soft(part(s, .4, .65)) * (1 - soft(part(s, 1.65, 1.9))), swing = s * 15;
+      this.wig = [-38 * soft(there) + 58 * soft(over) - 20 * soft(home), 5 * press * Math.sin(swing) - 9 * (Math.sin(Math.PI * there) + Math.sin(Math.PI * home)), 1.3 * press * Math.sin(swing + .6)];
+      if (home === 1) { this.wig = [0, 0, 0]; this.lined = t; if (this.writing) this.rest = setTimeout(() => this.line(), HARE_REST); }
+      if (!this.start) this.draw(); if (home < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  blink() { if (this.calm() || this.start) return; const t0 = performance.now(), base = this.now[5]; if (base) return; const tick = t => { if (this.start) return; const q = Math.min(1, (t - t0) / 190); this.now[5] = .84 * Math.sin(q * Math.PI); this.draw(); if (q < 1) requestAnimationFrame(tick); else { this.now[5] = 0; this.draw(); } }; requestAnimationFrame(tick); }
+  drag(speed) { this.pull = Math.max(-26, Math.min(26, speed)); if (this.calm() || this.swaying) return; this.swaying = true; const tick = () => { this.sway += (this.pull - this.sway) * .22; this.pull *= .86; if (Math.abs(this.sway) < .3 && Math.abs(this.pull) < .3) { this.sway = 0; this.swaying = false; } if (!this.start) this.draw(); if (this.swaying) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+  draw() {
+    if (!this.svg) return; const v = this.now, p = this.part, set = (n, k, x) => p[n].setAttribute(k, x), mid = f => 5 * Math.sin(Math.PI * Math.min(1, Math.max(0, f))), S = hareShape(v[0], v[1] + this.sway + mid(v[0]), v[2], v[3] - this.sway + mid(v[2])); // a tip on its way swings a little outward
+    for (const n in S) set(n, 'd', S[n]); set('foldl', 'display', v[0] > .04 ? 'inline' : 'none'); set('foldr', 'display', v[2] > .04 ? 'inline' : 'none');
+    const lids = Math.max(0, Math.min(1, v[5])), shut = lids > .85;
+    set('head', 'transform', `translate(0 ${v[4].toFixed(1)}) rotate(${v[12].toFixed(2)} 512 830)`); set('open', 'opacity', shut ? 0 : 1); set('shut', 'opacity', shut ? 1 : 0); set('open', 'transform', `translate(${v[6].toFixed(1)} ${v[7].toFixed(1)})`); for (const n of ['eyel', 'eyer']) set(n, 'ry', (33 * (1 - lids * .9)).toFixed(1));
+    set('pencil', 'transform', `translate(${(v[8] + this.wig[0]).toFixed(1)} ${(v[9] + this.wig[1]).toFixed(1)}) rotate(${(v[10] + this.wig[2]).toFixed(2)} 656 1159)`); set('page', 'transform', `translate(0 ${v[11].toFixed(1)})`);
+  }
+}
+
+// The hare on the desktop. It moves only while it is in view, and never by itself after it has woken once.
+{const SPOKEN=['How are sign-ups going? We have 340, and the plan says 500.','Launch is in two weeks, so every day counts.','Dana flies out on the 14th. So let’s move the review forward a week.','Priya owns the deck.','And let’s table the pricing question.','Can someone book a room for the review?'];
+const desk=$('desk'),pet=$('pet'),box=$('petbox'),card=$('petcard'),hint=$('pethint'),text=card.querySelector('.said-lines>div'),touch=matchMedia('(hover:none)').matches,hare=new HareMotion('asleep'),timers={};
+let mode='asleep',open=false,over=false,shown=false,saved=false,talking=false,seen=false,woken=false,turn=0,clock=0,next=0,n=0;
+const after=(k,ms,f)=>{clearTimeout(timers[k]);timers[k]=setTimeout(f,ms)},stop=(...k)=>k.forEach(x=>clearTimeout(timers[x]));
+const time=()=>Math.floor(clock/60)+':'+String(clock%60).padStart(2,'0');hare.attach(pet.querySelector('svg'));
+const BOX={asleep:'<div><span class="word">In person</span><button type="button" class="blue-btn" data-do="start">Start</button></div><small>Make sure everyone has agreed to be recorded.</small>',rec:'<div><i></i><b>Recording</b><time></time><button type="button" class="line-btn" data-do="stop">Stop</button></div>',saved:'<div style="padding-right:18px"><span></span></div>'};
+const held=()=>box.contains(document.activeElement)&&document.activeElement.matches(':focus-visible');
+const draw=()=>{const rec=mode=='rec',kind=rec?'rec':saved?'saved':'asleep',boxed=!open&&(over||shown||saved||held());
+hare.to(rec?(talking?'talking':'quiet'):boxed&&!saved?(turn%2?'peek':'perk'):saved?'peek':'asleep',rec&&hare.pose!='asleep'?240:460);hare.write(rec&&talking&&seen);
+desk.style.setProperty('--up',rec||boxed?1:.76);
+if(box.dataset.kind!=kind){box.dataset.kind=kind;box.innerHTML=BOX[kind]}if(kind=='saved')box.querySelector('span').textContent='Saved · '+time();box.hidden=!boxed;card.hidden=!open;all('time',desk).forEach(t=>t.textContent=time());
+pet.setAttribute('aria-expanded',boxed||open);hint.textContent=boxed||open||!woken?'':(touch?'Tap it':rec?'Click it':'Point at it');
+pet.setAttribute('aria-label',rec?(open?'Recording. Hide the transcript':'Recording. Show the transcript'):'The hare is asleep. Show its controls')};
+const tab=k=>{all('button',$('petmode')).forEach((b,i)=>b.setAttribute('aria-pressed',i==k));show($('petsays'),k)};
+// The pretend meeting: words arrive one by one in grey, and settle when the line is said. After the last line it is quiet.
+const tick=()=>after('clock',1000,()=>{if(!seen)return;clock++;draw();tick()});
+const put=(i,words)=>{let p=text.children[i];if(!p){p=document.createElement('p');text.append(p)}p.className=words?'grey':'';p.textContent=words??SPOKEN[i]};
+const feed=wait=>after('word',wait,()=>{if(next>=SPOKEN.length){talking=false;return draw()}if(!seen)return;const w=SPOKEN[next].split(' ');talking=true;if(++n<=w.length){put(next,w.slice(0,n).join(' '));draw();return feed(150+w[n-1].length*16)}put(next++);n=0;after('hush',4000,()=>{talking=false;draw()});draw();feed(1700)});
+const start=ahead=>{stop('saved','shut','word','hush','clock');mode='rec';saved=false;talking=false;clock=0;next=0;n=0;text.replaceChildren();for(let i=0;i<ahead;i++)put(next++);if(ahead)clock=ahead*7;if(still){while(next<3)put(next++);next=SPOKEN.length;clock=21}else{tick();feed(ahead?300:900)}};
+const end=()=>{stop('word','hush','clock','shut');if(n){put(next)}mode='asleep';open=false;talking=false;shown=false;saved=true;tab(0);after('saved',3200,()=>{saved=false;draw()});draw();$('told').textContent='Saved. The hare is asleep.'};
+const brief=ms=>{shown=true;after('shut',ms,()=>{shown=false;draw()})};
+for(const e of [pet,box])e.addEventListener('focusout',()=>setTimeout(()=>{const f=document.activeElement;if(mode!='rec'&&!over&&!touch&&f!=pet&&!box.contains(f))shown=false;draw()}));
+const rest=()=>{stop('word','hush','clock','shut','saved');mode='asleep';open=saved=shown=talking=false};
+choose($('petmode'),k=>{woken=true;stop('wake');if(k==0)rest();else{if(mode!='rec')start(k==2?2:0);else if(k==2&&next<2){n=0;while(next<2)put(next++);clock=Math.max(clock,14);feed(300)}open=k==2;if(k==1)brief(3600)}show($('petsays'),k);tell($('petsays').children[k]);draw()});
+desk.addEventListener('click',e=>{const b=e.target.closest('[data-do],.pet-card button');if(!b)return;woken=true;stop('wake');if(b.dataset.do=='start'){start(0);brief(3200);tab(1);draw();$('told').textContent='Recording';pet.focus({preventScroll:true})}else{end();pet.focus({preventScroll:true})}});
+pet.onclick=()=>{woken=true;stop('wake');if(mode=='rec'){open=!open;shown=false;tab(open?2:1)}else{stop('saved');saved=false;tab(0);if(shown){shown=false}else{turn++;shown=true}}draw()};
+const enter=()=>{if(touch||over)return;stop('leave','wake');woken=over=true;if(mode!='rec')turn++;draw()};
+for(const e of [pet,box]){e.addEventListener('pointerenter',e=>{if(e.pointerType=='mouse'){stop('leave');enter()}});e.addEventListener('pointerleave',e=>{if(e.pointerType=='mouse')after('leave',220,()=>{over=false;if(mode!='rec')shown=false;draw()})})}
+addEventListener('pointerdown',e=>{if(shown&&mode!='rec'&&!pet.contains(e.target)&&!box.contains(e.target)){shown=false;draw()}});
+// It is seen asleep first; then it wakes, once.
+const wake=()=>{if(!woken)after('wake',still?0:1500,()=>{if(woken)return;woken=true;start(0);tab(1);brief(3600);draw()})};
+if('IntersectionObserver'in window){new IntersectionObserver(es=>{seen=es.at(-1).isIntersecting;if(seen&&mode=='rec'&&!still){tick();if(next<SPOKEN.length)feed(400)}draw()}).observe(desk);new IntersectionObserver(es=>{if(es.at(-1).intersectionRatio>=.45)wake();else stop('wake')},{threshold:.45}).observe(pet)}else{seen=true;wake()}
+}
 
 // Copy the install command, or, on a phone, send the page to the Mac it is for.
 const said=(b,t,say)=>{b.old??=b.textContent;b.textContent=t;$('told').textContent=say;clearTimeout(b.t);b.t=setTimeout(()=>{b.textContent=b.old;$('told').textContent=''},2600)};
