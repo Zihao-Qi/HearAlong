@@ -79,6 +79,8 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
 
     await say({ click: true }); const mini = await until(() => windows(pid)[0], 'the transcript opens'), at = await say({});
     assert.ok(Math.abs(mini.X + mini.Width / 2 - (at.hare[0] + at.hare[2] / 2)) < 20 && mini.Y > 200, `the transcript is above the hare: ${JSON.stringify(mini)}`);
+    const setSize = size => inPage(`:${PORT}/`, page => page.evaluate(size => window.hearalong.hare({ size }), size));
+    await setSize(5); await until(() => windows(pid)[0]?.Y === mini.Y - 43, 'the open transcript stays above a bigger hare'); await setSize(3); await until(() => windows(pid)[0]?.Y === mini.Y, 'and above the usual one');
     await say({ click: true }); await until(() => !windows(pid).length, 'the transcript closes'); passed('a click opens the transcript above the hare, and closes it');
     await say({ point: true }); await see('Stop is there', l => has(l, 'Stop')); await press('Stop'); await say({ point: false });
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);

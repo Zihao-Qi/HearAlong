@@ -56,7 +56,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         /** A choice the file does not have (an older file) keeps its usual value; the others stay as saved. */
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self); func saved<T: Decodable>(_ k: CodingKeys, _ usual: T) -> T { (try? c.decode(T.self, forKey: k)) ?? usual }
-            shown = saved(.shown, true); keep = saved(.keep, true); size = saved(.size, HareSize.usual); right = saved(.right, 80); screen = saved(.screen, nil); online = saved(.online, false)
+            shown = saved(.shown, true); keep = saved(.keep, true); size = max(1, min(HareSize.all.count, saved(.size, HareSize.usual))); right = saved(.right, 80); screen = saved(.screen, nil); online = saved(.online, false)
         }
     }
     private enum View { case main, sources, calls }
@@ -191,7 +191,8 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func leaveSoon() { after("leave", 0.26) { [weak self] in guard let self, !self.pointing else { return }; self.over = false; self.leaveView(); self.render() } }
     /** The pointer has left: a box opened by a click closes with it, but the list of calls stays while the user starts the call's sound. */
     private func leaveView() { if view == .calls && auto { return }; if wants == nil { view = .main; if told.mode == "idle" { auto = false } } }
-    fileprivate func grab(_ x: CGFloat) { held = (x, mouse.y, settings.right, x, false) }
+    /** From where it stands: near the side of the screen a big hare stands further in than was saved. */
+    fileprivate func grab(_ x: CGFloat) { held = (x, mouse.y, screen.map { $0.frame.maxX - middle } ?? settings.right, x, false) }
     fileprivate func move(_ x: CGFloat) {
         guard var h = held else { return }
         if !h.moved && abs(x - h.x) < 5 && abs(mouse.y - h.y) < 5 { return } // also straight up, to a display above
@@ -273,7 +274,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func hear(_ m: [String: Any]) {
         if m["quit"] as? Bool == true { NSApp.terminate(nil); return }
         if m["heard"] as? Bool == true { wants = nil; cancel("launch"); if idle && view != .calls { auto = false } }
-        if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; if let v = s["size"] as? Int, HareSize.all.indices.contains(v - 1) { settings.size = v; resize() }; save() }
+        if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; if let v = s["size"] as? Int, (1...HareSize.all.count).contains(v) { settings.size = v; resize() }; save() }
         if let list = m["calls"] as? [[String: Any]] { calls = list.compactMap { c in (c["id"] as? String).flatMap { id in (c["name"] as? String).map { HareBox.Call(id: id, name: $0) } } }; if wants?["do"] as? String == "calls" { wants = nil } }
         if let open = m["transcript"] as? Bool { transcript = open }
         if let s = m["state"] as? [String: Any], let mode = s["mode"] as? String { tell(mode, s) }

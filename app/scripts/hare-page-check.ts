@@ -26,9 +26,9 @@ try {
   const open = async (hare: boolean) => {
     const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
     if (hare) await page.addInitScript(() => {
-      const shell = { asked: [] as object[], starts: 0, choices: { shown: true, keep: true, size: 4 } as Record<string, boolean | number> }; (window as unknown as { shell: object }).shell = shell;
+      const shell = { asked: [] as object[], starts: 0, wait: 0, choices: { shown: true, keep: true, size: 4 } as Record<string, boolean | number> }; (window as unknown as { shell: object }).shell = shell;
       (window as unknown as { hearalong: object }).hearalong = { desktop: true, activate() {}, microphoneStatus: async () => 'granted', allowMicrophone: async () => true, openMicrophoneSettings: async () => {},
-        recordingStarts: () => { shell.starts++; }, hare: async (change?: Record<string, boolean | number>) => { if (change) { shell.asked.push(change); Object.assign(shell.choices, change); } return { ...shell.choices }; } };
+        recordingStarts: () => { shell.starts++; }, hare: async (change?: Record<string, boolean | number>) => { if (change) { shell.asked.push(change); Object.assign(shell.choices, change); } const reply = { ...shell.choices }; await new Promise(done => setTimeout(done, shell.wait)); return reply; } };
     });
     await page.goto(app.url); await page.locator('#open-system').waitFor(); return page;
   };
@@ -48,10 +48,15 @@ try {
     const rows = await page.locator('.settings-section[data-section="mini"] label').evaluateAll(all => all.map(l => { const r = l.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(l.querySelector('span') ?? l); return [Math.round(words.getBoundingClientRect().left), Math.round(r.top), Math.round(r.bottom)]; }));
     assert.equal(rows.length, 4); assert.equal(new Set(rows.map(r => r[0])).size, 1, `all words start on one line: ${JSON.stringify(rows)}`); for (let i = 1; i < rows.length; i++) assert.ok(rows[i][1] >= rows[i - 1][2], 'one below the other');
     const size = page.locator('#hare-size'); assert.equal(await size.inputValue(), '4'); assert.ok((await size.boundingBox())!.height >= 44);
+    const slow = (wait: number) => page.evaluate(ms => { (window as unknown as { shell: { wait: number } }).shell.wait = ms; }, wait); await slow(400); // every step is sent, also while the last is on its way
     await size.focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(600); assert.equal(await size.inputValue(), '3');
+    // Settings opened again, and moved before its first answer is there: the older answer changes nothing.
+    await page.locator('#close-settings').click(); await act(page, { do: 'show', what: 'settings' }); await size.focus(); await page.waitForTimeout(150); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(300); assert.equal(await size.inputValue(), '2');
+    await page.waitForTimeout(300); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(450); assert.equal(await size.inputValue(), '3'); await slow(0);
     await page.locator('#hare-keep').click(); await page.locator('#hare-shown').click();
-    await page.waitForFunction(() => (window as unknown as { shell: Hearalong }).shell.asked.length === 5);
-    assert.deepEqual((await shell(page)).asked, [{ size: 5 }, { size: 4 }, { size: 3 }, { keep: false }, { shown: false }]); assert.equal(await page.locator('#hare-shown').isChecked(), false);
+    await page.waitForFunction(() => (window as unknown as { shell: Hearalong }).shell.asked.length === 7);
+    assert.deepEqual((await shell(page)).asked, [{ size: 5 }, { size: 4 }, { size: 3 }, { size: 2 }, { size: 3 }, { keep: false }, { shown: false }]); assert.equal(await page.locator('#hare-shown').isChecked(), false);
     await page.waitForFunction(() => (document.getElementById('hare-size') as HTMLInputElement).disabled); assert.equal(await size.inputValue(), '3'); // nothing to see while it is hidden
     await page.locator('#close-settings').click();
   });

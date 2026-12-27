@@ -2292,9 +2292,10 @@ $('mini-by-itself').onchange = guarded(async () => {
   finally { mini.saves++; $('mini-by-itself').checked = mini.byItself; }
 });
 /** The desktop hare's own switches, in the installed app: the hare keeps them itself, as it also runs while HearAlong is closed. */
+let hareAsked = 0;
 async function refreshHare(change) {
-  const hare = await window.hearalong?.hare?.(change);
-  if (!hare) return;
+  const turn = ++hareAsked, hare = await window.hearalong?.hare?.(change);
+  if (!hare || turn !== hareAsked) return; // a later question brings the newer answer
   if ($('hare-shown').closest('label').hidden) {
     for (const id of ['hare-shown', 'hare-keep']) $(id).closest('label').hidden = false;
     $('hare-size-row').hidden = false;
@@ -2302,11 +2303,11 @@ async function refreshHare(change) {
     $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
   }
   $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
-  if (!change) $('hare-size').value = hare.size; // while it is being moved, the slider itself knows best
-  $('hare-size').disabled = !hare.shown;
+  $('hare-size').value = hare.size; $('hare-size').disabled = !hare.shown;
 }
 $('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
-$('hare-size').oninput = guarded(() => refreshHare({ size: Number($('hare-size').value) })); // seen on the desktop as it moves
+// Seen on the desktop as it moves. Not `guarded`, which would leave out what comes while the last step is on its way.
+$('hare-size').oninput = () => { refreshHare({ size: Number($('hare-size').value) }).catch(error => log(error.message, true)); };
 $('hare-keep').onchange = guarded(() => refreshHare({ keep: $('hare-keep').checked }));
 $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }
