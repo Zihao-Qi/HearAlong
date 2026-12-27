@@ -2297,12 +2297,16 @@ async function refreshHare(change) {
   if (!hare) return;
   if ($('hare-shown').closest('label').hidden) {
     for (const id of ['hare-shown', 'hare-keep']) $(id).closest('label').hidden = false;
+    $('hare-size-row').hidden = false;
     $('mini-heading').textContent = $('settings').querySelector('.settings-nav button[data-section="mini"]').textContent = 'Desktop hare';
     $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
   }
   $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
+  if (!change) $('hare-size').value = hare.size; // while it is being moved, the slider itself knows best
+  $('hare-size').disabled = !hare.shown;
 }
 $('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
+$('hare-size').oninput = guarded(() => refreshHare({ size: Number($('hare-size').value) })); // seen on the desktop as it moves
 $('hare-keep').onchange = guarded(() => refreshHare({ keep: $('hare-keep').checked }));
 $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }

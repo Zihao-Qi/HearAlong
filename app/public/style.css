@@ -779,6 +779,11 @@ body.layout-compact .topbar #mini-view { min-height: 44px; }
 .mem-meta .link-button { padding: 0 4px; vertical-align: middle; }
 .settings-section label.small:not(.stack):not(.check) { display: block; }
 .settings-section label.check { display: flex; } /* a box beside its words, their second line under the first */
+/* The hare's size: its label starts where the words of the box above it start. */
+.size-row { display: flex; align-items: center; gap: 8px; margin: -8px 0; padding-left: 33px; }
+.size-row[hidden] { display: none; }
+.size-row label { margin-right: 8px; }
+.size-row input { width: 160px; height: 44px; margin: 0; accent-color: var(--accent); }
 
 /* Quit (M7 launcher): the app has stopped; nothing behind this works any more. */
 .quit-banner { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(244, 246, 249, .92); }

@@ -51,12 +51,12 @@ final class Hare: NSObject, NSApplicationDelegate {
     /** What HearAlong says. `idle` is also what a closed HearAlong means. */
     private struct Told: Equatable { var mode = "idle", since = Date(), note: String?, talking = false, quiet = false, warn = false, seconds = 0, notes = false, calm = false, meeting: String? }
     private struct Settings: Codable, Equatable {
-        var shown = true, keep = true, right: CGFloat = 80, screen: String?, online = false
+        var shown = true, keep = true, size = HareSize.usual, right: CGFloat = 80, screen: String?, online = false
         init() {}
         /** A choice the file does not have (an older file) keeps its usual value; the others stay as saved. */
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self); func saved<T: Decodable>(_ k: CodingKeys, _ usual: T) -> T { (try? c.decode(T.self, forKey: k)) ?? usual }
-            shown = saved(.shown, true); keep = saved(.keep, true); right = saved(.right, 80); screen = saved(.screen, nil); online = saved(.online, false)
+            shown = saved(.shown, true); keep = saved(.keep, true); size = saved(.size, HareSize.usual); right = saved(.right, 80); screen = saved(.screen, nil); online = saved(.online, false)
         }
     }
     private enum View { case main, sources, calls }
@@ -71,7 +71,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private var over = false, auto = false, turn = 0, held: (x: CGFloat, y: CGFloat, right: CGFloat, last: CGFloat, moved: Bool)?, changedAt = -Double.infinity, warned = Set<String>(), opened = 0, backed = false
     private var timers: [String: Timer] = [:], menuOpen = false, transcript = false
     private let panel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)), boxPanel = HarePanel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 2))
-    private let drawing = HareView(frame: NSRect(origin: .zero, size: HareView.size)), touch = HareTouch(), box = HareBoxView(frame: .zero)
+    private let drawing = HareView(frame: .zero), touch = HareTouch(), box = HareBoxView(frame: .zero)
     private var tray: NSStatusItem?
 
     init(options: [String: String], settings file: URL) {
@@ -83,12 +83,12 @@ final class Hare: NSObject, NSApplicationDelegate {
         if testing { link.beside = { [weak self] m in guard let self else { return nil }; self.test(m); self.render(); return m["look"] == nil ? nil : self.look() } }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let content = NSView(frame: NSRect(origin: .zero, size: HareView.size)); content.addSubview(drawing); content.addSubview(touch)
-        touch.hare = self; panel.contentView = content; panel.setContentSize(HareView.size)
+        let content = NSView(); content.addSubview(drawing); content.addSubview(touch)
+        touch.hare = self; panel.contentView = content
         boxPanel.hasShadow = true; boxPanel.contentView = NSView(); boxPanel.contentView!.addSubview(box)
         boxPanel.contentView!.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.place() }
-        place(); render()
+        resize(); render()
         // Started by HearAlong, which connects at once; a hare nobody talks to and that is not to stay leaves.
         after("alone", 20) { [weak self] in self?.leaveIfUnwanted() }
     }
@@ -108,7 +108,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         default: return over || auto || wants != nil ? (turn % 2 == 0 ? "perk" : "peek") : "asleep"
         }
     }
-    private var tall: CGFloat { pose == "asleep" || pose == "gone" ? 78 : 101 }
+    private var tall: CGFloat { size.tall(asleep: pose == "asleep" || pose == "gone") }
     private var content: HareBox {
         switch told.mode {
         case "preparing": return .preparing
@@ -143,27 +143,29 @@ final class Hare: NSObject, NSApplicationDelegate {
         let talk = Set([drawing.pose, pose]) == ["quiet", "talking"]
         drawing.to(pose, time: talk ? 0.24 : 0.46)
         if pose == "gone" { after("out", 0.6) { [weak self] in guard let self, self.pose == "gone" else { return }; self.panel.orderOut(nil) } }
-        touch.frame = NSRect(x: HareView.side, y: 0, width: HareView.frame, height: tall - 7)
+        touch.frame = NSRect(x: size.side, y: 0, width: size.frame, height: tall - 7)
         if boxOpen { if box.content != content { let size = box.show(content); boxPanel.setContentSize(size); box.setFrameOrigin(.zero) }; placeBox(); if !boxPanel.isVisible { boxPanel.orderFrontRegardless() }; boxPanel.invalidateShadow() }
         else if boxPanel.isVisible { boxPanel.orderOut(nil); box.close(); if over { leaveSoon() } }
         showTray()
     }
 
-    // MARK: where it is
+    // MARK: where it is, and how big
+    private var size: HareSize { HareSize(step: settings.size) }
+    private func resize() { panel.setContentSize(size.panel); drawing.size = size; place() }
     private func name(_ s: NSScreen) -> String { String(describing: s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "") }
     private var screen: NSScreen? { NSScreen.screens.first { name($0) == settings.screen } ?? NSScreen.screens.first }
     /** The hare's middle: at the same distance from the right side of its screen, whatever the screen's size. */
-    private var middle: CGFloat { guard let f = screen?.frame else { return 0 }; return max(f.minX + 60, min(f.maxX - 60, f.maxX - settings.right)) }
+    private var middle: CGFloat { guard let f = screen?.frame else { return 0 }; return max(f.minX + size.edge, min(f.maxX - size.edge, f.maxX - settings.right)) }
     private func place() {
         guard let f = screen?.frame else { return }
-        panel.setFrameOrigin(NSPoint(x: (middle - HareView.size.width / 2).rounded(), y: f.minY)); if boxPanel.isVisible { placeBox() }
+        panel.setFrameOrigin(NSPoint(x: (middle - size.panel.width / 2).rounded(), y: f.minY)); if boxPanel.isVisible { placeBox() }
         tellPlace()
     }
     private func placeBox() {
         guard let f = screen?.frame else { return }; let w = box.frame.width
         boxPanel.setFrame(NSRect(x: max(f.minX + 12, min(f.maxX - 12 - w, middle - w / 2)).rounded(), y: f.minY + tall + 6, width: w, height: box.frame.height), display: true)
     }
-    private func tellPlace() { if let f = screen?.frame { link.send(["place": ["middle": middle, "above": 101 + 6, "screen": ["x": f.minX, "y": f.minY, "width": f.width, "height": f.height]]]) } }
+    private func tellPlace() { if let f = screen?.frame { link.send(["place": ["middle": middle, "above": size.tall(asleep: false) + 6, "screen": ["x": f.minX, "y": f.minY, "width": f.width, "height": f.height]]]) } }
 
     // MARK: pointing, clicking, dragging
     private func after(_ name: String, _ wait: TimeInterval, _ act: @escaping () -> Void) {
@@ -197,7 +199,7 @@ final class Hare: NSObject, NSApplicationDelegate {
         // Onto the screen the pointer is on, so it can be taken to another display.
         if let s = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }), name(s) != name(screen ?? s) { settings.screen = name(s); held!.x = x; held!.right = s.frame.maxX - x }
         guard let f = screen?.frame else { return }
-        settings.right = max(60, min(f.width - 60, held!.right - (x - held!.x))); place(); render()
+        settings.right = max(size.edge, min(f.width - size.edge, held!.right - (x - held!.x))); place(); render()
     }
     fileprivate func release() { let moved = held?.moved ?? false; held = nil; if moved { save(); render() } else { clicked() } }
     fileprivate func clicked() {
@@ -255,7 +257,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func lineChanged(_ connected: Bool) {
         if connected {
             cancel("launch", "alone"); if wants != nil { after("launch", 50) { [weak self] in self?.unheard() } } // it is there, and starts
-            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep], "wants": wants ?? (backed ? ["do": "nocalls"] : NSNull()), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace(); backed = false; cancel("backed")
+            link.send(["version": options["--version"] ?? "", "pid": Int(getpid()), "settings": ["shown": settings.shown, "keep": settings.keep, "size": settings.size], "wants": wants ?? (backed ? ["do": "nocalls"] : NSNull()), "ready": told.mode == "ready" ? told.meeting ?? "" : NSNull()]); tellPlace(); backed = false; cancel("backed")
         } else {
             // HearAlong has closed. Notes that are ready stay to be opened; everything else is over.
             if wants == nil, told.mode == "preparing" { wants = going }; going = nil
@@ -271,7 +273,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func hear(_ m: [String: Any]) {
         if m["quit"] as? Bool == true { NSApp.terminate(nil); return }
         if m["heard"] as? Bool == true { wants = nil; cancel("launch"); if idle && view != .calls { auto = false } }
-        if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; save() }
+        if let s = m["set"] as? [String: Any] { if let v = s["shown"] as? Bool { settings.shown = v }; if let v = s["keep"] as? Bool { settings.keep = v }; if let v = s["size"] as? Int, HareSize.all.indices.contains(v - 1) { settings.size = v; resize() }; save() }
         if let list = m["calls"] as? [[String: Any]] { calls = list.compactMap { c in (c["id"] as? String).flatMap { id in (c["name"] as? String).map { HareBox.Call(id: id, name: $0) } } }; if wants?["do"] as? String == "calls" { wants = nil } }
         if let open = m["transcript"] as? Bool { transcript = open }
         if let s = m["state"] as? [String: Any], let mode = s["mode"] as? String { tell(mode, s) }
@@ -319,7 +321,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     private func show(_ on: Bool) { settings.shown = on; save(); render() }
     private func save() {
         if let data = try? JSONEncoder().encode(settings) { try? data.write(to: file, options: .atomic) }
-        link.send(["settings": ["shown": settings.shown, "keep": settings.keep]])
+        link.send(["settings": ["shown": settings.shown, "keep": settings.keep, "size": settings.size]])
     }
     /** Hidden, it moves to the menu bar. */
     private func showTray() {

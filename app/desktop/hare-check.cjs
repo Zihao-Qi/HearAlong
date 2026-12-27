@@ -98,6 +98,12 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
 
     await say({ click: true }); const again = await until(shell, 'HearAlong opens again'); await until(() => windows(again)[0]?.Width >= 640, 'its window shows');
     await inPage(`:${PORT}/`, async page => { await page.locator('#notes-panel').waitFor({ state: 'visible', timeout: 10000 }); assert.equal(await page.evaluate(() => localStorage.getItem('meeting-id')), first.meetingId, 'of the meeting asked for'); }); await see('asleep once opened', l => l.pose === 'asleep'); passed('a click opens the notes in HearAlong\'s window');
+    await inPage(`:${PORT}/`, async page => {
+      await page.evaluate(() => window.hareAct({ do: 'show', what: 'settings' })); const size = page.locator('#hare-size'); await size.waitFor({ state: 'visible' }); assert.equal(await size.inputValue(), '3');
+      await size.press('End'); await see('as big as it gets', l => l.hare[2] === 222); await size.press('Home'); await see('as small as it gets', l => l.hare[2] === 108);
+      await size.press('ArrowRight'); await until(() => JSON.parse(readFileSync(config.hareSettings, 'utf8')).size === 2, 'the size is kept');
+      await page.locator('#close-settings').click(); await page.evaluate(() => window.hareAct({ do: 'show', what: 'settings' })); await until(async () => await size.inputValue() === '2', 'Settings shows it again'); await page.locator('#close-settings').click();
+    }); passed('the size slider in Settings changes the hare at once, and is kept');
     await say({ menu: 'Hide the hare' }); await see('hidden', l => l.tray && l.pose === 'gone'); assert.equal(JSON.parse(readFileSync(config.hareSettings, 'utf8')).shown, false);
     await say({ menu: 'Quit HearAlong' }); await until(() => !alive(again), 'HearAlong quits', 15000); await until(async () => !(await say({}).catch(() => null)), 'the hare quits too'); passed('Quit HearAlong takes the hare along');
 

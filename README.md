@@ -20,7 +20,7 @@ For a quick tour, visit the [HearAlong website](https://zihao-qi.github.io/HearA
 - **Notes and plans afterwards.** Each point links to where it came from, and the quotes are checked against the source.
 - **Project memory.** Decisions carry over to the next meeting of the same project, with history and undo.
 - **A mini window** that stays on top of full-screen calls, with the latest lines and a Stop button.
-- **A hare on your desktop.** It sleeps while HearAlong is idle, and listens and writes along while you record. Point at it to start or stop a recording, click it for the live transcript, or hide it in Settings.
+- **A hare on your desktop.** It sleeps while HearAlong is idle, and listens and writes along while you record. Point at it to start or stop a recording, or click it for the live transcript. Settings has its size, and can hide it.
 - **Room for the transcript.** Fold the side pane away by dragging its divider to the edge or clicking the grip; click or drag the grip at the edge to bring it back.
 
 ![Plans: an answer or the next step for each open question](docs/screenshots/plans.png)

@@ -438,12 +438,13 @@ function launch() {
     // Stop in the mini view brings HearAlong forward, unless it records in a window that is not shown: then the hare says "Saved".
     ipcMain.on('hearalong:activate', (event, why) => { if (trusted(event) && !(why === 'stop' && hidden && hare)) open(); });
     ipcMain.on('hearalong:recording-starts', event => { if (trusted(event)) { quickUntil = Date.now() + 10000; void poll(); } });
-    // The hare's two choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
+    // The hare's choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
     ipcMain.handle('hearalong:hare', (event, change) => {
       if (!trusted(event)) throw new Error('Not allowed');
       const set = Object.fromEntries(['shown', 'keep'].filter(key => typeof change?.[key] === 'boolean').map(key => [key, change[key]]));
+      if (Number.isInteger(change?.size) && change.size >= 1 && change.size <= 5) set.size = change.size;
       if (hare && Object.keys(set).length) { hare.send({ set }); hareChoices = { ...hareChoices, ...set }; }
-      return hare ? { shown: hareChoices?.shown !== false, keep: hareChoices?.keep !== false } : null;
+      return hare ? { shown: hareChoices?.shown !== false, keep: hareChoices?.keep !== false, size: hareChoices?.size ?? 3 } : null;
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'HearAlong', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
