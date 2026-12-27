@@ -163,9 +163,8 @@ test('a watchdog serviced after simulated whole-process sleep falls back raw wit
   try {
     echo.reference('m', CALL, zeros(), { captureWallMs: 1000 });
     const old = echo.microphone('m', MIC, 'stall', input, { captureWallMs: 1000 });
-    now = 30000; t.mock.timers.tick(20_000);
+    now = 30000; t.mock.timers.tick(20_000); t.mock.timers.reset(); // Only the first watchdog runs out this way.
     assert.ok((await old)!.equals(input));
-    t.mock.timers.reset(); // The second worker gets real time to start.
     echo.reference('m', CALL, zeros(), { captureWallMs: 11000 });
     const resumed = echo.microphone('m', MIC, 'resume', input, { captureWallMs: 11000 });
     await echo.flush(MIC);

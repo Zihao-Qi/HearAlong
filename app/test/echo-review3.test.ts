@@ -35,8 +35,8 @@ test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });
     const stalled = echo.microphone('m', 'mic', 'stall', raw(), { captureWallMs: 1000 });
-    wallOffset = -1000; t.mock.timers.tick(20_000); assert.ok((await stalled)!.equals(raw()));
-    t.mock.timers.reset(); // The second worker gets real time to start.
+    wallOffset = -1000; t.mock.timers.tick(20_000); t.mock.timers.reset(); // Only the first watchdog runs out this way.
+    assert.ok((await stalled)!.equals(raw()));
     echo.reference('m', 'app:call', raw(), { captureWallMs: 2000 });
     const resumed = echo.microphone('m', 'mic', 'resume', raw(), { captureWallMs: 2000 });
     assert.ok(resumed); await echo.flush();
