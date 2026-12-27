@@ -118,6 +118,7 @@ function launch() {
     mini.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     secure(mini);
     mini.on('close', event => { if (!quitting) { event.preventDefault(); miniAsked = false; mini.hide(); void sendMini('closed'); tellMini(); } });
+    mini.on('resize', () => { if (stood && notMoved(stood, mini.getBounds())) stood = mini.getBounds(); }); // pulled edge by edge, it still stands where it was put
     mini.webContents.on('did-fail-load', (_event, code) => {
       if (code !== -3 && !quitting) setTimeout(() => { if (!quitting && mini && !mini.isDestroyed()) void mini.loadURL(config.origin + '/mini.html'); }, 2000);
     });
@@ -330,8 +331,9 @@ function launch() {
   }
   async function hearHare(message) {
     if (message.place) {
-      const taller = message.place.above !== place?.above; place = message.place;
-      if (taller && mini?.isVisible() && stood && notMoved(stood, mini.getBounds())) placeMini(mini); // another size: an open transcript stays above the ears
+      const before = JSON.stringify(place), size = message.place.above !== place?.above; place = message.place;
+      // A hare of another size: an open transcript stays above its ears. One the user has moved is left there, now and when it opens again.
+      if (size && mini && stood) { if (!notMoved(stood, mini.getBounds())) { if (placed === before) placed = JSON.stringify(place); } else if (mini.isVisible()) placeMini(mini); }
     }
     if (message.settings) hareChoices = message.settings;
     if (quitting && message.do === 'quit') void hare?.quit();

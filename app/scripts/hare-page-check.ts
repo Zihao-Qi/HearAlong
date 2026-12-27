@@ -55,10 +55,11 @@ try {
     await page.locator('#close-settings').click(); await act(page, { do: 'show', what: 'settings' }); await size.focus(); await page.waitForTimeout(150); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(300); assert.equal(await size.inputValue(), '2');
     await page.waitForTimeout(300); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(450); assert.equal(await size.inputValue(), '3'); await slow(0);
     await page.evaluate(() => { const s = (window as unknown as { shell: { choices: Record<string, number> } }).shell; s.choices.size = 1; }); // the hare's word about an earlier size, just before the next choice
-    await page.locator('#hare-keep').click(); await page.locator('#hare-shown').click();
+    await page.locator('#hare-keep').click(); await page.waitForFunction(() => !(document.getElementById('hare-keep') as HTMLInputElement).dataset.running); await page.evaluate(() => { (window as unknown as { shell: { choices: Record<string, boolean> } }).shell.choices.keep = true; }); // and about an earlier Keep
+    await page.locator('#hare-shown').click();
     await page.waitForFunction(() => (window as unknown as { shell: Hearalong }).shell.asked.length === 7);
     assert.deepEqual((await shell(page)).asked, [{ size: 5 }, { size: 4 }, { size: 3 }, { size: 2 }, { size: 3 }, { keep: false }, { shown: false }]); assert.equal(await page.locator('#hare-shown').isChecked(), false);
-    await page.waitForFunction(() => (document.getElementById('hare-size') as HTMLInputElement).disabled); assert.equal(await size.inputValue(), '3'); // nothing to see while it is hidden
+    await page.waitForFunction(() => (document.getElementById('hare-size') as HTMLInputElement).disabled); assert.equal(await size.inputValue(), '3'); assert.equal(await page.locator('#hare-keep').isChecked(), false); await page.locator('#settings').screenshot({ path: join(out, 'settings-hidden.png') }); // nothing to see while it is hidden
     await page.locator('#close-settings').click();
   });
   let first = '';
