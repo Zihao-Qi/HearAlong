@@ -75,7 +75,7 @@ test('missing reference times out and passes through exactly; late data cannot r
     assert.ok(observed.events.some(event => event.event === 'drain' && event.expired && event.ids?.includes('1')), 'the worker reference deadline, not the transport watchdog, released the frame');
     echo.reference('m', call, pcm(), { captureWallMs: 3000 });
     assert.ok(cleaned!.equals(raw));
-    assert.equal(echo.stats().missingSamples, 16000);
+    assert.equal(echo.stats().missingSamples, 16000); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 
@@ -90,7 +90,7 @@ test('call ending flushes pending raw immediately and stops AEC while mic contin
     observed.assertReleased('1', 'reference-ended');
     const after = echo.microphone('m', mic, '2', raw, { captureWallMs: 4000 });
     assert.ok(after === null || (await after).equals(raw), 'ended reference does not wait for future render');
-    assert.equal(echo.stats().frames, 1, 'completed stats survive worker retirement');
+    assert.equal(echo.stats().frames, 1, 'completed stats survive worker retirement'); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 

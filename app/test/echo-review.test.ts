@@ -155,15 +155,17 @@ test('stale and permanently lagging references do not wait; timing loss retires 
   } finally { await echo.close(); }
 });
 
-test('a watchdog serviced after simulated whole-process sleep falls back raw without permanently disabling resumed AEC', async () => {
+test('a watchdog serviced after simulated whole-process sleep falls back raw without permanently disabling resumed AEC', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0; const logs: string[] = [];
-  const echo = new LiveEcho({ workerScript: fake, leadMs: 296, deadlineMs: 250, clock: () => now, log: line => logs.push(line) });
+  const echo = new LiveEcho({ workerScript: fake, leadMs: 296, deadlineMs: 20_000, clock: () => now, log: line => logs.push(line) });
   const input = bytes(new Float32Array(16000).fill(0.4));
   try {
     echo.reference('m', CALL, zeros(), { captureWallMs: 1000 });
     const old = echo.microphone('m', MIC, 'stall', input, { captureWallMs: 1000 });
-    now = 10000;
+    now = 30000; t.mock.timers.tick(20_000);
     assert.ok((await old)!.equals(input));
+    t.mock.timers.reset(); // The second worker gets real time to start.
     echo.reference('m', CALL, zeros(), { captureWallMs: 11000 });
     const resumed = echo.microphone('m', MIC, 'resume', input, { captureWallMs: 11000 });
     await echo.flush(MIC);

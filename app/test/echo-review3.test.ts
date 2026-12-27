@@ -27,14 +27,16 @@ test('review3: worker-local -1 s UTC step cannot extend a reference wait or disa
   } finally { await echo.close(); }
 });
 
-test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a fatal recording disable', async () => {
+test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a fatal recording disable', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let wallOffset = 0;
-  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 1500 /* the second worker starts within it */, workerScript: fake,
+  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 20_000, workerScript: fake,
     wallClock: () => Date.now() + wallOffset, log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });
     const stalled = echo.microphone('m', 'mic', 'stall', raw(), { captureWallMs: 1000 });
-    wallOffset = -1000; assert.ok((await stalled)!.equals(raw()));
+    wallOffset = -1000; t.mock.timers.tick(20_000); assert.ok((await stalled)!.equals(raw()));
+    t.mock.timers.reset(); // The second worker gets real time to start.
     echo.reference('m', 'app:call', raw(), { captureWallMs: 2000 });
     const resumed = echo.microphone('m', 'mic', 'resume', raw(), { captureWallMs: 2000 });
     assert.ok(resumed); await echo.flush();

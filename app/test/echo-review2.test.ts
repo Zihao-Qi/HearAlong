@@ -131,6 +131,7 @@ test('review2: mic Stop bypasses a normal seal already waiting for AEC, while va
     await live.end(meeting.id, MIC, 23); await pending;
     observed.assertReleased(blocked, 'flush');
     observed.assertReleased(last, 'flush');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     const chunks = store.chunks(meeting.id).filter(chunk => chunk.source === MIC).sort((a, b) => a.startMs - b.startMs);
     const output = Buffer.concat(await Promise.all(chunks.map(chunk => readFile(store.resolvePath(chunk.path)))));
     assert.equal(output.length, 24 * 64000); assert.equal(output.readFloatLE(output.length - 4), 0.5);
@@ -174,6 +175,7 @@ for (const stop of ['end', 'invalid end', 'inactive', 'abandon', 'close'] as con
     release();
     await Promise.all([before, pending, stopped]);
     observed.assertReleased(blocked.id, 'flush');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     const micAt = observed.events.findIndex(event => event.event === 'microphone' && event.id === blocked.id);
     const emittedAt = observed.events.findIndex(event => event.event === 'drain' && event.ids?.includes(blocked.id));
     assert.ok(observed.events.slice(micAt + 1, emittedAt).some(event => event.event === 'flush'), 'a fresh checkpoint follows the late admission');
@@ -217,6 +219,7 @@ test('review2: Stop before the FIRST AEC session covers queued admission and ove
     const blocked = await before;
     await Promise.all([pending, invalid, stopping]);
     observed.assertReleased(blocked.id, 'flush');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     assert.equal(live.sourceEnded(MIC), true);
     assert.equal(store.chunks(meeting.id).filter(chunk => chunk.source === MIC).reduce((sum, chunk) => sum + chunk.seconds, 0), 24);
   } finally { release(); await live.close(); store.close(); await rm(directory, { recursive: true, force: true }); }
