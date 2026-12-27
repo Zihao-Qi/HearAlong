@@ -10,7 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const root = resolve(import.meta.dirname, '..'), folder = mkdtempSync(join(tmpdir(), 'hare-'));
 const binary = join(folder, 'hearalong-hare'), socket = join(folder, 'hare.sock'), settings = join(folder, 'hare.json'), launched = join(folder, 'launched');
-type Look = { pose: string; box: string[]; hare: number[]; boxFrame: number[]; visible: boolean; tray: boolean; screens: number[][] };
+type Look = { pose: string; box: string[]; hare: number[]; boxFrame: number[]; visible: boolean; fading: boolean; tray: boolean; screens: number[][] };
 type Message = Record<string, unknown>;
 let hare: ChildProcess | undefined, passed = 0;
 const ok = (name: string) => { passed++; console.log('ok  ', name); };
@@ -41,7 +41,7 @@ class App {
       await wait(15);
     }
   }
-  async look() { this.say({ look: true }); return (await this.next(m => 'look' in m)).look as Look; }
+  async look() { this.say({ look: true }); const l = (await this.next(m => 'look' in m)).look as Look; assert.equal(l.fading, false, 'a moving hare leaves a ghost'); return l; }
   async see(name: string, want: (l: Look) => boolean, ms = 2500) {
     const end = Date.now() + ms; let l: Look;
     do { l = await this.look(); if (want(l)) { ok(name); return l; } await wait(40); } while (Date.now() < end);

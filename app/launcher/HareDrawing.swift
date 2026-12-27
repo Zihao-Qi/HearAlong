@@ -51,7 +51,7 @@ private func leaned(_ a: Curve, _ degrees: CGFloat) -> Curve {
 }
 
 struct HareShape {
-    struct Ear { var blue = CGMutablePath(), tip = CGMutablePath(), crease = CGMutablePath(), shade: [CGPath] = [], folded = false }
+    struct Ear { var blue = CGMutablePath(), tip = CGMutablePath(), crease = CGMutablePath(), shade: [CGPath] = [], fold: CGFloat = 0 }
     let skin = CGMutablePath()
     var ears = [Ear(), Ear()]
     /** ears: fold and lean of the left ear, then of the right one. */
@@ -63,7 +63,7 @@ struct HareShape {
             func side(_ k: KeyPath<Side, Curve>) -> Curve { mix(mix(sideUp[keyPath: k], sideOne[keyPath: k], f), sideBoth[keyPath: k], both) }
             let ear = leaned(mix(earUp.ear, down.ear, f), lean), crease = leaned(mix(earUp.crease, down.crease, f), lean), blue = leaned(mix(earUp.blue, down.blue, f), lean)
             let w: (Curve) -> Curve = { s == 1 ? mirrored($0) : $0 }, a = Array(ear[4...5]), b = Array(crease[4...5]), deep = min(1, f)
-            var e = Ear(); e.folded = numbers[s * 2] > 0.04
+            var e = Ear(); e.fold = f
             e.blue.start(w(Array(blue[0...1]))); e.blue.curve(w(Array(blue[2...]))); e.blue.closeSubpath()
             // to the end of the fold, over the top, back round the tip
             e.tip.start(w(a)); e.tip.curve(w(crease)); e.tip.curve(w(Array(turned(Array(ear[4..<30]))[2...]))); e.tip.closeSubpath()
@@ -160,9 +160,10 @@ enum HareArt {
         c.stroke(shape.skin, color(edge), 11)
         c.fill(shape.skin, skinColors, from: CGPoint(x: 470, y: 600), to: CGPoint(x: 530, y: 924))
         for ear in shape.ears { c.fill(ear.blue, blueColors, from: CGPoint(x: 512, y: 270), to: CGPoint(x: 512, y: 632)) }
-        for ear in shape.ears where ear.folded {
+        for ear in shape.ears where ear.fold > 0.02 {
+            c.saveGState(); c.setAlpha(min(1, (ear.fold - 0.02) / 0.2)) // the last of the fold melts away instead of vanishing at once
             for s in ear.shade { c.fill(s, color(0x4063b9, 0.06)) }
-            c.fill(ear.tip, tipColors); c.fill(ear.crease, color(edge))
+            c.fill(ear.tip, tipColors); c.fill(ear.crease, color(edge)); c.restoreGState()
         }
         if lids > 0.85 { c.fill(shutEyes, color(0x10235f)) }
         c.restoreGState()
