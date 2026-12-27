@@ -53,7 +53,6 @@ export function createMeetingSearch({ request, current, locked, when, open, show
       row.onclick = () => choose(meeting);
       return row;
     }));
-    count.textContent = searching && results?.length ? `${results.length} meeting${results.length === 1 ? '' : 's'}` : '';
     lock();
   }
   const canOpen = meeting => !locked() || meeting.id === current();
@@ -77,6 +76,9 @@ export function createMeetingSearch({ request, current, locked, when, open, show
       hint.replaceChildren(...lines.map((text, i) => { const line = document.createElement(lines.length > 1 && !i ? 'strong' : 'span'); line.textContent = text; return line; }));
     }
     hint.hidden = !lines.length;
+    // For a screen reader, in an element that is always there: one that has just appeared is not read out.
+    const rows = found.hidden ? 0 : results.length, said = [...(rows ? [`${rows} meeting${rows === 1 ? '' : 's'}`] : []), ...lines].join('. ');
+    if (count.textContent !== said) count.textContent = said;
     mark(at);
   }
   function mark(i) {
@@ -118,7 +120,7 @@ export function createMeetingSearch({ request, current, locked, when, open, show
   }
   function choose(meeting) {
     if (!canOpen(meeting)) return;
-    clearTimeout(timer); asking?.abort(); asked++;
+    clearTimeout(timer); asking?.abort(); asked++; returned = false;
     leave();
     if (meeting.line) {
       field.value = answered;

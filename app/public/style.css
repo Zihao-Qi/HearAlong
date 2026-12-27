@@ -506,7 +506,7 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 /* Keep three rows before falling back to scrolling the whole menu in short windows. */
 #meeting-menu .menu-rest > .menu-list:has(> :nth-child(3)) { min-height: 148px; }
 /* Search all meetings: the field stays at the top while the results scroll under it. */
-#meeting-menu { padding-top: 0; }
+#meeting-menu { padding-top: 0; scroll-padding: 66px 0 8px; }
 .find-stay { position: sticky; top: 0; z-index: 1; margin: 0 -8px; padding: 8px 8px 6px; background: var(--panel); }
 .find-field { position: relative; }
 .find-field input { box-sizing: border-box; width: 100%; height: 44px; margin: 0; padding: 0 46px 0 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); font: 15px var(--sans); }
@@ -520,7 +520,7 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .find-hint strong { display: block; color: var(--ink); font-weight: 600; }
 .find-list { display: flex; flex-direction: column; gap: 2px; }
 .find-list[hidden] { display: none; }
-.menu-item.find-row { flex-shrink: 0; align-items: stretch; gap: 3px; min-height: 52px; padding: 9px 10px; scroll-margin: 66px 0 8px; }
+.menu-item.find-row { flex-shrink: 0; align-items: stretch; gap: 3px; min-height: 52px; padding: 9px 10px; }
 .menu-item.find-row.on { background: var(--accent-tint); }
 /* Past meetings while recording: still easy to read, with their names grey as they do not open. */
 .menu-item.find-row[aria-disabled="true"] { opacity: 1; }

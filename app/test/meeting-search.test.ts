@@ -34,6 +34,7 @@ test('several words belong together in one line, or in lines of one speaker clos
   assert.deepEqual(findPlaces(lines, ['two', 'plans', 'three']), []);
   // A long line counts by where it ends, not by where it began.
   assert.deepEqual(ids(findPlaces([line('a', 0, 'and that is how we came to two', null, 15_000), line('b', 16_000, 'plans')], ['two', 'plans'])), ['a+b']);
+  assert.deepEqual(ids(findPlaces([line('a', 0, 'two', null, 4000), line('b', 5000, 'small', null, 9000), line('c', 10_000, 'plans', null, 14_000)], ['two', 'small', 'plans'])), ['a+b+c'], 'each close to the next');
 });
 
 test('the title helps only where the lines alone have no such place', () => {

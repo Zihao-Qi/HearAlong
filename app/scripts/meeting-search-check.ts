@@ -77,6 +77,12 @@ try {
       assert.equal((await field.boundingBox())!.height, 44);
       await page.keyboard.press('ArrowDown'); assert.equal(await focused(), 'new-meeting');
       await page.keyboard.press('ArrowUp'); assert.equal(await focused(), 'meeting-search');
+      // In a short window the field covers nothing the keys go to.
+      await page.setViewportSize({ width, height: 520 });
+      await page.keyboard.press('ArrowUp'); await page.keyboard.press('Home');
+      assert.equal(await page.evaluate(() => document.activeElement!.getBoundingClientRect().top >= document.querySelector('.find-stay')!.getBoundingClientRect().bottom - 1 && document.activeElement!.id), 'new-meeting');
+      await page.setViewportSize({ width, height: 800 });
+      await page.keyboard.press('ArrowUp');
       await shot('1-menu');
       await page.keyboard.press('p');
       assert.deepEqual(await texts('#meeting-search-hint span'), ['Type one more letter.']);
