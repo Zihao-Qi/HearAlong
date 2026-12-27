@@ -757,9 +757,10 @@ export async function startServer(options: {
       return capture.recordingNow(source => liveView.has(source));
     };
     /** Speaker-labelled visible lines in the transcript's order, as the snapshot gives them. */
+    const callSources = (meetingId: string) => capture.liveSources(meetingId).map(s => s.source).filter(isRemote);
     const labelledLines = (meetingId: string) => {
       const { speakers: { labelled, roleOf }, segments: visible, heldChunks } = appStore.displaySegments(meetingId,
-        capture.liveSources(meetingId).map(s => s.source).filter(isRemote), clock());
+        callSources(meetingId), clock());
       if (labelled) visible.sort(compareSegments);
       const speaker = (source: string, startMs: number, endMs: number) => { const role = roleOf(source, startMs, endMs); return role ? ROLE_LABEL[role] : null; };
       const paragraphBarriers = appStore.chunkParagraphBarriers(meetingId).map(({ startMs, speaker }) => ({ startMs, speaker }));
@@ -1174,7 +1175,7 @@ export async function startServer(options: {
           const query = (url.searchParams.get('q') ?? '').trim(), words = wordsOf(query);
           if (!enough(words) || query.length > 200) throw new HttpError(400, 'Search needs 2–200 characters.');
           const others = settings.sample ? [{ meeting: sample.meeting(), lines: sample.segments() }] : [];
-          send(res, 200, { meetings: await searchMeetings(appStore, words, { others, now: clock, stopped: () => res.destroyed }) }); return;
+          send(res, 200, { meetings: await searchMeetings(appStore, words, { others, callSources, now: clock, stopped: () => res.destroyed }) }); return;
         }
         if (req.method === 'POST' && url.pathname === '/api/meetings') {
           const value = await json(req);

@@ -109,7 +109,8 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
   };
   const selected = () => selectionRanges().length > 0;
   const blocked = () => down || selected();
-  const scrollTo = top => { box.scrollTop = top; setTop = box.scrollTop; };
+  // Where it already is, nothing is set: that would end a smooth scroll that is still on its way (to a cited line, while a poll redraws).
+  const scrollTo = top => { if (Math.abs(top - box.scrollTop) >= .5) box.scrollTop = top; setTop = box.scrollTop; };
   const visible = () => Boolean(box.offsetParent) && box.clientHeight > 0;
   const size = () => `${box.clientWidth}x${box.clientHeight}`;
   const atBottom = () => visible() && box.scrollHeight - box.clientHeight - box.scrollTop < 48;

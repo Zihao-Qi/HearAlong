@@ -4,8 +4,8 @@
 const LETTER = /[\p{L}\p{N}]/u;
 /** Written without spaces between words: a word may start anywhere. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-/** Words count together when one speaker said them within this time: a transcript line is often only half a sentence. */
-const TOGETHER_MS = 10_000;
+/** Words count together in one line, or in one speaker's lines at most this far apart: a line is often only half a sentence. */
+const APART_MS = 5000;
 
 /** Lower case with plain quotes. Every character keeps its place, so a position here is a position in the text. */
 function plain(text) {
@@ -41,23 +41,25 @@ function places(lines, words) {
     if (!said.has(speaker)) said.set(speaker, new Map());
     const last = said.get(speaker);
     for (const word of here) last.set(word, at);
-    if (last.size < words.length || [...last.values()].some(i => line.startMs - lines[i].startMs > TOGETHER_MS)) return;
+    if (last.size < words.length || [...last.values()].some(i => line.startMs - lines[i].endMs > APART_MS)) return;
     out.push([...new Set(last.values())].sort((a, b) => a - b));
     last.clear();
   });
   return out.sort((a, b) => a[0] - b[0]).map(place => place.map(i => lines[i]));
 }
 /**
- * The places in a transcript where all the words were said, first to last, each as its lines (mostly one). Only where there is no
- * such place may words from the meeting's title help: "pricing dana" finds Dana in the Pricing review.
+ * The words a transcript's lines must have: all, but where they were never said together, words from the meeting's title may help:
+ * "pricing dana" finds Dana in the Pricing review.
+ */
+export function neededWords(lines, words, title) {
+  const inTitle = new Set(marksOf(title, words).map(m => m[2]));
+  return !inTitle.size || inTitle.size === words.length || places(lines, words).length ? words : words.filter(w => !inTitle.has(w));
+}
+/**
+ * The places in a transcript where all the words were said, first to last, each as its lines (mostly one).
  * Lines without any of the words may be left out: they change nothing.
  */
-export function findPlaces(lines, words, title = '') {
-  const found = places(lines, words);
-  if (found.length) return found;
-  const inTitle = new Set(marksOf(title, words).map(m => m[2]));
-  return inTitle.size && inTitle.size < words.length ? places(lines, words.filter(w => !inTitle.has(w))) : [];
-}
+export const findPlaces = (lines, words, title = '') => places(lines, neededWords(lines, words, title));
 
 /** A text as parts, the marked ones with `hit`. */
 export function cut(text, marks) {

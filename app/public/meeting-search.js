@@ -1,6 +1,6 @@
 // "Search all meetings" in the meeting menu: the results take the menu's place while there are words in the field. A result opens
 // its meeting at the first line, with a bar over the transcript that steps through the others.
-import { cut, enough, findPlaces, marksOf, wordsOf } from '/search.js';
+import { cut, enough, findPlaces, marksOf, neededWords, wordsOf } from '/search.js';
 
 const byId = id => document.getElementById(id);
 function parts(parent, list) {
@@ -20,8 +20,8 @@ function part(className, list = []) {
 
 /**
  * `request`: the page's API call. `current()`: the meeting shown. `locked()`: other meetings wait (a recording). `when(meeting)`: its date.
- * `open(meeting)`: shows a meeting and closes the menu. `show(owner, ids, fresh)`: marks lines and brings them into view, at once when
- * the meeting has just been opened. `unmark()`: takes that mark away. `transcript()`: the lines shown now, `{ owner, lines }`.
+ * `open(meeting)`: shows a meeting and closes the menu. `show(owner, ids, first)`: marks lines and brings them into view, at once the
+ * first time (the bar has just taken some of the transcript's height, which would stop a smooth scroll). `unmark()`: takes that mark away. `transcript()`: the lines shown now, `{ owner, lines }`.
  */
 export function createMeetingSearch({ request, current, locked, when, open, show, unmark, transcript }) {
   const menu = byId('meeting-menu'), field = byId('meeting-search'), clear = byId('meeting-search-clear'), found = byId('meeting-found');
@@ -31,8 +31,9 @@ export function createMeetingSearch({ request, current, locked, when, open, show
   let results = null, at = -1, failed = false; // the menu's rows, and the one the arrows are on
   let answered = ''; // the query the rows are for: what is typed goes ahead of it for a moment
   let asked = 0, timer, asking, returned = false; // returned: Return was pressed before the rows came
-  let opened = null; // { owner, title, words, query, place, places }: the result that was opened; places come with its lines
-  const typed = () => wordsOf(field.value);
+  let opened = null; // { owner, title, words, query, place, places, needed, waited }: the opened result; places come with its lines
+  const typed = () => wordsOf(field.value), query = () => field.value.trim();
+  const ready = () => results !== null && answered === query();
 
   // ---------- In the menu ----------
   function draw() {
@@ -55,13 +56,17 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     count.textContent = searching && results?.length ? `${results.length} meeting${results.length === 1 ? '' : 's'}` : '';
     lock();
   }
-  /** While recording, the other meetings can be read here but not opened. */
+  const canOpen = meeting => !locked() || meeting.id === current();
+  /** While recording, the other meetings can be read here (the arrows go to them too) but not opened. */
   function lock() {
     const words = typed();
     let waiting = false;
     results?.forEach((meeting, i) => {
       const row = found.children[i];
-      if (row) waiting = (row.disabled = locked() && meeting.id !== current()) || waiting;
+      if (!row) return;
+      const shut = !canOpen(meeting);
+      row.setAttribute('aria-disabled', String(shut));
+      waiting ||= shut;
     });
     const lines = words.length && !enough(words) ? ['Type one more letter.']
       : failed && enough(words) ? ['Press Return to search again.']
@@ -74,28 +79,30 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     hint.hidden = !lines.length;
     mark(at);
   }
-  const openable = () => results ? [...found.children].map((row, i) => row.disabled ? -1 : i).filter(i => i >= 0) : [];
   function mark(i) {
-    at = found.children[i]?.disabled === false ? i : -1;
+    at = found.children[i] ? i : -1;
     [...found.children].forEach((row, n) => { row.classList.toggle('on', n === at); row.setAttribute('aria-selected', String(n === at)); });
     if (at < 0) field.removeAttribute('aria-activedescendant'); else field.setAttribute('aria-activedescendant', `meeting-found-${at}`);
   }
   async function ask() {
     clearTimeout(timer);
     asking?.abort();
-    const query = field.value.trim(), turn = ++asked;
-    if (!enough(typed())) { results = null; failed = false; draw(); return; }
+    const wanted = query(), turn = ++asked;
+    if (!enough(typed())) { results = null; answered = ''; failed = false; draw(); return; }
     asking = new AbortController();
     let answer = null;
-    try { answer = (await request(`/api/search?q=${encodeURIComponent(query)}`, { signal: asking.signal })).meetings; }
+    try { answer = (await request(`/api/search?q=${encodeURIComponent(wanted)}`, { signal: asking.signal })).meetings; }
     catch { /* the hint says how to go on */ }
     if (turn !== asked) return; // more was typed meanwhile
-    // Asked again when the menu opens again: the row that was opened stays the marked one.
-    const chosen = results?.[at]?.id ?? opened?.owner;
-    results = answer; failed = !answer; answered = query;
+    // The same words again (the menu was opened again): the marked row stays marked. Other words: none is yet.
+    const chosen = ready() ? results[at]?.id : undefined;
+    results = answer; failed = !answer; answered = wanted; at = -1;
     draw();
-    if (returned) { returned = false; openFirst(); return; }
-    if (opened) { mark(results?.findIndex(m => m.id === chosen) ?? -1); found.children[at]?.scrollIntoView({ block: 'nearest' }); }
+    if (returned) { returned = false; openFirst(); } else if (chosen) reach(results?.findIndex(m => m.id === chosen) ?? -1);
+  }
+  function reach(i) {
+    mark(i);
+    found.children[at]?.scrollIntoView({ block: 'nearest' });
   }
   function forget() {
     clearTimeout(timer); asking?.abort(); asked++;
@@ -103,28 +110,28 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     draw();
   }
   function openFirst() {
-    const i = at >= 0 ? at : openable()[0];
-    if (i !== undefined) choose(results[i]);
+    const meeting = results?.[at] ?? results?.find(canOpen);
+    if (meeting) choose(meeting);
   }
   function enter() {
-    if (failed || answered !== field.value.trim()) { returned = true; void ask(); } else if (results) openFirst();
+    if (ready()) openFirst(); else { returned = true; void ask(); }
   }
   function choose(meeting) {
-    if (locked() && meeting.id !== current()) return;
-    clearTimeout(timer);
+    if (!canOpen(meeting)) return;
+    clearTimeout(timer); asking?.abort(); asked++;
     leave();
     if (meeting.line) {
       field.value = answered;
-      opened = { owner: meeting.id, title: meeting.title, words: wordsOf(answered), query: answered, place: 0, places: null };
+      opened = { owner: meeting.id, title: meeting.title, words: wordsOf(answered), query: answered, place: 0, places: null, waited: 0 };
     } else forget(); // only its title has the words: there is nothing to step through
     open(meeting);
     const shown = transcript();
-    if (opened && shown?.owner === opened.owner) drawn(shown.owner, shown.lines, false);
+    if (opened && shown?.owner === opened.owner) drawn(shown.owner, shown.lines);
   }
   field.addEventListener('input', () => {
     leave(); // another word is another search
     returned = false; mark(-1); menu.scrollTop = 0;
-    clearTimeout(timer);
+    clearTimeout(timer); asking?.abort(); asked++; // an answer for the words before comes too late
     if (!enough(typed())) { void ask(); return; }
     clear.hidden = false;
     timer = setTimeout(ask, 120);
@@ -154,11 +161,11 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     if (ranges.length) CSS.highlights.set('found', new Highlight(...ranges)); else CSS.highlights.delete('found');
   }
   const redrawn = new MutationObserver(paint);
-  function step(by, fresh = false) {
+  function step(by, first = false) {
     const { places, owner } = opened;
     opened.place = (opened.place + by + places.length) % places.length;
     label();
-    show(owner, places[opened.place].map(l => l.id), fresh);
+    show(owner, places[opened.place].map(l => l.id), first);
   }
   function label() {
     const { places, place, query } = opened, text = places.length > 1 ? `Line ${place + 1} of ${places.length}` : '1 line';
@@ -167,20 +174,26 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     previous.hidden = next.hidden = places.length < 2;
   }
   /** The transcript's lines as just drawn: the first time, the opened result's first line comes into view; later, new lines count too. */
-  function drawn(owner, list, fresh = true) {
+  function drawn(owner, list) {
     if (opened?.owner !== owner) return;
     const first = !opened.places, here = opened.places?.[opened.place]?.[0].id;
-    const places = findPlaces(list, opened.words, opened.title);
-    if (!places.length) { leave(); forget(); return; }
-    opened.places = places;
+    // Which words the lines need is settled when the meeting opens, so that what is said later adds lines and takes none away.
+    const needed = opened.needed ?? neededWords(list, opened.words, opened.title), places = findPlaces(list, needed);
+    if (!places.length) {
+      // The search can be a moment ahead of the lines shown here (a recording or a replay goes on): it waits for the next ones.
+      if (first && opened.waited++ < 3) return;
+      leave(); forget(); return;
+    }
+    Object.assign(opened, { places, needed });
     if (!first) {
-      opened.place = Math.max(0, places.findIndex(place => place[0].id === here));
+      const same = places.findIndex(place => place[0].id === here);
+      opened.place = same < 0 ? Math.min(opened.place, places.length - 1) : same;
       label(); paint();
       return;
     }
     bar.hidden = false;
     redrawn.observe(box, { childList: true, subtree: true });
-    step(0, fresh);
+    step(0, true);
     paint();
     // From the keyboard, Return goes on to the next line.
     if (document.activeElement === document.body || document.activeElement?.id === 'meeting-button') (next.hidden ? byId('found-close') : next).focus();
@@ -206,7 +219,12 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     lock, drawn, end,
     /** The meeting shown changed: only a result that was just opened goes with it. */
     moved(id) { if (opened?.owner !== id) end(); },
-    menuOpened() { field.focus(); field.select(); if (field.value) void ask(); },
+    menuOpened() {
+      field.focus(); field.select();
+      if (!opened) return;
+      reach(results?.findIndex(m => m.id === opened.owner) ?? -1);
+      void ask(); // there may be more by now
+    },
     /** Closed without a result: the next opening shows the ordinary menu. */
     menuClosed() { if (!opened && field.value) forget(); },
     /** A key in the menu; true when it is done with here. */
@@ -214,22 +232,18 @@ export function createMeetingSearch({ request, current, locked, when, open, show
       const typing = document.activeElement === field;
       if (event.isComposing) return true;
       if (event.key === 'Escape' || event.key === 'Tab') return false;
-      if (rest.hidden) {
-        if (event.key === 'Enter' && typing) {
-          event.preventDefault();
-          enter();
-        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          const rows = openable();
-          if (!typing) field.focus();
-          if (rows.length) { mark(rows[Math.min(rows.length - 1, Math.max(0, rows.indexOf(at) + (event.key === 'ArrowUp' ? -1 : 1)))]); found.children[at].scrollIntoView({ block: 'nearest' }); }
-        }
-        return true;
+      const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+      // A letter typed while on a row or an item of the menu goes into the field.
+      if (!typing && event.key.length === 1 && event.key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) { field.focus(); return true; }
+      if (!typed().length) return typing && !arrow; // the ordinary menu
+      // From the first letter the keys are the search's, also while the ordinary menu still shows and the rows are on their way.
+      if (event.key === 'Enter' && typing) { event.preventDefault(); if (enough(typed())) enter(); }
+      if (arrow) {
+        event.preventDefault();
+        field.focus();
+        if (ready()) reach(Math.min(results.length - 1, Math.max(0, at + (event.key === 'ArrowUp' ? -1 : 1))));
       }
-      if (typing) { if (event.key === 'Enter' && enough(typed())) enter(); return event.key !== 'ArrowDown' && event.key !== 'ArrowUp'; }
-      // A letter typed while on an item of the menu begins a search.
-      if (event.key.length === 1 && event.key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) { field.focus(); return true; }
-      return false;
+      return true;
     },
   };
 }

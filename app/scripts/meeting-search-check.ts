@@ -41,7 +41,7 @@ try {
     meeting('Garden club', 2, filled(20, {}));
     meeting('Weekly check-in', 9, filled(60, { 4: 'I’ll look at the pricing page tomorrow.' }));
     for (let i = 0; i < 9; i++) meeting(`Customer call ${i + 1}`, 10 + i, filled(20, { 6: `Caller ${i + 1} asked what the pricing means for a school.` }));
-    const review = meeting('Pricing review', 20, filled(150, { 40: 'So the pricing', 70: 'Dana says pricing is what people ask about first.', 100: 'The prices stay as they are.', 149: 'We close with the pricing.' }));
+    const review = meeting('Pricing review', 20, filled(150, { 40: 'So we come back to the talk about the pricing', 70: 'Dana says pricing is what people ask about first.', 100: 'The prices stay as they are.', 149: 'We close with the pricing.' }));
     // Corrected from a glossary: its word is a part of its own in the line.
     const fixed = app.store.segments(review).find(l => l.text.startsWith('Dana says pricing'))!;
     assert.ok(app.store.applyEdits(fixed.id, fixed.revision, fixed.text, [{ start: 10, end: 17, from: 'prizing' }] as never));
@@ -86,7 +86,7 @@ try {
       await page.keyboard.type('ricing');
       await found(11);
       assert.deepEqual((await texts('#meeting-found .find-name')).slice(0, 3), ['Pricing review', 'Customer call 9', 'Customer call 8']);
-      assert.match((await texts('#meeting-found .find-line'))[0]!, /So the pricing/);
+      assert.match((await texts('#meeting-found .find-line'))[0]!, /about the pricing/);
       assert.deepEqual((await texts('#meeting-found .find-row:first-child .find-hit')), ['Pricing', 'pricing']);
       assert.equal(await page.locator('#meeting-search-count').textContent(), '11 meetings');
       await shot('2-pricing');
@@ -109,7 +109,7 @@ try {
       await rows.first().click();
       await title('Pricing review'); await position('Line 1 of 3');
       assert.equal(await menu.isVisible(), false);
-      assert.deepEqual(await cited(), { text: 'So the pricing', inView: true });
+      assert.deepEqual(await cited(), { text: 'So we come back to the talk about the pricing', inView: true });
       assert.deepEqual(await words(), ['pricing', 'pricing', 'pricing']);
       for (const id of ['found-previous', 'found-next', 'found-close']) { const box = (await page.locator(`#${id}`).boundingBox())!; assert.ok(box.width >= 44 && box.height >= 44, id); }
       await shot('3-opened');
@@ -118,6 +118,8 @@ try {
       await page.locator('#found-previous').click(); await page.locator('#found-previous').click(); await position('Line 3 of 3');
       assert.deepEqual(await cited(), { text: 'We close with the pricing.', inView: true });
       await shot('3b-last');
+      // Every step arrives, wherever between two of the page's one-second redraws it is made.
+      for (let i = 0; i < 6; i++) { await page.waitForTimeout(i * 170); await page.locator('#found-next').click(); assert.equal((await cited()).inView, true, `step ${i} arrives`); }
       await page.waitForTimeout(2200); // polls go by: nothing moves or loses its mark
       assert.deepEqual([await cited(), await words()], [{ text: 'We close with the pricing.', inView: true }, ['pricing', 'pricing', 'pricing']]);
 
@@ -130,7 +132,7 @@ try {
       // 6. Several words, over two lines and with the title; nothing found; only a title; Return before the results are there.
       await field.fill('dana pricing'); await page.keyboard.press('Enter');
       await position('Line 1 of 2');
-      assert.equal((await cited()).text, 'So the pricing Dana showed the new sign-up page.', 'words said right after each other, in two lines');
+      assert.deepEqual(await cited(), { text: 'So we come back to the talk about the pricing Dana showed the new sign-up page.', inView: true }, 'words said right after each other, in two lines, from the far end of the open meeting');
       await page.locator('#meeting-button').click();
       await field.fill('review walk'); await found(1);
       await page.keyboard.press('Enter'); await position('Line 1 of 29');
@@ -151,6 +153,17 @@ try {
       assert.deepEqual([await menu.isVisible(), await focused()], [false, 'meeting-button']);
       await page.locator('#meeting-button').click();
       assert.deepEqual([await field.inputValue(), await page.locator('#new-meeting').isVisible()], ['', true]);
+
+      // Pasted, with Down and Return at once: the keys are already the search's, not the ordinary menu's behind it.
+      const before = app.store.meetings().length;
+      await page.route('**/api/search?*', async route => { await new Promise(done => setTimeout(done, 400)); await route.continue(); });
+      await field.fill('zebra'); // an answer that comes too late must not come back over what is typed next
+      await page.waitForTimeout(200);
+      await field.fill('review'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await title('Pricing review');
+      assert.deepEqual([app.store.meetings().length, await menu.isVisible()], [before, false]);
+      await page.unroute('**/api/search?*');
+      await page.locator('#meeting-button').click();
 
       // 7. The meeting that is open grows: its new line counts, and the reader stays at theirs.
       await field.fill('pricing'); await found(11); await rows.first().click(); await position('Line 1 of 3');
@@ -181,15 +194,20 @@ try {
       await page.locator('#stop').waitFor({ state: 'visible' });
       await page.locator('#meeting-button').click();
       await field.fill('pricing school'); await found(9);
-      assert.deepEqual([await rows.evaluateAll(all => all.every(r => (r as HTMLButtonElement).disabled)), await texts('#meeting-search-hint span')], [true, ['Open past meetings after you stop recording.']]);
-      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
-      assert.equal(await page.locator('#meeting-title').textContent(), 'Spring launch');
+      assert.deepEqual([await rows.evaluateAll(all => all.every(r => r.getAttribute('aria-disabled') === 'true')), await texts('#meeting-search-hint span')], [true, ['Open past meetings after you stop recording.']]);
+      await page.keyboard.press('Enter');
+      for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowDown');
+      const read = await page.evaluate(() => { const row = document.querySelector('.find-row.on')!, rect = row.getBoundingClientRect(), box = document.getElementById('meeting-menu')!.getBoundingClientRect();
+        return { name: row.querySelector('.find-name')!.textContent, seen: rect.top >= box.top && rect.bottom <= box.bottom, named: document.getElementById('meeting-search')!.getAttribute('aria-activedescendant') === row.id }; });
+      assert.deepEqual(read, { name: 'Customer call 1', seen: true, named: true }, 'the arrows reach what can only be read');
+      await page.keyboard.press('Enter');
+      assert.deepEqual([await page.locator('#meeting-title').textContent(), await menu.isVisible()], ['Spring launch', true]);
       await shot('5-recording');
       await field.fill('river walk'); await found(13);
-      assert.deepEqual(await rows.evaluateAll(all => all.filter(r => !(r as HTMLButtonElement).disabled).map(r => r.querySelector('.find-name')!.textContent)), ['Spring launch']);
+      assert.deepEqual(await rows.evaluateAll(all => all.filter(r => r.getAttribute('aria-disabled') === 'false').map(r => r.querySelector('.find-name')!.textContent)), ['Spring launch']);
       await page.keyboard.press('Enter'); await position('Line 1 of 30');
       await page.locator('#stop').click(); await page.locator('#stop').waitFor({ state: 'hidden' });
-      assert.equal(await page.locator('#meeting-button').evaluate(() => document.querySelectorAll('.find-row:disabled').length), 0, 'after it stops they open again');
+      assert.equal(await page.locator('.find-row[aria-disabled="true"]').count(), 0, 'after it stops they open again');
       if (compact) assert.equal(await page.locator('#ctab-live').getAttribute('aria-selected'), 'true');
       assert.equal(app.store.meeting(last).title, 'Spring launch');
       console.log(`PASS ${width}`);

@@ -360,8 +360,9 @@ export class MeetingStore {
   /**
    * Of these lines of a meeting, the ones its transcript shows now, each with its speaker. For reading a few lines of many meetings
    * (search): the transcripts kept above stay the ones being looked at, and only a call's microphone lines cost more than a filter.
+   * `callSources`: the call being recorded in this meeting, as for displaySegments.
    */
-  shownLines<T extends { id: string; source: string; startMs: number; endMs: number }>(meetingId: string, lines: T[], now = Date.now()): (T & { speaker: string | null })[] {
+  shownLines<T extends { id: string; source: string; startMs: number; endMs: number }>(meetingId: string, lines: T[], callSources: string[] = [], now = Date.now()): (T & { speaker: string | null })[] {
     const speakers = this.speakers(meetingId), replay = this.replay(meetingId);
     let shown = lines.map(line => {
       const role = speakers.labelled ? speakers.roleOf(line.source, line.startMs, line.endMs) : undefined;
@@ -373,7 +374,8 @@ export class MeetingStore {
     }
     if (shown.some(l => l.speaker === ROLE_LABEL.me)) {
       const doubled = this.doubledLines(meetingId, speakers);
-      shown = shown.filter(l => !doubled.has(l.id));
+      const held = callSources.length ? heldMicrophoneFinals(this.transcript(meetingId, speakers, false).all, this.chunks(meetingId), callSources, speakers, now) : undefined;
+      shown = shown.filter(l => !doubled.has(l.id) && !held?.has(l.id));
     }
     return shown;
   }

@@ -523,8 +523,9 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .menu-item.find-row { flex-shrink: 0; align-items: stretch; gap: 3px; min-height: 52px; padding: 9px 10px; scroll-margin: 66px 0 8px; }
 .menu-item.find-row.on { background: var(--accent-tint); }
 /* Past meetings while recording: still easy to read, with their names grey as they do not open. */
-.menu-item.find-row:disabled { opacity: 1; }
-.menu-item.find-row:disabled .find-name { color: var(--muted); }
+.menu-item.find-row[aria-disabled="true"] { opacity: 1; }
+.menu-item.find-row[aria-disabled="true"].on { background: var(--accent-tint); }
+.menu-item.find-row[aria-disabled="true"] .find-name { color: var(--muted); }
 .find-top { display: flex; align-items: baseline; gap: 12px; }
 .find-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .find-top .when { flex: none; font-size: 13px; }

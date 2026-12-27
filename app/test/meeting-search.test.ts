@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { around, cut, findPlaces, marksOf, wordsOf } from '../public/search.js';
+import { around, cut, findPlaces, marksOf, neededWords, wordsOf } from '../public/search.js';
 import { searchMeetings } from '../src/meeting-search.ts';
 import { startServer } from '../src/server.ts';
 import { MeetingStore } from '../src/store.ts';
@@ -11,7 +11,7 @@ import { SAMPLE_ID } from '../public/sample.js';
 
 const marked = (text: string, query: string) => marksOf(text, wordsOf(query)).map(([from, to]) => text.slice(from, to));
 const shown = (parts: { text: string; hit?: true }[] | null) => parts?.map(p => p.hit ? `[${p.text}]` : p.text).join('') ?? null;
-const line = (id: string, startMs: number, text: string, speaker: string | null = null) => ({ id, startMs, text, speaker });
+const line = (id: string, startMs: number, text: string, speaker: string | null = null, endMs = startMs + 2500) => ({ id, startMs, endMs, text, speaker });
 const ids = (places: { id: string }[][]) => places.map(p => p.map(l => l.id).join('+'));
 
 test('a typed word finds the words it starts, whatever the case, the apostrophe or the quotation marks', () => {
@@ -25,13 +25,15 @@ test('a typed word finds the words it starts, whatever the case, the apostrophe 
   assert.deepEqual(wordsOf(' two,  TWO plans! '), ['two', 'plans']);
 });
 
-test('several words belong together when one speaker says them within ten seconds', () => {
+test('several words belong together in one line, or in lines of one speaker close to each other', () => {
   const lines = [line('a', 0, 'We have two'), line('b', 3000, 'plans, a small one'), line('c', 30_000, 'Two plans.'), line('d', 60_000, 'two'), line('e', 75_000, 'plans'),
     line('f', 90_000, 'two', 'Me'), line('g', 92_000, 'plans', 'Them')];
   assert.deepEqual(ids(findPlaces(lines, ['two', 'plans'])), ['a+b', 'c']);
   assert.deepEqual(ids(findPlaces(lines, ['two'])), ['a', 'c', 'd', 'f']);
   assert.deepEqual(ids(findPlaces([line('a', 0, 'plans'), line('b', 1000, 'two'), line('c', 2000, 'two plans')], ['two', 'plans'])), ['a+b', 'c']);
   assert.deepEqual(findPlaces(lines, ['two', 'plans', 'three']), []);
+  // A long line counts by where it ends, not by where it began.
+  assert.deepEqual(ids(findPlaces([line('a', 0, 'and that is how we came to two', null, 15_000), line('b', 16_000, 'plans')], ['two', 'plans'])), ['a+b']);
 });
 
 test('the title helps only where the lines alone have no such place', () => {
@@ -39,6 +41,8 @@ test('the title helps only where the lines alone have no such place', () => {
   assert.deepEqual(ids(findPlaces(lines, ['pricing', 'dana'], 'Pricing review')), ['a']);
   assert.deepEqual(ids(findPlaces(lines.slice(1), ['pricing', 'dana'], 'Pricing review')), ['b']);
   assert.deepEqual(findPlaces(lines, ['review'], 'Pricing review'), [], 'the title alone is not a place in the transcript');
+  assert.deepEqual(neededWords(lines.slice(1), ['pricing', 'dana'], 'Pricing review'), ['dana']);
+  assert.deepEqual(neededWords(lines, ['pricing', 'dana'], 'Pricing review'), ['pricing', 'dana']);
 });
 
 test('a long text shows the part around the words, and a piece each for words far apart', () => {
@@ -103,6 +107,15 @@ test('a search shows only what the transcript shows: no doubled call lines, noth
   assert.equal((await searchMeetings(store, ['giraffe'])).length, 1);
   assert.equal(shown((await searchMeetings(store, ['zebra']))[0].line), 'My own [zebra] idea.', 'the other speaker’s words are not run into it');
   assert.deepEqual([...kept.transcripts.keys()], looked);
+
+  // While that call is recorded, a fresh microphone line waits until the call's own audio has settled whether it is a doubled one.
+  say(store, call, 'mic:a', 40_000, [[0, 'A fresh walrus appears.']]);
+  store.db.prepare(`INSERT INTO chunks (id,meetingId,source,sequence,path,decodeStart,startMs,seconds,sampleRate,status,hash)
+    VALUES ('00000000-0000-4000-8000-000000000000',?,'tab:b',999,'audio/x.f32',0,40000,30,48000,'queued','x')`).run(call);
+  const live = (now: number) => searchMeetings(store, ['walrus'], { callSources: id => id === call ? ['tab:b'] : [], now: () => now });
+  const at = Date.now(), seen = (now: number) => store.displaySegments(call, ['tab:b'], now).segments.some(s => /walrus/.test(s.text));
+  assert.deepEqual([(await live(at)).length, seen(at)], [0, false]);
+  assert.deepEqual([(await live(at + 9000)).length, seen(at + 9000)], [1, true]);
 
   const replay = named(store, 'Replay', 20);
   say(store, replay, 'file:r', 0, [[0, 'The lion is awake.'], [20_000, 'The tiger is asleep.']]);

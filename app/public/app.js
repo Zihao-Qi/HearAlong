@@ -47,9 +47,9 @@ const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId
   request: api, hear: ms => view.hear(ms) });
 const meetingSearch = createMeetingSearch({ request: api, current: () => meetingId, locked: switchLocked, when: meetingWhen,
   open(meeting) { closeMeetingMenu(true); selectMeeting(meeting.id); void refreshStatus(); },
-  show(owner, ids, fresh) {
+  show(owner, ids, first) {
     $('notes-body').querySelectorAll('.note-sentence.lit').forEach(n => n.classList.remove('lit'));
-    void scrollToSegment(owner, ids[0], ids, { found: true, fresh });
+    void scrollToSegment(owner, ids[0], ids, { found: true, atOnce: first });
   },
   unmark: unmarkLines,
   transcript: () => lastSnapshot && { owner: lastSnapshot.meetingId, lines: lastSnapshot.segments } });
@@ -1006,7 +1006,7 @@ function unmarkLines() {
 }
 let citationSequence = 0;
 /** Resolve first, then use the ordinary span scroll/flash/highlight path. A later click or meeting switch wins. */
-async function scrollToSegment(owner, segmentId, citedIds = [segmentId], { found = false, fresh = false } = {}) {
+async function scrollToSegment(owner, segmentId, citedIds = [segmentId], { found = false, atOnce = false } = {}) {
   const sequence = ++citationSequence, generation = selectionGeneration;
   if (owner !== meetingId) return;
   if (!found) meetingSearch.end(); // following a note or a card is something else than the search
@@ -1023,7 +1023,7 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId], { found
   const switched = layoutView.compact && layoutView.tab !== 'live';
   if (switched) showCompactTab('live', true);
   view.following = false;
-  node.scrollIntoView({ block: 'center', behavior: switched || fresh ? 'auto' : 'smooth' });
+  node.scrollIntoView({ block: 'center', behavior: switched || atOnce ? 'auto' : 'smooth' });
   view.jumped();
   unmarkLines();
   citedLines = new Set([node.dataset.id, ...citedIds]);
