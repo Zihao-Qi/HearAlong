@@ -39,7 +39,7 @@ test('review2 P1: suppressed 0.8 terminal sample followed by worker crash and si
 test('review2: ended reference flushes covered final mic frame without an external flush or wait timeout, including FIRST mic arrival', async t => {
   const observed = observeEcho(t);
   for (const priorMic of [true, false]) {
-    const echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript });
+    const echo = new LiveEcho(observed.options);
     try {
       echo.reference('m', CALL, zeros(), { captureWallMs: 1000 });
       echo.reference('m', CALL, zeros(), { captureWallMs: 2000 });
@@ -103,7 +103,7 @@ test('review2: global flush awaits retirement; retirement clears owned reference
 
 test('review2: mic Stop bypasses a normal seal already waiting for AEC, while validation/end state stays serialized', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'echo-review2-seal-')), store = new MeetingStore(directory), meeting = store.createMeeting();
-  const observed = observeEcho(t), live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript } });
+  const observed = observeEcho(t), live = new LiveCapture(store, { echo: observed.options });
   try {
     for (let n = 0; n < 23; n++) {
       await live.accept(meeting.id, CALL, n, n * 1000, zeros(), 'page', { captureWallMs: 100000 + n * 1000 });
@@ -128,11 +128,10 @@ test('review2: mic Stop bypasses a normal seal already waiting for AEC, while va
       return sealWindow(...args);
     };
     assert.equal(live.sourceEnded(MIC), false);
-    const start = performance.now();
     await live.end(meeting.id, MIC, 23); await pending;
     observed.assertReleased(blocked, 'flush');
     observed.assertReleased(last, 'flush');
-    assert.ok(performance.now() - start < 1400, 'secondary sanity bound below the 1500 ms reference wait');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     const chunks = store.chunks(meeting.id).filter(chunk => chunk.source === MIC).sort((a, b) => a.startMs - b.startMs);
     const output = Buffer.concat(await Promise.all(chunks.map(chunk => readFile(store.resolvePath(chunk.path)))));
     assert.equal(output.length, 24 * 64000); assert.equal(output.readFloatLE(output.length - 4), 0.5);
@@ -142,7 +141,7 @@ test('review2: mic Stop bypasses a normal seal already waiting for AEC, while va
 
 for (const stop of ['end', 'invalid end', 'inactive', 'abandon', 'close'] as const) test(`review2: ${stop} checkpoint covers AEC admitted AFTER the early flush`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'echo-review2-admission-')), store = new MeetingStore(directory), meeting = store.createMeeting();
-  const observed = observeEcho(t), live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript } });
+  const observed = observeEcho(t), live = new LiveCapture(store, { echo: observed.options });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   try {
@@ -176,6 +175,7 @@ for (const stop of ['end', 'invalid end', 'inactive', 'abandon', 'close'] as con
     release();
     await Promise.all([before, pending, stopped]);
     observed.assertReleased(blocked.id, 'flush');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     const micAt = observed.events.findIndex(event => event.event === 'microphone' && event.id === blocked.id);
     const emittedAt = observed.events.findIndex(event => event.event === 'drain' && event.ids?.includes(blocked.id));
     assert.ok(observed.events.slice(micAt + 1, emittedAt).some(event => event.event === 'flush'), 'a fresh checkpoint follows the late admission');
@@ -194,7 +194,7 @@ for (const stop of ['end', 'invalid end', 'inactive', 'abandon', 'close'] as con
 
 test('review2: Stop before the FIRST AEC session covers queued admission and overlapping checkpoints', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'echo-review2-first-')), store = new MeetingStore(directory), meeting = store.createMeeting();
-  const observed = observeEcho(t), live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript } });
+  const observed = observeEcho(t), live = new LiveCapture(store, { echo: observed.options });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   try {
@@ -219,6 +219,7 @@ test('review2: Stop before the FIRST AEC session covers queued admission and ove
     const blocked = await before;
     await Promise.all([pending, invalid, stopping]);
     observed.assertReleased(blocked.id, 'flush');
+    assert.equal(live.echoStats()!.failures, 0, 'no raw fallback by the watchdog');
     assert.equal(live.sourceEnded(MIC), true);
     assert.equal(store.chunks(meeting.id).filter(chunk => chunk.source === MIC).reduce((sum, chunk) => sum + chunk.seconds, 0), 24);
   } finally { release(); await live.close(); store.close(); await rm(directory, { recursive: true, force: true }); }

@@ -155,14 +155,15 @@ test('stale and permanently lagging references do not wait; timing loss retires 
   } finally { await echo.close(); }
 });
 
-test('a watchdog serviced after simulated whole-process sleep falls back raw without permanently disabling resumed AEC', async () => {
+test('a watchdog serviced after simulated whole-process sleep falls back raw without permanently disabling resumed AEC', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0; const logs: string[] = [];
-  const echo = new LiveEcho({ workerScript: fake, leadMs: 296, deadlineMs: 250, clock: () => now, log: line => logs.push(line) });
+  const echo = new LiveEcho({ workerScript: fake, leadMs: 296, deadlineMs: 20_000, clock: () => now, log: line => logs.push(line) });
   const input = bytes(new Float32Array(16000).fill(0.4));
   try {
     echo.reference('m', CALL, zeros(), { captureWallMs: 1000 });
     const old = echo.microphone('m', MIC, 'stall', input, { captureWallMs: 1000 });
-    now = 10000;
+    now = 30000; t.mock.timers.tick(20_000); t.mock.timers.reset(); // Only the first watchdog runs out this way.
     assert.ok((await old)!.equals(input));
     echo.reference('m', CALL, zeros(), { captureWallMs: 11000 });
     const resumed = echo.microphone('m', MIC, 'resume', input, { captureWallMs: 11000 });
@@ -173,7 +174,7 @@ test('a watchdog serviced after simulated whole-process sleep falls back raw wit
 });
 
 test('call ends first: retain and cancel the mic final second, then retire without waiting for future render', async t => {
-  const observed = observeEcho(t), echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript });
+  const observed = observeEcho(t), echo = new LiveEcho(observed.options);
   try {
     echo.reference('m', CALL, zeros(), { captureWallMs: 1000 }); echo.reference('m', CALL, zeros(), { captureWallMs: 2000 });
     const first = echo.microphone('m', MIC, 'a', zeros(), { captureWallMs: 1000 }); await echo.flush(MIC); await first;
@@ -209,7 +210,7 @@ test('pin first remote; other remote frames/end cannot change or retire its sess
 });
 
 test('more than ten total seconds of live-call missing reference logs once, even with fresh endpoints', async () => {
-  let now = 0; const logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 0, clock: () => now, log: line => logs.push(line) });
+  let now = 0; const logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 0, deadlineMs: 20_000, clock: () => now, log: line => logs.push(line) });
   try {
     for (let n = 0; n < 24; n++) {
       now = n * 1000;
@@ -218,13 +219,13 @@ test('more than ten total seconds of live-call missing reference logs once, even
       if (n < 20) assert.equal(logs.length, 0);
     }
     assert.equal(logs.length, 1); assert.match(logs[0], /more than 10 s.*missing\/late reference/);
-    assert.ok(echo.stats().missingSamples > 160000);
+    assert.ok(echo.stats().missingSamples > 160000); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 
 for (const stop of ['end', 'close', 'abandon', 'inactive'] as const) test(`P1: ${stop} signals flush before seal; last microphone impulse survives without reference timeout`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'echo-review-seal-')), store = new MeetingStore(directory), meeting = store.createMeeting();
-  const observed = observeEcho(t), logs: string[] = [], live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript }, log: line => logs.push(line) });
+  const observed = observeEcho(t), logs: string[] = [], live = new LiveCapture(store, { echo: observed.options, log: line => logs.push(line) });
   try {
     await live.accept(meeting.id, CALL, 0, 0, zeros(), 'call-page', { captureWallMs: 1000 });
     await live.accept(meeting.id, CALL, 1, 1000, zeros(), 'call-page', { captureWallMs: 2000 });

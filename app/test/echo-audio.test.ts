@@ -47,7 +47,7 @@ test('no call or no shared wall clock is synchronous pass-through with no worker
 });
 
 test('reference arrival unblocks capture, including cross-source out-of-order arrival', async t => {
-  const observed = observeEcho(t), echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript });
+  const observed = observeEcho(t), echo = new LiveEcho(observed.options);
   try {
     echo.reference('m', call, pcm(), { captureWallMs: 1000 });
     let resolved = false;
@@ -66,7 +66,7 @@ test('reference arrival unblocks capture, including cross-source out-of-order ar
 });
 
 test('missing reference times out and passes through exactly; late data cannot rewrite emitted audio', async t => {
-  const observed = observeEcho(t), echo = new LiveEcho({ leadMs: 0, waitMs: 80, workerScript: observed.workerScript });
+  const observed = observeEcho(t), echo = new LiveEcho({ ...observed.options, waitMs: 80 });
   try {
     echo.reference('m', call, pcm(), { captureWallMs: 1000 });
     const raw = pcm(0.123);
@@ -75,12 +75,12 @@ test('missing reference times out and passes through exactly; late data cannot r
     assert.ok(observed.events.some(event => event.event === 'drain' && event.expired && event.ids?.includes('1')), 'the worker reference deadline, not the transport watchdog, released the frame');
     echo.reference('m', call, pcm(), { captureWallMs: 3000 });
     assert.ok(cleaned!.equals(raw));
-    assert.equal(echo.stats().missingSamples, 16000);
+    assert.equal(echo.stats().missingSamples, 16000); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 
 test('call ending flushes pending raw immediately and stops AEC while mic continues', async t => {
-  const observed = observeEcho(t), echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript });
+  const observed = observeEcho(t), echo = new LiveEcho(observed.options);
   try {
     echo.reference('m', call, pcm(), { captureWallMs: 1000 });
     const raw = pcm(), pending = echo.microphone('m', mic, '1', raw, { captureWallMs: 3000 });
@@ -90,7 +90,7 @@ test('call ending flushes pending raw immediately and stops AEC while mic contin
     observed.assertReleased('1', 'reference-ended');
     const after = echo.microphone('m', mic, '2', raw, { captureWallMs: 4000 });
     assert.ok(after === null || (await after).equals(raw), 'ended reference does not wait for future render');
-    assert.equal(echo.stats().frames, 1, 'completed stats survive worker retirement');
+    assert.equal(echo.stats().frames, 1, 'completed stats survive worker retirement'); assert.equal(echo.stats().failures, 0);
   } finally { await echo.close(); }
 });
 

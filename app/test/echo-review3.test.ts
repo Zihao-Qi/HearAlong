@@ -11,7 +11,7 @@ const raw = () => Buffer.from(new Float32Array(16000).fill(0.2).buffer);
 const fake = new URL('./fixtures/echo-worker.ts', import.meta.url);
 
 test('review3: worker-local -1 s UTC step cannot extend a reference wait or disable AEC', async t => {
-  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, waitMs: 120, deadlineMs: 5000,
+  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ ...observed.options, waitMs: 120,
     workerScript: new URL('./fixtures/echo-date-step-worker.ts', import.meta.url), log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });
@@ -20,21 +20,23 @@ test('review3: worker-local -1 s UTC step cannot extend a reference wait or disa
     assert.ok(at >= 0, 'the worker deadline, not its transport watchdog, released capture');
     assert.ok(observed.events.slice(0, at).some(event => event.event === 'utc-step'));
     assert.ok(observed.events.slice(0, at + 1).filter(event => event.event === 'drain').every(event => event.wallNow! - event.now! > 1e9), 'scheduler uses monotonic elapsed, never stepped UTC');
-    assert.equal(echo.stats().failures, 0); assert.deepEqual(logs, []);
     echo.reference('m', 'app:call', raw(), { captureWallMs: 2000 });
     const next = echo.microphone('m', 'mic', 'b', raw(), { captureWallMs: 2000 });
     assert.ok(next, 'the recording still has an active canceller'); await echo.flush(); await next;
+    assert.equal(echo.stats().failures, 0); assert.deepEqual(logs, []);
   } finally { await echo.close(); }
 });
 
-test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a fatal recording disable', async () => {
+test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a fatal recording disable', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let wallOffset = 0;
-  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 150, workerScript: fake,
+  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 20_000, workerScript: fake,
     wallClock: () => Date.now() + wallOffset, log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });
     const stalled = echo.microphone('m', 'mic', 'stall', raw(), { captureWallMs: 1000 });
-    wallOffset = -1000; assert.ok((await stalled)!.equals(raw()));
+    wallOffset = -1000; t.mock.timers.tick(20_000); t.mock.timers.reset(); // Only the first watchdog runs out this way.
+    assert.ok((await stalled)!.equals(raw()));
     echo.reference('m', 'app:call', raw(), { captureWallMs: 2000 });
     const resumed = echo.microphone('m', 'mic', 'resume', raw(), { captureWallMs: 2000 });
     assert.ok(resumed); await echo.flush();
@@ -79,7 +81,7 @@ const rawFloats = () => new Float32Array(16000).fill(0.2);
 
 for (const jump of [10000, 30000]) test(`review3: pinned reference survives mic-first in-frame +${jump} ms boundary then call arrives after the wait begins`, async t => {
   let now = 0;
-  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript, clock: () => now, log: line => logs.push(line) });
+  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ ...observed.options, clock: () => now, log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 100000 });
     echo.reference('m', 'app:call', raw(), { captureWallMs: 101000 });
