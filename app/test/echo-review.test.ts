@@ -173,7 +173,7 @@ test('a watchdog serviced after simulated whole-process sleep falls back raw wit
 });
 
 test('call ends first: retain and cancel the mic final second, then retire without waiting for future render', async t => {
-  const observed = observeEcho(t), echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript });
+  const observed = observeEcho(t), echo = new LiveEcho(observed.options);
   try {
     echo.reference('m', CALL, zeros(), { captureWallMs: 1000 }); echo.reference('m', CALL, zeros(), { captureWallMs: 2000 });
     const first = echo.microphone('m', MIC, 'a', zeros(), { captureWallMs: 1000 }); await echo.flush(MIC); await first;
@@ -224,7 +224,7 @@ test('more than ten total seconds of live-call missing reference logs once, even
 
 for (const stop of ['end', 'close', 'abandon', 'inactive'] as const) test(`P1: ${stop} signals flush before seal; last microphone impulse survives without reference timeout`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'echo-review-seal-')), store = new MeetingStore(directory), meeting = store.createMeeting();
-  const observed = observeEcho(t), logs: string[] = [], live = new LiveCapture(store, { echo: { leadMs: 0, workerScript: observed.workerScript }, log: line => logs.push(line) });
+  const observed = observeEcho(t), logs: string[] = [], live = new LiveCapture(store, { echo: observed.options, log: line => logs.push(line) });
   try {
     await live.accept(meeting.id, CALL, 0, 0, zeros(), 'call-page', { captureWallMs: 1000 });
     await live.accept(meeting.id, CALL, 1, 1000, zeros(), 'call-page', { captureWallMs: 2000 });

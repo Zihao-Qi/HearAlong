@@ -29,7 +29,7 @@ test('review3: worker-local -1 s UTC step cannot extend a reference wait or disa
 
 test('review3: watchdog with UTC far below monotonic elapsed is resumable, not a fatal recording disable', async () => {
   let wallOffset = 0;
-  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 150, workerScript: fake,
+  const logs: string[] = [], echo = new LiveEcho({ leadMs: 296, deadlineMs: 1500 /* the second worker starts within it */, workerScript: fake,
     wallClock: () => Date.now() + wallOffset, log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 1000 });
@@ -79,7 +79,7 @@ const rawFloats = () => new Float32Array(16000).fill(0.2);
 
 for (const jump of [10000, 30000]) test(`review3: pinned reference survives mic-first in-frame +${jump} ms boundary then call arrives after the wait begins`, async t => {
   let now = 0;
-  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ leadMs: 0, workerScript: observed.workerScript, clock: () => now, log: line => logs.push(line) });
+  const observed = observeEcho(t), logs: string[] = [], echo = new LiveEcho({ ...observed.options, clock: () => now, log: line => logs.push(line) });
   try {
     echo.reference('m', 'app:call', raw(), { captureWallMs: 100000 });
     echo.reference('m', 'app:call', raw(), { captureWallMs: 101000 });
