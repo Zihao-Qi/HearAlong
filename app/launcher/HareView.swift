@@ -1,22 +1,38 @@
 import AppKit
 
+/** One of the sizes Settings offers, in points. The hare's frame is square, and its bottom is the screen's edge. */
+struct HareSize: Equatable {
+    static let all: [CGFloat] = [72, 88, 104, 124, 148], usual = 3
+    let frame: CGFloat
+    init(step: Int) { frame = Self.all[max(1, min(Self.all.count, step)) - 1] }
+    /** From the drawing's units to points. */
+    var scale: CGFloat { frame / 780 }
+    /** The room around it for ears that swing out, and under the screen's edge for the pencil's lower end. */
+    var side: CGFloat { (frame / 4).rounded() }
+    var top: CGFloat { (frame * 16 / 104).rounded() }
+    var below: CGFloat { (frame * 34 / 104).rounded() }
+    var panel: NSSize { NSSize(width: frame + 2 * side, height: frame + top) }
+    /** How far up the ears reach. */
+    func tall(asleep: Bool) -> CGFloat { (frame * (asleep ? 78 : 101) / 104).rounded(.up) }
+    /** How near its middle may come to the side of the screen. */
+    var edge: CGFloat { frame / 2 + 8 }
+}
+
 /**
  The hare on its panel, and how it moves. Nothing runs between moves: a hare that keeps still costs nothing. The pencil's line is
  an animation of the window server, so this process rests while it writes.
  */
 final class HareView: NSView {
-    /** The hare's frame, and the room around it for ears that swing out. The frame's bottom is the screen's edge. */
-    static let frame: CGFloat = 104, side: CGFloat = 26, top: CGFloat = 16
-    static let size = NSSize(width: frame + 2 * side, height: frame + top)
-    private static let below: CGFloat = 34, scale = frame / 780 // `below`: the pencil's lower end, under the screen's edge
+    /** Another size shows at once, standing on the same spot. */
+    var size = HareSize(step: HareSize.usual) { didSet { if size != oldValue { pencil.removeAnimation(forKey: "line"); eyes.removeAnimation(forKey: "blink"); lay(); show() } } }
     private static let rest: TimeInterval = 7 // the pencil's, between two lines
     /** From the drawing's coordinates (y down) to a layer's points (y up). */
-    private static func place(_ c: CGContext) {
-        c.translateBy(x: side, y: below + frame); c.scaleBy(x: scale, y: -scale); c.translateBy(x: -122, y: -144)
+    private func place(_ c: CGContext) {
+        c.translateBy(x: size.side, y: size.below + size.frame); c.scaleBy(x: size.scale, y: -size.scale); c.translateBy(x: -122, y: -144)
     }
     private final class Drawn: CALayer {
         var paint: (CGContext) -> Void = { _ in }
-        override func draw(in c: CGContext) { HareView.place(c); paint(c) }
+        override func draw(in c: CGContext) { paint(c) }
         /** A new picture replaces the old one at once: left alone, the system fades each into the next for a quarter of a second, and a moving ear leaves a ghost. */
         override func action(forKey event: String) -> CAAction? { nil }
     }
@@ -33,14 +49,18 @@ final class HareView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true; layer!.addSublayer(whole)
-        head.paint = { [unowned self] in HareArt.head($0, self.drawn()) }
-        eyes.paint = { HareArt.eyes($0) }; pencil.paint = { HareArt.pencil($0) }; page.paint = { HareArt.page($0) }
-        let area = CGRect(x: 0, y: -Self.below, width: Self.size.width, height: Self.size.height + Self.below)
-        whole.frame = CGRect(origin: .zero, size: Self.size)
-        for l in [head, look, holder, page] { l.anchorPoint = .zero; l.frame = area; whole.addSublayer(l) }
-        for (l, parent) in [(pencil, holder), (eyes, look)] { l.anchorPoint = .zero; l.frame = CGRect(origin: .zero, size: area.size); parent.addSublayer(l) }
+        for (l, art) in [(head, { [unowned self] in HareArt.head($0, self.drawn()) }), (eyes, HareArt.eyes), (pencil, HareArt.pencil), (page, HareArt.page)] as [(Drawn, (CGContext) -> Void)] { l.paint = { [unowned self] in self.place($0); art($0) } }
+        for (l, parent) in [(whole, layer!), (head, whole), (look, whole), (holder, whole), (page, whole), (pencil, holder), (eyes, look)] { l.anchorPoint = .zero; parent.addSublayer(l) }
         whole.shadowColor = CGColor(srgbRed: 12 / 255, green: 25 / 255, blue: 64 / 255, alpha: 1); whole.shadowOpacity = 0.34; whole.shadowRadius = 1; whole.shadowOffset = CGSize(width: 0, height: -1)
-        show()
+        lay(); show()
+    }
+    private func lay() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        setFrameSize(size.panel); whole.bounds.size = size.panel
+        for l in [head, look, holder, page, pencil, eyes] { l.bounds.size = CGSize(width: size.panel.width, height: size.panel.height + size.below) }
+        for l in [head, look, holder, page] { l.position = CGPoint(x: 0, y: -size.below) }
+        for l in [eyes, pencil, page] { l.setNeedsDisplay() }
+        CATransaction.commit()
     }
     required init?(coder: NSCoder) { fatalError("Not from a file.") }
     /** With the screen off, or behind something, nothing is left waiting; it goes on when it can be seen again. */
@@ -98,21 +118,21 @@ final class HareView: NSView {
     private func show() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         head.setNeedsDisplay()
-        let lids = max(0, min(1, now[5])); look.isHidden = lids > 0.85; eyes.transform = Self.lidded(lids)
-        look.transform = CATransform3DTranslate(Self.moved(0, now[4], now[12], about: 512, 830), now[6] * Self.scale, -now[7] * Self.scale, 0)
-        holder.transform = Self.moved(now[8], now[9], now[10]); page.transform = CATransform3DMakeTranslation(0, -now[11] * Self.scale, 0)
+        let lids = max(0, min(1, now[5])); look.isHidden = lids > 0.85; eyes.transform = lidded(lids)
+        look.transform = CATransform3DTranslate(moved(0, now[4], now[12], about: 512, 830), now[6] * size.scale, -now[7] * size.scale, 0)
+        holder.transform = moved(now[8], now[9], now[10]); page.transform = CATransform3DMakeTranslation(0, -now[11] * size.scale, 0)
         holder.isHidden = now[9] > 600; page.isHidden = now[11] > 600
         CATransaction.commit()
     }
-    private static func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: side + (x - 122) * scale, y: below + (924 - y) * scale) }
+    private func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: size.side + (x - 122) * size.scale, y: size.below + (924 - y) * size.scale) }
     /** Eyes closed so far (0 open, 1 closed), about their middle. */
-    private static func lidded(_ lids: CGFloat) -> CATransform3D {
+    private func lidded(_ lids: CGFloat) -> CATransform3D {
         let y = point(0, HareArt.eyeHeight).y; return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(0, y, 0), 1, 1 - lids * 0.9, 1), 0, -y, 0)
     }
     /** A shift and a turn about a point (the pencil's hidden lower end), from the drawing's numbers to layer points. */
-    private static func moved(_ x: CGFloat, _ y: CGFloat, _ degrees: CGFloat, about px: CGFloat = 656, _ py: CGFloat = 1159) -> CATransform3D {
+    private func moved(_ x: CGFloat, _ y: CGFloat, _ degrees: CGFloat, about px: CGFloat = 656, _ py: CGFloat = 1159) -> CATransform3D {
         let p = point(px, py)
-        var t = CATransform3DMakeTranslation(x * scale + p.x, -y * scale + p.y, 0); t = CATransform3DRotate(t, -degrees * .pi / 180, 0, 0, 1); return CATransform3DTranslate(t, -p.x, -p.y, 0)
+        var t = CATransform3DMakeTranslation(x * size.scale + p.x, -y * size.scale + p.y, 0); t = CATransform3DRotate(t, -degrees * .pi / 180, 0, 0, 1); return CATransform3DTranslate(t, -p.x, -p.y, 0)
     }
 
     /** Tests only: a picture is fading into the next one. */
@@ -132,16 +152,16 @@ final class HareView: NSView {
     private func nextBlink() { blinkTimer = after(.random(in: 5.2...8.8)) { [weak self] in guard let self else { return }; if self.seen && self.move == nil { self.blink() }; self.nextBlink() } }
     private func after(_ wait: TimeInterval, _ act: @escaping () -> Void) -> Timer { let t = Timer(timeInterval: wait, repeats: false) { _ in act() }; t.tolerance = min(0.5, wait / 5); RunLoop.main.add(t, forMode: .common); return t }
     private func blink() {
-        let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = 0.19; a.values = (0...8).map { NSValue(caTransform3D: Self.lidded(0.84 * sin(.pi * CGFloat($0) / 8))) }; eyes.add(a, forKey: "blink")
+        let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = 0.19; a.values = (0...8).map { NSValue(caTransform3D: lidded(0.84 * sin(.pi * CGFloat($0) / 8))) }; eyes.add(a, forKey: "blink")
     }
     private func line() {
         lineEnded = CACurrentMediaTime() + 2.3
-        let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = 2.3; a.values = Self.lineSteps; a.calculationMode = .linear; pencil.add(a, forKey: "line")
+        let a = CAKeyframeAnimation(keyPath: "transform"); a.duration = 2.3; a.values = lineSteps; a.calculationMode = .linear; pencil.add(a, forKey: "line")
     }
-    private static let lineSteps: [NSValue] = (0...69).map { i in
+    private var lineSteps: [NSValue] { (0...69).map { i in
         func part(_ s: Double, _ a: Double, _ b: Double) -> Double { min(1, max(0, (s - a) / (b - a))) }
         func soft(_ q: Double) -> Double { q * q * (3 - 2 * q) }
         let s = 2.3 * Double(i) / 69, there = part(s, 0, 0.4), over = part(s, 0.4, 1.9), home = part(s, 1.9, 2.3), press = soft(part(s, 0.4, 0.65)) * (1 - soft(part(s, 1.65, 1.9))), swing = s * 15
         return NSValue(caTransform3D: moved(-38 * soft(there) + 58 * soft(over) - 20 * soft(home), 5 * press * sin(swing) - 9 * (sin(.pi * there) + sin(.pi * home)), 1.3 * press * sin(swing + 0.6)))
-    }
+    } }
 }

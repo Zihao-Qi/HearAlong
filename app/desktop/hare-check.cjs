@@ -79,6 +79,12 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
 
     await say({ click: true }); const mini = await until(() => windows(pid)[0], 'the transcript opens'), at = await say({});
     assert.ok(Math.abs(mini.X + mini.Width / 2 - (at.hare[0] + at.hare[2] / 2)) < 20 && mini.Y > 200, `the transcript is above the hare: ${JSON.stringify(mini)}`);
+    const setSize = size => inPage(`:${PORT}/`, page => page.evaluate(size => window.hearalong.hare({ size }), size));
+    await setSize(5); await until(() => windows(pid)[0]?.Y === mini.Y - 43, 'the open transcript stays above a bigger hare'); await setSize(3); await until(() => windows(pid)[0]?.Y === mini.Y, 'and above the usual one');
+    const pull = (what, ...to) => inPage('/mini.html', page => page.evaluate(([what, to]) => window[what](...to), [what, to])), foot = w => w && w.Y + w.Height;
+    await pull('resizeTo', mini.Width, mini.Height + 40); await until(() => windows(pid)[0]?.Height === mini.Height + 40, 'the transcript is pulled longer'); await setSize(5); await until(() => foot(windows(pid)[0]) === foot(mini) - 43, 'a longer one goes above the ears too');
+    await pull('moveTo', 300, 200); await until(() => windows(pid)[0]?.X === 300 && windows(pid)[0].Y === 200, 'the transcript is moved'); await setSize(3); await delay(500); assert.equal(windows(pid)[0].X, 300, 'and stays there');
+    await say({ click: true }); await until(() => !windows(pid).length, 'closed'); await say({ click: true }); const kept = await until(() => windows(pid)[0], 'opened again'); assert.deepEqual([kept.X, kept.Y], [300, 200], 'where the user put it'); passed('another size of the hare: its transcript goes along, unless the user has moved it');
     await say({ click: true }); await until(() => !windows(pid).length, 'the transcript closes'); passed('a click opens the transcript above the hare, and closes it');
     await say({ point: true }); await see('Stop is there', l => has(l, 'Stop')); await press('Stop'); await say({ point: false });
     const saved = await see('saved', l => l.pose === 'stopped' && has(l, 'Saved', 'Continue', 'Write notes'), 12000); passed(`Stop saves: ${saved.box[0]}`);
@@ -98,6 +104,12 @@ let finished = false; process.on('exit', () => { if (!finished) { console.log('S
 
     await say({ click: true }); const again = await until(shell, 'HearAlong opens again'); await until(() => windows(again)[0]?.Width >= 640, 'its window shows');
     await inPage(`:${PORT}/`, async page => { await page.locator('#notes-panel').waitFor({ state: 'visible', timeout: 10000 }); assert.equal(await page.evaluate(() => localStorage.getItem('meeting-id')), first.meetingId, 'of the meeting asked for'); }); await see('asleep once opened', l => l.pose === 'asleep'); passed('a click opens the notes in HearAlong\'s window');
+    await inPage(`:${PORT}/`, async page => {
+      await page.evaluate(() => window.hareAct({ do: 'show', what: 'settings' })); const size = page.locator('#hare-size'); await size.waitFor({ state: 'visible' }); assert.equal(await size.inputValue(), '3');
+      await size.press('End'); await see('as big as it gets', l => l.hare[2] === 222); await size.press('Home'); await see('as small as it gets', l => l.hare[2] === 108);
+      await size.press('ArrowRight'); await until(() => JSON.parse(readFileSync(config.hareSettings, 'utf8')).size === 2, 'the size is kept');
+      await page.locator('#close-settings').click(); await size.evaluate(s => { s.value = '5'; }); await page.evaluate(() => window.hareAct({ do: 'show', what: 'settings' })); await until(async () => await size.inputValue() === '2', 'Settings shows it again'); await page.locator('#close-settings').click();
+    }); passed('the size slider in Settings changes the hare at once, and is kept');
     await say({ menu: 'Hide the hare' }); await see('hidden', l => l.tray && l.pose === 'gone'); assert.equal(JSON.parse(readFileSync(config.hareSettings, 'utf8')).shown, false);
     await say({ menu: 'Quit HearAlong' }); await until(() => !alive(again), 'HearAlong quits', 15000); await until(async () => !(await say({}).catch(() => null)), 'the hare quits too'); passed('Quit HearAlong takes the hare along');
 

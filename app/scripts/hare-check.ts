@@ -81,8 +81,18 @@ try {
   const { screens } = await app.look(), on = (l: Look, [x, y, w]: number[]) => l.hare[1] === y && l.hare[0] + l.hare[2] / 2 >= x && l.hare[0] + l.hare[2] / 2 <= x + w;
   if (screens.length > 1) { for (const n of [1, 0]) { app.say({ carry: n }); await app.see(`carried straight to display ${n + 1}, and no click`, l => on(l, screens[n]) && !l.box.length); } app.say({ drag: 5000 }); app.say({ drag: -320 }); }
   else console.log('one display: carrying to another is not checked');
-  app.say({ menu: 'Hide the hare' }); await app.see('hidden, it is in the menu bar', l => l.pose === 'gone' && l.tray); assert.deepEqual((await app.next(m => 'settings' in m && !(m.settings as { shown: boolean }).shown)).settings, { shown: false, keep: true });
+  app.say({ menu: 'Hide the hare' }); await app.see('hidden, it is in the menu bar', l => l.pose === 'gone' && l.tray); assert.deepEqual((await app.next(m => 'settings' in m && !(m.settings as { shown: boolean }).shown)).settings, { shown: false, keep: true, size: 3 });
   app.say({ set: { shown: true } }); await app.see('shown again from Settings', l => l.pose === 'asleep' && !l.tray && l.visible);
+  // Another size from Settings: it stands on the same spot, its box above its ears; one it does not have changes nothing.
+  const usual = await app.look(), foot = (l: Look) => [l.hare[0] + l.hare[2] / 2, l.hare[1]]; app.say({ point: true });
+  for (const [size, width, ears] of [[5, 222, 144], [1, 108, 70], [3, 156, 101]]) {
+    app.say({ set: { size } }); const l = await app.see(`size ${size}`, l => l.hare[2] === width && has(l, 'Start') && l.boxFrame[1] === l.hare[1] + ears + 6); assert.deepEqual(foot(l), foot(usual));
+    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).size, size); assert.equal(((await app.next(m => (m.settings as { size?: number })?.size === size)).settings as { size: number }).size, size);
+  }
+  app.say({ point: false }); app.say({ set: { size: 9 } }); assert.deepEqual((await app.see('a size it does not have', l => l.pose === 'asleep' && !l.box.length)).hare, usual.hare); assert.equal(JSON.parse(readFileSync(settings, 'utf8')).size, 3);
+  // Small, at the side of the screen, then big: it stands further in, and is dragged from there.
+  app.say({ set: { size: 1 } }); app.say({ drag: 5000 }); app.say({ set: { size: 5 } }); const side = await app.see('big at the side', l => l.hare[2] === 222); app.say({ drag: -100 }); const inward = await app.look(); assert.equal(foot(inward)[0], foot(side)[0] - 100); ok('dragged from where it stands');
+  app.say({ set: { size: 3 } }); app.say({ drag: -320 });
   // A wish said while HearAlong is closing: it is opened again, and hears the wish then.
   app.say({ point: true }); await app.see('pointed at', l => has(l, 'Start')); await wait(520); app.say({ press: 'Start' }); app.say({ point: false }); await app.next(m => m.do === 'start'); app.close();
   await wait(1100); assert.ok(existsSync(launched)); rmSync(launched); app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'start' }); ok('a wish is not lost when HearAlong was just closing');
@@ -118,8 +128,8 @@ try {
   app.close(); await wait(200); rmSync(launched, { force: true }); app = await App.open(); app.say({ state: { mode: 'ready', meeting: 'm2' } }); app.say({ later: 0.3, click: true }); app.close(); await wait(900); assert.ok(existsSync(launched));
   app = await App.open(); assert.deepEqual(app.greeting.wants, { do: 'open', what: 'notes', meeting: 'm2' }); app.close(); await wait(300); app = await App.open(); assert.equal(app.greeting.wants, null);
   await app.see('HearAlong left without a word: what to do', l => has(l, 'Open HearAlong to go on', 'Open')); app.say({ press: 'Open' }); assert.deepEqual(await app.next(m => m.do === 'open'), { do: 'open', what: 'window', meeting: 'm2' }); ok('and it still knows which meeting'); app.say({ heard: true });
-  hare.kill('SIGTERM'); await gone(hare); writeFileSync(settings, JSON.stringify({ shown: true, keep: false, right: 80, online: false }));
-  hare = start(); app = await App.open(); await app.see('not to stay: no sleeping hare', l => l.pose === 'gone'); app.say({ state: rec }); await app.see('but there while recording', l => l.pose === 'quiet' && l.visible); app.close(); assert.equal(await gone(hare), true); ok('and gone with HearAlong');
+  hare.kill('SIGTERM'); await gone(hare); writeFileSync(settings, JSON.stringify({ shown: true, keep: false, size: 9, right: 80, online: false }));
+  hare = start(); app = await App.open(); assert.equal((app.greeting.settings as Message).size, 5); await app.see('not to stay: no sleeping hare', l => l.pose === 'gone'); app.say({ state: rec }); await app.see('but there while recording', l => l.pose === 'quiet' && l.visible); app.close(); assert.equal(await gone(hare), true); ok('and gone with HearAlong');
   writeFileSync(settings, '{}'); hare = start(); app = await App.open(); app.say({ quit: true }); assert.equal(await gone(hare), true); ok('Quit HearAlong takes the hare along');
   console.log(`hare: ALL OK (${passed})`);
 } catch (error) { console.log(`hare: STOP ${(error as Error).stack}`); process.exitCode = 1; }

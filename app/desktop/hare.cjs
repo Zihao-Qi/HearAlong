@@ -76,6 +76,8 @@ function abovePlace(place, main, size) {
   const x = Math.round(Math.max(s.x + 12, Math.min(s.x + s.width - 12 - size.width, place.middle - size.width / 2)));
   return { x, y: Math.round(main.height - (s.y + place.above) - size.height) };
 }
+/** Whether a window is where it was put, though perhaps at another size: pulling an edge leaves the opposite one in place. */
+const notMoved = (was, now) => (was.x === now.x || was.x + was.width === now.x + now.width) && (was.y === now.y || was.y + was.height === now.y + now.height);
 
 const SOURCES = ['HareDrawing.swift', 'HareView.swift', 'HareBox.swift', 'HareLink.swift', 'hare-main.swift'];
 const SWIFT = ['-parse-as-library', '-O', '-target', 'arm64-apple-macosx26.0'];
@@ -135,4 +137,4 @@ class HareLine {
   }
   close() { this.onClose = () => {}; this.closed = true; this.socket.destroy(); }
 }
-module.exports = { hareState, sameState, pollDelay, windowDone, opensWindow, callNow, abovePlace, hareBinary, spawnHare, HareLine, IDLE, HARE_SOURCES: SOURCES, HARE_SWIFT: SWIFT };
+module.exports = { hareState, sameState, pollDelay, windowDone, opensWindow, callNow, abovePlace, notMoved, hareBinary, spawnHare, HareLine, IDLE, HARE_SOURCES: SOURCES, HARE_SWIFT: SWIFT };

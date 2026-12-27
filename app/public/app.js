@@ -2292,17 +2292,25 @@ $('mini-by-itself').onchange = guarded(async () => {
   finally { mini.saves++; $('mini-by-itself').checked = mini.byItself; }
 });
 /** The desktop hare's own switches, in the installed app: the hare keeps them itself, as it also runs while HearAlong is closed. */
+let hareAsked = 0;
 async function refreshHare(change) {
-  const hare = await window.hearalong?.hare?.(change);
-  if (!hare) return;
+  const turn = ++hareAsked, hare = await window.hearalong?.hare?.(change);
+  if (!hare || turn !== hareAsked) return; // a later question brings the newer answer
   if ($('hare-shown').closest('label').hidden) {
     for (const id of ['hare-shown', 'hare-keep']) $(id).closest('label').hidden = false;
+    $('hare-size-row').hidden = false;
     $('mini-heading').textContent = $('settings').querySelector('.settings-nav button[data-section="mini"]').textContent = 'Desktop hare';
     $('mini-by-itself-text').replaceChildren('Open the transcript by itself when I leave the app', el('span', 'During a recording. Otherwise, click the hare.', 'muted block'));
   }
-  $('hare-shown').checked = hare.shown; $('hare-keep').checked = hare.keep;
+  const about = choice => !change || choice in change; // an answer about one choice may still say the others as they were before
+  if (about('shown')) $('hare-shown').checked = hare.shown;
+  if (about('keep')) $('hare-keep').checked = hare.keep;
+  if (about('size')) $('hare-size').value = hare.size;
+  $('hare-size').disabled = !$('hare-shown').checked;
 }
 $('hare-shown').onchange = guarded(() => refreshHare({ shown: $('hare-shown').checked }));
+// Seen on the desktop as it moves. Not `guarded`, which would leave out what comes while the last step is on its way.
+$('hare-size').oninput = () => { refreshHare({ size: Number($('hare-size').value) }).catch(error => log(error.message, true)); };
 $('hare-keep').onchange = guarded(() => refreshHare({ keep: $('hare-keep').checked }));
 $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }

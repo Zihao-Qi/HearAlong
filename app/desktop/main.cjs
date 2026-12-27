@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { locations } = require('./locations.cjs');
 const { captureBinary, startCapture } = require('./capture.cjs');
 const { backgroundLabel, backgroundVisible, backgroundQuitText, miniVisible, serverExit, permissionAllowed, navigation } = require('./policy.cjs');
-const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, hareBinary, spawnHare, HareLine, IDLE } = require('./hare.cjs');
+const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, notMoved, hareBinary, spawnHare, HareLine, IDLE } = require('./hare.cjs');
 const { logger, logTail, availablePort, quitOtherCopy, startServer, ServerSession } = require('./server.cjs');
 
 let config;
@@ -28,7 +28,7 @@ function launch() {
   let quitting = false, finished = false, askingQuit = false, failing = false, loaded = false, wasFrontmost = true;
   let focusCount = 0, startupBusy = false, startupError = null;
   // The desktop hare: the line to it, what it shows, and what it asked for. `hidden`: the main window exists only for the hare's wish.
-  let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', lastCall = null;
+  let hare = null, hareChoices = null, hareStarting = false, hareLost = 0, shown = IDLE, waiting = null, place = null, placed = '', stood = null, lastCall = null;
   let bringing = null, stopAsked = 0, stopFor = null, listRun = 0, wantedCall = null;
   let hidden = false, pageReady = null, asking = 0, listing = 0, quickUntil = 0, miniAsked = false, miniTold = false;
   let started; const startAgain = () => { started = {}; started.promise = new Promise((resolve, reject) => { started.resolve = resolve; started.reject = reject; }); started.promise.catch(() => {}); };
@@ -118,6 +118,7 @@ function launch() {
     mini.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     secure(mini);
     mini.on('close', event => { if (!quitting) { event.preventDefault(); miniAsked = false; mini.hide(); void sendMini('closed'); tellMini(); } });
+    mini.on('resize', () => { if (stood && notMoved(stood, mini.getBounds())) stood = mini.getBounds(); }); // pulled edge by edge, it still stands where it was put
     mini.webContents.on('did-fail-load', (_event, code) => {
       if (code !== -3 && !quitting) setTimeout(() => { if (!quitting && mini && !mini.isDestroyed()) void mini.loadURL(config.origin + '/mini.html'); }, 2000);
     });
@@ -152,7 +153,7 @@ function launch() {
   /** The mini view stands above the hare, unless the user has moved it since the hare was last moved. */
   function placeMini(window) {
     if (!hare || !hareChoices?.shown || placed === JSON.stringify(place)) return;
-    const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); }
+    const at = abovePlace(place, screen.getPrimaryDisplay().bounds, window.getBounds()); if (at) { window.setPosition(at.x, at.y); placed = JSON.stringify(place); stood = window.getBounds(); }
   }
   const show = next => { if (next.mode === 'stopping' && shown.mode !== 'stopping') stopAsked = Date.now(); if (!sameState(shown, next)) hare?.send({ state: next }); shown = next; };
   /** Everything the shell shows comes from this one reply; about one meeting's notes too while the hare follows them. */
@@ -329,7 +330,11 @@ function launch() {
     for (const until = Date.now() + 5000; !quitting && Date.now() < until; await delay(150)) { try { await api.request('/api/helper/status'); return; } catch { /* Closing. */ } }
   }
   async function hearHare(message) {
-    if (message.place) place = message.place;
+    if (message.place) {
+      const before = JSON.stringify(place), size = message.place.above !== place?.above; place = message.place;
+      // A hare of another size: an open transcript stays above its ears. One the user has moved is left there, now and when it opens again.
+      if (size && mini && stood) { if (!notMoved(stood, mini.getBounds())) { if (placed === before) placed = JSON.stringify(place); } else if (mini.isVisible()) placeMini(mini); }
+    }
     if (message.settings) hareChoices = message.settings;
     if (quitting && message.do === 'quit') void hare?.quit();
     if (quitting || typeof message.do !== 'string' || !Object.hasOwn(wishes, message.do)) return; // a wish said now is said again to the next HearAlong
@@ -438,12 +443,13 @@ function launch() {
     // Stop in the mini view brings HearAlong forward, unless it records in a window that is not shown: then the hare says "Saved".
     ipcMain.on('hearalong:activate', (event, why) => { if (trusted(event) && !(why === 'stop' && hidden && hare)) open(); });
     ipcMain.on('hearalong:recording-starts', event => { if (trusted(event)) { quickUntil = Date.now() + 10000; void poll(); } });
-    // The hare's two choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
+    // The hare's choices for Settings; it keeps them itself, as it also runs alone. Null: there is no hare here.
     ipcMain.handle('hearalong:hare', (event, change) => {
       if (!trusted(event)) throw new Error('Not allowed');
       const set = Object.fromEntries(['shown', 'keep'].filter(key => typeof change?.[key] === 'boolean').map(key => [key, change[key]]));
+      if (Number.isInteger(change?.size) && change.size >= 1 && change.size <= 5) set.size = change.size;
       if (hare && Object.keys(set).length) { hare.send({ set }); hareChoices = { ...hareChoices, ...set }; }
-      return hare ? { shown: hareChoices?.shown !== false, keep: hareChoices?.keep !== false } : null;
+      return hare ? { shown: hareChoices?.shown !== false, keep: hareChoices?.keep !== false, size: hareChoices?.size ?? 3 } : null;
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'HearAlong', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },

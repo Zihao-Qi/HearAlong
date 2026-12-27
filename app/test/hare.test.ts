@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hareRecording, TALKING_MS } from '../src/hare-facts.ts';
 const require = createRequire(import.meta.url);
-const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, HareLine, IDLE } = require('../desktop/hare.cjs');
+const { hareState, sameState, pollDelay, windowDone, callNow, opensWindow, abovePlace, notMoved, HareLine, IDLE } = require('../desktop/hare.cjs');
 
 const source = (name: string, over = {}) => ({ source: `${name}:1`, quiet: false, late: false, soundAt: null as number | null, ...over });
 const nothing = { recording: null, writing: null, canWriteNotes: true, meeting: null, session: null, meetingId: null, work: { working: false, pageOpen: true, kind: null } };
@@ -77,6 +77,11 @@ test('only what changes is said, and nothing is asked often without a reason', (
   assert.deepEqual(['preparing', 'rec', 'stopping', 'stopped', 'notes', 'idle', 'ready'].map(mode => windowDone({ mode })), [false, false, false, false, true, true, true]);
   assert.equal(windowDone({ mode: 'problem', brief: true }), false); assert.equal(windowDone({ mode: 'problem' }), true);
   assert.equal(opensWindow({ do: 'open' }), true); assert.equal(opensWindow({ do: 'start' }), false); assert.equal(opensWindow(undefined), false);
+});
+test('a mini view pulled to another size is still where it was put; a moved one is not', () => {
+  const was = { x: 500, y: 300, width: 360, height: 268 };
+  for (const now of [{}, { y: 260, height: 308 }, { height: 248 }, { x: 460, width: 400 }, { width: 300 }, { x: 460, y: 260, width: 400, height: 308 }]) assert.equal(notMoved(was, { ...was, ...now }), true, JSON.stringify(now));
+  for (const now of [{ x: 480 }, { y: 280 }, { x: 10, y: 20 }]) assert.equal(notMoved(was, { ...was, ...now }), false, JSON.stringify(now));
 });
 test('the mini view opens above the hare, on its screen, inside its edges', () => {
   const main = { height: 956 }, screen = { x: 0, y: 0, width: 1470, height: 956 }, size = { width: 360, height: 268 };
