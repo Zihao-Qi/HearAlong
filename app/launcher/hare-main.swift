@@ -358,7 +358,7 @@ final class Hare: NSObject, NSApplicationDelegate {
     }
     private func look() -> [String: Any] {
         let words = boxPanel.isVisible ? box.subviews.compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue } : []
-        return ["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "tray": tray != nil, "connected": link.connected, "screens": NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }]]
+        return ["look": ["pose": pose, "box": words, "hare": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height], "boxFrame": [boxPanel.frame.minX, boxPanel.frame.minY, boxPanel.frame.width, boxPanel.frame.height], "visible": panel.isVisible, "fading": drawing.fading, "tray": tray != nil, "connected": link.connected, "screens": NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }]]
     }
 }
 private final class HareMenuItem: NSMenuItem { var act: () -> Void = {}; @objc func run() { act() } }

@@ -17,12 +17,14 @@ final class HareView: NSView {
     private final class Drawn: CALayer {
         var paint: (CGContext) -> Void = { _ in }
         override func draw(in c: CGContext) { HareView.place(c); paint(c) }
+        /** A new picture replaces the old one at once: left alone, the system fades each into the next for a quarter of a second, and a moving ear leaves a ghost. */
+        override func action(forKey event: String) -> CAAction? { nil }
     }
     private let whole = CALayer(), head = Drawn(), look = CALayer(), eyes = Drawn(), holder = CALayer(), pencil = Drawn(), page = Drawn()
 
     private(set) var pose = "gone"
     private var now = HarePose.all["gone"]!.n, sway: CGFloat = 0, pull: CGFloat = 0
-    private struct Move { let from: [CGFloat], goal: [CGFloat], start: CFTimeInterval, time: Double, pencilUp: Bool, pageUp: Bool }
+    private struct Move { let from: [CGFloat], goal: [CGFloat], time: Double, pencilUp: Bool, pageUp: Bool; var start: CFTimeInterval? }
     private var move: Move?, link: CADisplayLink?
     private var writing = false, lineTimer: Timer?, blinkTimer: Timer?, lineEnded = -Double.infinity
     private var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -56,25 +58,26 @@ final class HareView: NSView {
         guard name != pose, let goal = HarePose.all[name]?.n else { return }
         pose = name; eyes.removeAnimation(forKey: "blink")
         if calm || window == nil { now = goal; move = nil; show(); plan(); return }
-        move = Move(from: now, goal: goal, start: CACurrentMediaTime(), time: time, pencilUp: goal[9] < now[9] - 200, pageUp: goal[11] < now[11])
+        move = Move(from: now, goal: goal, time: time, pencilUp: goal[9] < now[9] - 200, pageUp: goal[11] < now[11])
         run(); plan()
     }
     /** Dragged along the edge: the ears stay behind a little. */
     func drag(_ speed: CGFloat) { if calm { return }; pull = max(-26, min(26, speed)); run() }
 
-    private func run() { if link == nil { link = displayLink(target: self, selector: #selector(tick)); link!.add(to: .main, forMode: .common) } }
-    @objc private func tick() {
-        let t = CACurrentMediaTime(); var busy = false
+    private func run() { if link == nil { link = displayLink(target: self, selector: #selector(tick(_:))); link!.add(to: .main, forMode: .common) } }
+    /** Each picture is drawn for the moment it is shown, not for the moment this runs, so the steps are even. */
+    @objc private func tick(_ link: CADisplayLink) {
+        let t = link.targetTimestamp; var busy = false
         if let m = move {
-            var moving = false
+            let start = m.start ?? link.timestamp; move!.start = start; var moving = false
             now = m.goal.indices.map { i in
-                let (wait, long, bounce) = Self.plan(i, m), q = min(1, max(0, (t - m.start - wait) / long)); if q < 1 { moving = true }
+                let (wait, long, bounce) = Self.plan(i, m), q = min(1, max(0, (t - start - wait) / long)); if q < 1 { moving = true }
                 return m.from[i] + (m.goal[i] - m.from[i]) * CGFloat(1 + (bounce + 1) * pow(q - 1, 3) + bounce * pow(q - 1, 2))
             }
             if moving { busy = true } else { now = m.goal; move = nil }
         }
         if sway != 0 || pull != 0 { sway += (pull - sway) * 0.22; pull *= 0.86; if abs(sway) < 0.3 && abs(pull) < 0.3 { sway = 0; pull = 0 } else { busy = true } }
-        show(); if !busy { link?.invalidate(); link = nil }
+        show(); if !busy { link.invalidate(); self.link = nil }
     }
     /** Wait, length and bounce of each number's move: the second ear follows the first, as real ears do. */
     private static func plan(_ i: Int, _ m: Move) -> (Double, Double, Double) {
@@ -111,6 +114,9 @@ final class HareView: NSView {
         let p = point(px, py)
         var t = CATransform3DMakeTranslation(x * scale + p.x, -y * scale + p.y, 0); t = CATransform3DRotate(t, -degrees * .pi / 180, 0, 0, 1); return CATransform3DTranslate(t, -p.x, -p.y, 0)
     }
+
+    /** Tests only: a picture is fading into the next one. */
+    var fading: Bool { [head, eyes, pencil, page].contains { $0.animation(forKey: "contents") != nil } }
 
     // MARK: the pencil's lines, and blinking
     /** One calm line, then a long rest; and now and then a blink. Both only while someone can see them. */
