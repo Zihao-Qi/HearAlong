@@ -309,6 +309,18 @@ body.layout-compact #notes-progress { margin: 14px 12px 12px; }
 @keyframes flash { from { background: var(--mark); } }
 .flash { animation: flash 2.4s ease-out; }
 .cited { background: var(--mark); border-radius: 3px; }
+/* A word that was searched for, in the transcript (meeting-search.js), and the bar that steps through its lines. */
+::highlight(found) { background-color: var(--mark, #FFF3C4); }
+.found-bar { flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; box-sizing: border-box; padding: 0 20px 0 38px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.found-bar[hidden] { display: none; }
+.found-bar p { flex: 1; min-width: 0; display: flex; margin: 0; white-space: nowrap; }
+.found-bar strong { overflow: hidden; text-overflow: ellipsis; }
+.found-bar p span { flex: none; margin-left: 8px; color: var(--muted); }
+.found-step { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+.found-step[hidden] { display: none; }
+.found-step:hover { background: var(--ground); }
+.found-step:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+body.layout-compact .found-bar { padding: 0 6px 0 16px; }
 .notes-empty { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
 .ranges { padding: 8px 12px; }
 .board-empty { margin: 8px 20px; padding: 18px; border-radius: 12px; background: var(--panel); border: 1px dashed var(--line-strong); line-height: 1.5; }
@@ -487,10 +499,38 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: min(380px, calc(100vw - 24px)); padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: 0 10px 28px rgba(24,33,47,.18); display: flex; flex-direction: column; gap: 2px; }
 .menu[hidden] { display: none; }
 #meeting-menu { max-height: calc(100dvh - max(100%, var(--topbar-button-height)) - var(--topbar-pad-y) - 6px - 12px); overflow-y: auto; }
-#meeting-menu > * { flex-shrink: 0; }
-#meeting-menu > .menu-list { flex-shrink: 1; min-height: 0; }
+/* Its items lie in #meeting-actions, which the search results take the place of; laid out as if they were the menu's own. */
+.menu-rest:not([hidden]) { display: contents; }
+#meeting-menu > *, .menu-rest > * { flex-shrink: 0; }
+.menu-rest > .menu-list { flex-shrink: 1; min-height: 0; }
 /* Keep three rows before falling back to scrolling the whole menu in short windows. */
-#meeting-menu > .menu-list:has(> :nth-child(3)) { min-height: 148px; }
+#meeting-menu .menu-rest > .menu-list:has(> :nth-child(3)) { min-height: 148px; }
+/* Search all meetings: the field stays at the top while the results scroll under it. */
+#meeting-menu { padding-top: 0; scroll-padding: 66px 0 8px; }
+.find-stay { position: sticky; top: 0; z-index: 1; margin: 0 -8px; padding: 8px 8px 6px; background: var(--panel); }
+.find-field { position: relative; }
+.find-field input { box-sizing: border-box; width: 100%; height: 44px; margin: 0; padding: 0 46px 0 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); font: 15px var(--sans); }
+.find-field input::placeholder { color: var(--muted); opacity: 1; }
+.find-field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.find-glass { position: absolute; left: 13px; top: 14px; color: var(--muted); pointer-events: none; }
+.find-clear { position: absolute; right: 0; top: 0; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.find-clear[hidden] { display: none; }
+.find-clear:hover { color: var(--ink); }
+.find-hint { margin: 0; padding: 6px 10px 8px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.find-hint strong { display: block; color: var(--ink); font-weight: 600; }
+.find-list { display: flex; flex-direction: column; gap: 2px; }
+.find-list[hidden] { display: none; }
+.menu-item.find-row { flex-shrink: 0; align-items: stretch; gap: 3px; min-height: 52px; padding: 9px 10px; }
+.menu-item.find-row.on { background: var(--accent-tint); }
+/* Past meetings while recording: still easy to read, with their names grey as they do not open. */
+.menu-item.find-row[aria-disabled="true"] { opacity: 1; }
+.menu-item.find-row[aria-disabled="true"].on { background: var(--accent-tint); }
+.menu-item.find-row[aria-disabled="true"] .find-name { color: var(--muted); }
+.find-top { display: flex; align-items: baseline; gap: 12px; }
+.find-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.find-top .when { flex: none; font-size: 13px; }
+.find-line { color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.find-hit { border-radius: 3px; background: var(--mark); color: var(--ink); }
 #meeting-menu .menu-list > .menu-item { flex-shrink: 0; }
 .menu-item { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 44px; padding: 6px 10px; border: none; border-radius: 8px; background: transparent; font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
 .menu-item.strong { font-weight: 600; color: var(--accent-ink); }

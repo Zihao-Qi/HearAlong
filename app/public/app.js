@@ -4,6 +4,7 @@ import { choosePlansApi, createPlansView, progressCard } from '/plans.js';
 import { createTranscriptView } from '/transcript-view.js';
 import { createListenPlayer } from '/listen.js';
 import { createSegmentsPoll } from '/segments-poll.js';
+import { createMeetingSearch } from '/meeting-search.js';
 import { CaptureSuspension } from '/capture-clock.js';
 import { uploadWithRetry } from '/upload-retry.js';
 import { createRecordingEnds } from '/recording-end.js';
@@ -44,6 +45,14 @@ const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => 
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
   request: api, hear: ms => view.hear(ms) });
+const meetingSearch = createMeetingSearch({ request: api, current: () => meetingId, locked: switchLocked, when: meetingWhen,
+  open(meeting) { closeMeetingMenu(true); selectMeeting(meeting.id); void refreshStatus(); },
+  show(owner, ids, first) {
+    $('notes-body').querySelectorAll('.note-sentence.lit').forEach(n => n.classList.remove('lit'));
+    void scrollToSegment(owner, ids[0], ids, { found: true, atOnce: first });
+  },
+  unmark: unmarkLines,
+  transcript: () => lastSnapshot && { owner: lastSnapshot.meetingId, lines: lastSnapshot.segments } });
 // The mini view (M7): the helper's native floating window, or without the helper Chrome's Picture-in-Picture window; see openMini.
 const mini = { win: null, revealed: 0, byItself: false, saves: 0 }; // byItself: the user's setting, open it when they leave the app; saves: changes saved here
 const miniSupported = () => 'documentPictureInPicture' in window;
@@ -348,6 +357,7 @@ async function refreshSegments() {
     if (typeof snapshot.mini?.opensItself === 'boolean' && !$('mini-by-itself').dataset.running && mini.saves === savesBefore) $('mini-by-itself').checked = mini.byItself = snapshot.mini.opensItself;
     if (snapshot.shuttingDown) quitting();
     renderTranscript(snapshot.segments, snapshot);
+    meetingSearch.drawn(requested, snapshot.segments);
     renderLive(snapshot);
     // A Stop asked from the mini view, also here in case this page's uploads are stuck (normally it comes with a frame's reply).
     if (capture && !capture.stopping && snapshot.stopSources?.some(id => sourceIds().includes(id))) void stopCapture();
@@ -555,6 +565,7 @@ function selectMeeting(id) {
   store.set('meeting-id', id ?? '');
   view.reset();
   citedLines = new Set();
+  meetingSearch.moved(id);
   lastSnapshot = undefined;
   segmentsPoll.reset();
   updateTranscriptDownloads(sampleShown() ? null : id);
@@ -676,6 +687,7 @@ function controls() {
   $('see-sample').disabled = $('remove-sample').disabled = emptySampleButton.disabled = locked;
   $('see-sample').title = capture ? 'Available after you stop recording' : '';
   for (const item of $('meeting-list').querySelectorAll('button')) item.disabled = locked && item.getAttribute('aria-checked') !== 'true';
+  meetingSearch.lock();
   for (const link of document.querySelectorAll('button.plan-sources[data-meeting]')) link.disabled = locked;
   $('replay').disabled = recording || busy || requestingMic || !status?.config.available;
   if (typeof syncTopbarMore === 'function') syncTopbarMore(activeBefore);
@@ -988,11 +1000,16 @@ window.addEventListener('resize', () => {
   layoutFrame = requestAnimationFrame(() => { closeSelectionMenu(); if (startupDone) applyLayout(); else applyInitialLayoutClasses(); });
 });
 
+function unmarkLines() {
+  $('transcript').querySelectorAll('.cited').forEach(old => old.classList.remove('cited'));
+  citedLines = new Set();
+}
 let citationSequence = 0;
 /** Resolve first, then use the ordinary span scroll/flash/highlight path. A later click or meeting switch wins. */
-async function scrollToSegment(owner, segmentId, citedIds = [segmentId]) {
+async function scrollToSegment(owner, segmentId, citedIds = [segmentId], { found = false, atOnce = false } = {}) {
   const sequence = ++citationSequence, generation = selectionGeneration;
   if (owner !== meetingId) return;
+  if (!found) meetingSearch.end(); // following a note or a card is something else than the search
   let node = $('transcript').querySelector(`span[data-id="${CSS.escape(segmentId)}"]`);
   if (!node) {
     let location;
@@ -1006,9 +1023,9 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId]) {
   const switched = layoutView.compact && layoutView.tab !== 'live';
   if (switched) showCompactTab('live', true);
   view.following = false;
-  node.scrollIntoView({ block: 'center', behavior: switched ? 'auto' : 'smooth' });
+  node.scrollIntoView({ block: 'center', behavior: switched || atOnce ? 'auto' : 'smooth' });
   view.jumped();
-  $('transcript').querySelectorAll('.cited').forEach(old => old.classList.remove('cited'));
+  unmarkLines();
   citedLines = new Set([node.dataset.id, ...citedIds]);
   node.classList.remove('flash');
   void node.offsetWidth;
@@ -2333,7 +2350,8 @@ void loadSettings();
 
 // ---------- Meetings, replay, materials, glossary ----------
 
-// The meeting menu: switch, new, rename, replay. A WAI-ARIA menu button: arrows move, Home/End jump, Escape or Tab closes.
+// The meeting menu: search, switch, new, rename, replay. Opens in its search field; arrows move from there through the items,
+// Home/End jump, Escape or Tab closes.
 function meetingWhen(m) {
   if (m.sample) return 'sample';
   const day = new Date(m.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -2369,13 +2387,13 @@ function openMeetingMenu(focusLast = false) {
   $('meeting-menu').hidden = false;
   $('meeting-button').setAttribute('aria-expanded', 'true');
   for (const n of $('meeting-menu').querySelectorAll('[role^="menuitem"]')) n.tabIndex = -1;
-  const items = menuItems();
-  (focusLast ? items.at(-1) : items[0])?.focus();
+  if (focusLast && !$('meeting-actions').hidden) menuItems().at(-1)?.focus(); else meetingSearch.menuOpened();
 }
 function closeMeetingMenu(returnFocus = false) {
   if ($('meeting-menu').hidden) return;
   projectView.menuProject = undefined; // the next opening shows the current meeting's project again
   $('meeting-menu').hidden = true;
+  meetingSearch.menuClosed();
   $('meeting-button').setAttribute('aria-expanded', 'false');
   if (returnFocus) $('meeting-button').focus();
 }
@@ -2386,12 +2404,13 @@ $('meeting-button').addEventListener('keydown', event => {
   if (event.key === 'ArrowUp') { event.preventDefault(); openMeetingMenu(true); }
 });
 $('meeting-menu').addEventListener('keydown', event => {
-  const items = menuItems();
+  if (meetingSearch.key(event)) return;
+  const items = [$('meeting-search'), ...menuItems()];
   const at = items.indexOf(document.activeElement);
   const go = i => { event.preventDefault(); items[(i + items.length) % items.length]?.focus(); };
   if (event.key === 'ArrowDown') go(at + 1);
   else if (event.key === 'ArrowUp') go(at - 1);
-  else if (event.key === 'Home') go(0);
+  else if (event.key === 'Home') go(1);
   else if (event.key === 'End') go(items.length - 1);
   else if (event.key === 'Escape') { event.preventDefault(); closeMeetingMenu(true); }
   else if (event.key === 'Tab') closeMeetingMenu();

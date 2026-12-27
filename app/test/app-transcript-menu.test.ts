@@ -17,6 +17,7 @@ function fixture() {
     $(id).querySelectorAll = selector => query(selector === '[role^="menuitem"]' ? '[role="menuitem"]' : selector);
     for (const match of body.matchAll(/<(button|a)[^>]*id="([^"]+)"[^>]*>/g)) {
       const node = $(match[2]); node.tagName = match[1].toUpperCase(); node.hidden = /\bhidden\b/.test(match[0]);
+      if (!/role="menuitem"/.test(match[0])) continue; // the search field's Clear button
       node.setAttribute('role', 'menuitem'); $(id).append(node);
     }
     $(id).hidden = true;
@@ -26,7 +27,9 @@ function fixture() {
   const keys = app.slice(app.indexOf('function bindMenuKeys('), app.indexOf('let notesMenuOpener'));
   const settings = app.slice(app.indexOf('// ---------- Transcript downloads ----------'), app.indexOf('// ---------- End transcript downloads ----------'));
   const meeting = app.slice(app.indexOf('function menuItems()'), app.indexOf('// Rename in place:'));
-  const context = { $, document: doc, projectView: {}, closePanel() {} };
+  // The search in the menu has its own check (meeting-search-check.ts); here only its field, where the menu opens.
+  const meetingSearch = { key: () => false, menuOpened: () => $('meeting-search').focus(), menuClosed() {} };
+  const context = { $, document: doc, projectView: {}, closePanel() {}, meetingSearch };
   runInNewContext(source + keys + settings + meeting, context);
   return { $, doc, update: (id: string | null) => runInNewContext('updateTranscriptDownloads(id)', { ...context, id }),
     open: () => runInNewContext('openMeetingMenu()', context) };
@@ -42,11 +45,13 @@ test('meeting transcript downloads have current hrefs, exact order, download sem
     assert.equal(f.$(id).hidden, false);
   });
   f.open();
-  assert.equal(f.doc.activeElement, f.$('new-meeting'));
+  assert.equal(f.doc.activeElement, f.$('meeting-search'));
   const key = (key: string) => f.$('meeting-menu').listeners.keydown(event(key));
-  for (const id of ['rename-meeting', 'open-replay', ...ids]) { key('ArrowDown'); assert.equal(f.doc.activeElement, f.$(id)); }
+  for (const id of ['new-meeting', 'rename-meeting', 'open-replay', ...ids]) { key('ArrowDown'); assert.equal(f.doc.activeElement, f.$(id)); }
   key('Home'); assert.equal(f.doc.activeElement, f.$('new-meeting'));
   key('End'); assert.equal(f.doc.activeElement, f.$('delete-meeting'));
+  key('ArrowDown'); assert.equal(f.doc.activeElement, f.$('meeting-search'), 'past the last item: the field again');
+  key('ArrowUp'); assert.equal(f.doc.activeElement, f.$('delete-meeting'));
   f.update('renamed-meeting');
   assert.equal(f.$('meeting-export-plain').href, '/api/meetings/renamed-meeting/transcript.txt');
   f.update(null);
@@ -58,7 +63,7 @@ test('meeting transcript downloads have current hrefs, exact order, download sem
 test('Space activates the focused meeting-menu download link', () => {
   const f = fixture(); f.update('forest'); f.open();
   const key = (key: string) => f.$('meeting-menu').listeners.keydown(event(key));
-  for (let i = 0; i < 4; i++) key('ArrowDown');
+  for (let i = 0; i < 5; i++) key('ArrowDown');
   assert.equal(f.doc.activeElement, f.$('meeting-export-plain'));
   let clicks = 0;
   f.$('meeting-export-plain').onclick = () => { clicks++; };

@@ -63,7 +63,7 @@ try {
   }
   await page.locator('#meeting-button').focus();
   await page.keyboard.press('ArrowDown');
-  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown'); // from the search field
   assert.equal(await page.locator('#meeting-export-plain').evaluate(n => n === document.activeElement), true);
   const keyboardDownload = page.waitForEvent('download'); await page.keyboard.press('Enter');
   await verify(await keyboardDownload, 1, 'keyboard');
@@ -118,7 +118,7 @@ try {
   await checkCase('Space downloads plain text and closes the meeting menu', async () => {
     await page.locator('#meeting-button').focus(); await page.keyboard.press('ArrowDown');
     // Viewport stays at 390 px compact after the loop above, so #meeting-materials is visible before #open-replay.
-    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
     assert.equal(await page.locator('#meeting-export-plain').evaluate(n => n === document.activeElement), true);
     const download = page.waitForEvent('download', { timeout: 5000 });
     await page.keyboard.press('Space');
@@ -128,7 +128,7 @@ try {
   for (let i = 1; i < 15; i++) app.store.createMeeting(`Forest planning ${String(i).padStart(2, '0')}`);
   await page.reload();
   await page.getByText('Forest north recall is 0.81.', { exact: true }).waitFor();
-  for (const [width, height] of [[1280, 720], [1280, 600], [390, 640]]) {
+  for (const [width, height] of [[1280, 760], [1280, 600], [390, 640]]) {
     await checkCase(`15 meetings at ${width}×${height}: bounded menu and reachable final action`, async () => {
       await page.setViewportSize({ width, height });
       await page.locator('#meeting-button').click();
@@ -145,7 +145,7 @@ try {
       assert.ok(bounds.bottom <= height - 12, `${width}×${height}: bottom ${bounds.bottom} exceeds ${height - 12}`);
       assert.ok(bounds.top >= 0);
       assert.ok(bounds.listHeight >= bounds.threeRows, 'the list keeps room for at least three meetings');
-      if (height === 720) assert.equal(bounds.menuScrollHeight, bounds.menuHeight, 'only the meetings list scrolls when a short list fits');
+      if (height === 760) assert.equal(bounds.menuScrollHeight, bounds.menuHeight, 'only the meetings list scrolls when a short list fits');
       const lastMeeting = page.locator('#meeting-list [role="menuitemradio"]').last();
       await lastMeeting.scrollIntoViewIfNeeded();
       const lastVisible = await lastMeeting.evaluate(row => {

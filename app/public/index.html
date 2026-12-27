@@ -14,12 +14,21 @@
 <header class="topbar">
   <div class="topbar-left">
     <div class="meeting-wrap">
-      <button id="meeting-button" class="meeting-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="meeting-menu" title="Meetings · double-click to rename">
+      <button id="meeting-button" class="meeting-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="meeting-menu" title="Meetings · double-click to rename">
         <span class="meeting-names"><span id="meeting-project" class="meeting-project" hidden></span><span id="meeting-title">No meeting</span></span>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
       </button>
       <input id="meeting-name" class="meeting-name" maxlength="120" aria-label="Meeting name" hidden>
-      <div id="meeting-menu" class="menu meeting-menu" role="menu" aria-label="Meetings" hidden>
+      <div id="meeting-menu" class="menu meeting-menu" role="dialog" aria-label="Meetings" hidden>
+        <div class="find-stay"><div class="find-field">
+          <svg class="find-glass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5L21 21"></path></svg>
+          <input id="meeting-search" type="text" role="combobox" aria-label="Search all meetings" aria-autocomplete="list" aria-expanded="false" aria-controls="meeting-found" placeholder="Search all meetings" maxlength="200" autocomplete="off" autocorrect="off" spellcheck="false">
+          <button id="meeting-search-clear" class="find-clear" type="button" tabindex="-1" aria-label="Clear" title="Clear" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        </div></div>
+        <p id="meeting-search-count" class="visually-hidden" role="status"></p>
+        <p id="meeting-search-hint" class="find-hint" hidden></p>
+        <div id="meeting-found" class="find-list" role="listbox" aria-label="Meetings found" hidden></div>
+        <div id="meeting-actions" class="menu-rest" role="menu" aria-label="Meetings">
         <button id="new-meeting" role="menuitem" class="menu-item strong">New meeting</button>
         <button id="rename-meeting" role="menuitem" class="menu-item">Rename this meeting…</button>
         <button id="meeting-materials" role="menuitem" class="menu-item" hidden>Add materials…</button>
@@ -37,6 +46,7 @@
         <button id="move-meeting" role="menuitem" class="menu-item">Move this meeting to…</button>
         <button id="delete-meeting" role="menuitem" class="menu-item delete-item">Delete this meeting…<span id="delete-meeting-note" class="muted small" hidden>Available after you stop recording</span></button>
         <button id="remove-sample" role="menuitem" class="menu-item" hidden>Remove the sample<span class="muted small">Open it again from Settings › Setup</span></button>
+        </div>
       </div>
     </div>
     <span id="live-chip" class="chip" role="status" hidden></span>
@@ -109,6 +119,12 @@
 <main id="layout" class="layout">
   <section id="transcript-pane" class="transcript-pane" aria-label="Transcript">
     <h2 class="visually-hidden">Transcript</h2>
+    <div id="found-bar" class="found-bar" role="group" aria-label="Found in this meeting" hidden>
+      <p role="status"><strong id="found-word"></strong><span id="found-position"></span></p>
+      <button id="found-previous" class="found-step" type="button" aria-label="Previous line" title="Previous line"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"></path></svg></button>
+      <button id="found-next" class="found-step" type="button" aria-label="Next line" title="Next line"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+      <button id="found-close" class="found-step" type="button" aria-label="Close" title="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+    </div>
     <p id="audio-removed" class="muted small audio-removed" hidden></p>
     <button id="pinned-card" class="pinned-card" type="button" hidden></button>
     <div id="transcript" class="transcript" tabindex="0">

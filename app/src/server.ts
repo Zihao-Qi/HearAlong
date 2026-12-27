@@ -40,6 +40,8 @@ import { callFinalsFromMs, filterPreviewEchoes } from './preview-echo.ts';
 import { AppCaptureControl } from './app-capture.ts';
 import { SegmentsTag } from './segments-tag.ts';
 import { SAMPLE_ID, SampleMeeting } from './sample-meeting.ts';
+import { searchMeetings } from './meeting-search.ts';
+import { enough, wordsOf } from '../public/search.js';
 import { searchRoots } from './materials.ts';
 import { PdfText } from './pdf-text.ts';
 import { Projects, meetingScope, projectScope } from './projects.ts';
@@ -164,6 +166,7 @@ export async function startServer(options: {
       '/preview-composition.js': ['preview-composition.js', 'text/javascript'],
       '/transcript-view.js': ['transcript-view.js', 'text/javascript'],
       '/listen.js': ['listen.js', 'text/javascript'],
+      '/search.js': ['search.js', 'text/javascript'], '/meeting-search.js': ['meeting-search.js', 'text/javascript'],
       '/segments-poll.js': ['segments-poll.js', 'text/javascript'],
       '/sample.js': ['sample.js', 'text/javascript'],
       '/capture-clock.js': ['capture-clock.js', 'text/javascript'],
@@ -754,9 +757,10 @@ export async function startServer(options: {
       return capture.recordingNow(source => liveView.has(source));
     };
     /** Speaker-labelled visible lines in the transcript's order, as the snapshot gives them. */
+    const callSources = (meetingId: string) => capture.liveSources(meetingId).map(s => s.source).filter(isRemote);
     const labelledLines = (meetingId: string) => {
       const { speakers: { labelled, roleOf }, segments: visible, heldChunks } = appStore.displaySegments(meetingId,
-        capture.liveSources(meetingId).map(s => s.source).filter(isRemote), clock());
+        callSources(meetingId), clock());
       if (labelled) visible.sort(compareSegments);
       const speaker = (source: string, startMs: number, endMs: number) => { const role = roleOf(source, startMs, endMs); return role ? ROLE_LABEL[role] : null; };
       const paragraphBarriers = appStore.chunkParagraphBarriers(meetingId).map(({ startMs, speaker }) => ({ startMs, speaker }));
@@ -1166,6 +1170,12 @@ export async function startServer(options: {
             send(res, 200, { removed: true }); return;
           }
           throw new HttpError(405, 'Method not allowed.');
+        }
+        if (req.method === 'GET' && url.pathname === '/api/search') {
+          const query = (url.searchParams.get('q') ?? '').trim(), words = wordsOf(query);
+          if (!enough(words) || query.length > 200) throw new HttpError(400, 'Search needs 2–200 characters.');
+          const others = settings.sample ? [{ meeting: sample.meeting(), lines: sample.segments() }] : [];
+          send(res, 200, { meetings: await searchMeetings(appStore, words, { others, callSources, now: clock, stopped: () => res.destroyed }) }); return;
         }
         if (req.method === 'POST' && url.pathname === '/api/meetings') {
           const value = await json(req);

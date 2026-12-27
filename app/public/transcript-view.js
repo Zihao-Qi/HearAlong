@@ -99,6 +99,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
     box.style.paddingBottom = extra ? `${bottom + extra}px` : originalBottom;
     extraBottom = extra;
   };
+  let jumping = false; // the app's own scroll to a line is on its way: leaving the end is not being there
   let place = null, placeTimer, placeSize, saveDue = false; // the reader's line (see savePlace), the box size then, a save pending
   let snapshot, down = false, pointer = null, draftDrag = null, setTop = box.scrollTop, selectionAnchor = null;
   let draftNote = null, noteTimer, transcriptSelected = false, heardMs = null, userScrolledAt = 0;
@@ -109,7 +110,8 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
   };
   const selected = () => selectionRanges().length > 0;
   const blocked = () => down || selected();
-  const scrollTo = top => { box.scrollTop = top; setTop = box.scrollTop; };
+  // Where it already is, nothing is set: that would end a smooth scroll that is still on its way (to a cited line, while a poll redraws).
+  const scrollTo = top => { if (Math.abs(top - box.scrollTop) >= .5) box.scrollTop = top; setTop = box.scrollTop; };
   const visible = () => Boolean(box.offsetParent) && box.clientHeight > 0;
   const size = () => `${box.clientWidth}x${box.clientHeight}`;
   const atBottom = () => visible() && box.scrollHeight - box.clientHeight - box.scrollTop < 48;
@@ -126,7 +128,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
     clearTimeout(placeTimer); saveDue = true; placeTimer = setTimeout(savePlace, 120);
     if (!blocked()) {
       heightFloor = 0; reserveHeight(0); setTop = box.scrollTop;
-      view.following = atBottom();
+      view.following = !jumping && atBottom();
     }
     changed();
     return true;
@@ -421,6 +423,11 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
     if (oldHeight !== box.scrollHeight || rows.length) changed();
   }
   box.addEventListener('scroll', observeScroll);
+  box.addEventListener('scrollend', () => {
+    if (!jumping) return;
+    jumping = false;
+    if (!blocked()) view.following = atBottom();
+  });
   // Runs after layout and before paint, so a resize, divider drag or tab switch shows the same line with no jump. Our
   // scrollTo also records setTop, so the browser's later clamp-scroll event is not mistaken for the reader scrolling.
   // Only the box's own size counts: reserveHeight() changes its bottom padding (its content box) under a selection.
@@ -490,14 +497,14 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       view.following = atBottom(); savePlace(); changed();
     }
   };
-  view.follow = () => { if (blocked()) return; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); placeSize = size(); savePlace(); changed(); };
+  view.follow = () => { if (blocked()) return; jumping = false; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); placeSize = size(); savePlace(); changed(); };
   view.keepPlace = keepPlace;
   /** After the app scrolls the transcript itself (a citation's scrollIntoView): that spot is the reader's place now, even
    * if the transcript was just shown and its size change is observed next frame. A smooth scroll re-saves as it moves. */
   // Its scroll is ours (setTop), not the reader's, yet it still holds off playback's auto-scroll like a reader scroll.
-  view.jumped = () => { setTop = box.scrollTop; userScrolledAt = Date.now(); placeSize = size(); savePlace(); };
+  view.jumped = () => { jumping = true; setTop = box.scrollTop; userScrolledAt = Date.now(); placeSize = size(); savePlace(); };
   /** Before the transcript is hidden (another compact tab): save a reader scroll still waiting for its debounce. */
   view.settle = () => { if (saveDue) savePlace(); };
-  view.reset = () => { clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeSize = undefined; saveDue = false; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
+  view.reset = () => { jumping = false; clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeSize = undefined; saveDue = false; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
   return view;
 }
