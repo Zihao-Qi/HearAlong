@@ -5,7 +5,7 @@ import { installPinned, pinnedBytes, pinnedWhole, type PinnedModel } from './pin
 
 // Nemotron 3 Diarization by NVIDIA, Core ML conversion by FluidInference, OpenMDW 1.1. Run by native/voices.swift.
 const model: PinnedModel = {
-  name: 'speaker names', stage: '.voices-', folder: 'monolithic/v2/',
+  name: 'speaker names', stage: '.voices-', folder: 'monolithic/v2/', replace: true,
   base: 'https://huggingface.co/FluidInference/nemotron-3-diarization-coreml/resolve/25a90f97f254428d4b30374b76af9c74fdee8327/',
   files: [
     ['learnable_sil_emb.bin', 2048, 'd4417b3c0eabdf7c47032fac2b5b5a7ee83d819a6ddda8fd8eaf74e2b5cc4ac7'],

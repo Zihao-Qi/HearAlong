@@ -136,6 +136,10 @@ try {
       await page.evaluate(() => getSelection()!.removeAllRanges());
       await named(['Dana', 'Sam', 'Dana', 'Speaker C', 'Dana', 'Speaker D', 'Sam', 'Speaker D', 'Dana', 'Sam', 'Speaker C', 'Dana']);
       for (const text of ['Thank you, that helps.', 'I will ask the photographer now.']) assert.equal(await page.evaluate(t => document.getElementById('transcript')!.textContent!.split(t).length - 1, text), 1);
+      // The cursor elsewhere: Escape still closes the box; and one whose words are scrolled away closes by itself.
+      await page.locator('.nm', { hasText: 'Dana' }).first().click(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await page.keyboard.press('Escape'); assert.equal(await box.count(), 0);
+      await page.locator('#transcript').evaluate(t => { t.scrollTop = 0; }); await page.locator('.nm', { hasText: 'Dana' }).first().click(); assert.equal(await box.count(), 1);
+      await page.locator('#transcript').evaluate(t => { t.scrollTop = t.scrollHeight; }); await page.waitForFunction(() => !document.querySelector('.nm-pop'));
       // An open box holds the page still, and closing it shows what came meanwhile.
       await page.locator('.nm', { hasText: 'Speaker C' }).first().click(); await (await say([[1, 'The room is booked for the review.']], false))(); await page.waitForTimeout(2500);
       assert.equal(await page.evaluate(() => document.getElementById('transcript')!.textContent!.includes('The room is booked')), false);
@@ -165,6 +169,24 @@ try {
       assert.ok(await box.locator('[aria-checked="true"]').evaluate(n => { const a = n.getBoundingClientRect(), b = n.parentElement!.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }), 'who it is now is in sight');
       const bottom = page.locator('.nm-person').last(); await bottom.scrollIntoViewIfNeeded(); assert.equal(await bottom.textContent(), 'Maximiliana Vandenbergh-Oosterhout'); await inside();
       await page.locator('.nm-person').first().click(); await said('This part is now Speaker A’s');
+
+      // 9. One line, selected while its second voice is not known yet: it stays as it is, once, until it is let go.
+      const late = room('Late voices'), both: Turn[] = [[0, 'Shall we begin with the harbour today?'], [1, 'Yes, the harbour first and then the lights.']];
+      voiceNames.setRun(late.id, 'running'); await late.say([both[0]]); const more = await late.say(both, false);
+      await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: 'Late voices' }).click();
+      await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('then the lights'));
+      assert.deepEqual(await names(), [], 'one voice: no names yet');
+      await select('first and then'); more(); await page.waitForTimeout(2500);
+      const times = (text: string) => page.evaluate(t => document.getElementById('transcript')!.textContent!.split(t).length - 1, text);
+      assert.deepEqual([await times('the harbour first and then the lights.'), await page.evaluate(() => getSelection()!.toString())], [1, 'first and then']);
+      await page.evaluate(() => getSelection()!.removeAllRanges()); await named(['Speaker A', 'Speaker B']); assert.equal(await times('the harbour first and then the lights.'), 1);
+
+      // 10. A sample being played ends when a recording starts.
+      if (!compact) {
+        await page.locator('.nm').first().click(); await box.locator('.nm-play').click(); assert.equal(await box.locator('.nm-play').getAttribute('aria-label'), 'Stop');
+        await page.locator('#start').evaluate(b => (b as HTMLButtonElement).click()); await page.locator('#start-mic').evaluate(b => (b as HTMLButtonElement).click());
+        await page.waitForFunction(() => document.querySelector('.nm-play')?.getAttribute('aria-label') !== 'Stop');
+      }
       assert.deepEqual(errors, []);
     } catch (error) { await shot('failed').catch(() => {}); throw error; }
     finally { await context.close(); await app.close(); await rm(directory, { recursive: true, force: true }); }

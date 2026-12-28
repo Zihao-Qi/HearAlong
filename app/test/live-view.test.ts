@@ -17,10 +17,10 @@ test('in a room a line is cut where someone else takes over, and each new voice 
   const text = 'Shall we start? Yes, let us. Good.', line = (id: string, startMs: number, over: object = {}) => ({ id, startMs, endMs: startMs + 9000, revision: 0, text, ...over });
   const whole = line('a', 0);
   assert.deepEqual(partsOf(whole), [whole], 'nobody told apart: the line as it is');
-  const parts = partsOf(line('a', 0, { who: [[0, 'p1', 0], [16, 'p2', 4000], [29, 'p1', 8000]] }));
-  assert.deepEqual(parts.map((p: any) => [p.id, p.part, p.speaker, p.text, p.startMs, p.endMs]), [
-    ['a', 'a', 'p1', 'Shall we start?', 0, 4000], ['a', 'a@16', 'p2', 'Yes, let us.', 4000, 8000], ['a', 'a@29', 'p1', 'Good.', 8000, 9000]]);
-  const paragraphs = paragraphsOf([...parts, ...partsOf(line('b', 9000, { who: [[0, 'p1', 9000]] }))]);
+  const parts = partsOf(line('a', 0, { who: [[0, 'p1', 0, 0], [16, 'p2', 4000, 3], [29, 'p1', 8000, 6]] }));
+  assert.deepEqual(parts.map((p: any) => [p.id, p.part, p.speaker, p.text, p.startMs, p.endMs, p.first, p.end]), [
+    ['a', 'a', 'p1', 'Shall we start?', 0, 4000, 0, 3], ['a', 'a@16', 'p2', 'Yes, let us.', 4000, 8000, 3, 6], ['a', 'a@29', 'p1', 'Good.', 8000, 9000, 6, null]]);
+  const paragraphs = paragraphsOf([...parts, ...partsOf(line('b', 9000, { who: [[0, 'p1', 9000, 0]] }))]);
   assert.deepEqual(paragraphs.map((p: any) => [p.key, p.speaker, p.segments.length]), [['a', 'p1', 1], ['a@16', 'p2', 1], ['a@29', 'p1', 2]], 'whoever spoke before does not go on in an earlier paragraph');
   assert.deepEqual(paragraphs.map((p: any) => signatureLines(p.signature)), [['a'], ['a'], ['a', 'b']], 'its lines by their own ids');
   // On a call both sides keep their paragraph while the other speaks, as before.

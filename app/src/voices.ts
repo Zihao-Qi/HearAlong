@@ -10,6 +10,8 @@ export type TimedWord = { text: string; startMs: number; endMs: number };
 const PAUSE_MS = 700;
 /** Inside a sentence, a voice takes over only with this many words in a row. */
 const TAKEOVER_WORDS = 4;
+/** A word without a sound of its own (the recognizer's times are not exact) goes with a heard one this near; further off, nobody listened there. */
+const NEAR_MS = 1000;
 /** A shorter part has a name of its own only when its voice leads by this much; otherwise it stays with the part before. */
 const SURE = 0.3;
 /** Below this no voice was heard: noise, or a word the recognizer made of silence. */
@@ -98,9 +100,10 @@ export function voicesOf(lines: TimedWord[][], timeline: VoiceTimeline): (number
   let sentence: number[] = [];
   const flush = () => {
     if (!sentence.length) return;
-    const words = sentence.map(at => ({ at, weight: timeline.during(flat[at].word) }));
-    // Not all heard yet, or its sound was never listened to: nobody's, and no reason to add it to the part before.
-    if (sentence.every(at => flat[at].word.endMs <= timeline.untilMs) && words.some(w => w.weight)) for (const turn of sentenceTurns(words)) append(turns, turn);
+    const all = sentence.map(at => ({ at, weight: timeline.during(flat[at].word) })), heard = all.filter(w => w.weight).map(w => flat[w.at].word.startMs);
+    // Not all heard yet: nobody's so far. Words whose sound was never listened to stay nobody's, and are no reason to add them to the part before.
+    const words = all.filter(w => w.weight || heard.some(ms => Math.abs(ms - flat[w.at].word.startMs) <= NEAR_MS));
+    if (words.length && sentence.every(at => flat[at].word.endMs <= timeline.untilMs)) for (const turn of sentenceTurns(words)) append(turns, turn);
     sentence = [];
   };
   flat.forEach(({ word, line }, at) => {

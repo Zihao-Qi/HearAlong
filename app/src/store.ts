@@ -109,7 +109,7 @@ const QUOTE_PAIRS: Record<string, string> = { '"': '"“”', "'": "'‘’", '�
 const SHORT_ABBREVIATION = /(?:^|\s)(?:etc|vs|approx|incl|misc|dept|corp|inc|ltd|co|no|vol|mr|mrs|ms|dr|prof|st|jr|sr)\.$/i;
 
 /** Who said the parts of a line in a room (VoiceNames): where each begins in its text, the name to show, when. */
-export type SpokenBy = (lineId: string, raw: boolean) => [offset: number, name: string | null, startMs: number][] | undefined;
+export type SpokenBy = (lineId: string, raw: boolean) => [offset: number, name: string | null, startMs: number, word: number][] | undefined;
 export class MeetingStore {
   db: DatabaseSync;
   directory: string;

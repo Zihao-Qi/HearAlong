@@ -10,8 +10,10 @@ export type Person = { id: string; letter: string; name: string | null };
 type Said = { line: string; from: number; to: number; who: string };
 type State = { next: number; people: Person[]; voices: Record<string, string>; said: Said[] };
 export type VoiceRunState = 'running' | 'done' | 'failed';
-/** Where in the shown text each part of a line begins, who said it (null: not known yet) and when. */
-export type LinePart = [offset: number, who: string | null, startMs: number];
+/** Where in the shown text each part of a line begins, who said it (null: not known yet), when, and with which word. The word stays the same when the text is corrected. */
+export type LinePart = [offset: number, who: string | null, startMs: number, word: number];
+/** A stretch of a line: as shown, in this revision of its text, or by its words [first, end). */
+export type Stretch = { line: string; from: number; to: number; revision: number } | { line: string; first: number; end: number | null };
 export type RoomVoices = { people: Person[]; show: boolean; lines: Map<string, LinePart[]> };
 export const MAX_NAME = 60;
 
@@ -46,7 +48,7 @@ function cut(line: Line, starts: number[], who: (string | null)[]): LinePart[] {
   const parts: LinePart[] = [];
   line.words.forEach((word, w) => {
     const last = parts.at(-1);
-    if (!last) parts.push([0, who[w], line.startMs]); else if (last[1] !== who[w] && starts[w] > last[0]) parts.push([starts[w], who[w], word.startMs]);
+    if (!last) parts.push([0, who[w], line.startMs, 0]); else if (last[1] !== who[w] && starts[w] > last[0]) parts.push([starts[w], who[w], word.startMs, w]);
   });
   return parts;
 }
@@ -57,7 +59,8 @@ export class VoiceNames {
   private cache = new Map<string, Computed>();
   private changed = new Map<string, { steps: number; names: number }>();
   /** Earlier states of the names, for Undo: of this run of the app only. */
-  private past = new Map<string, State[]>();
+  private past = new Map<string, { step: number; state: State }[]>();
+  private step = 0;
   constructor(store: MeetingStore) {
     this.store = store;
     store.db.exec(`
@@ -159,7 +162,7 @@ export class VoiceNames {
       const line = now.lines.get(lineId), who = now.owners.get(lineId);
       if (!line || !who) return undefined;
       const parts = raw ? cut(line, offsets({ text: line.originalText, originalText: line.originalText, edits: '[]' }, line.words), who) : now.view.lines.get(lineId)!;
-      return parts.map(([at, person, startMs]) => [at, person === null ? null : label.get(person) ?? null, startMs]);
+      return parts.map(([at, person, startMs, word]) => [at, person === null ? null : label.get(person) ?? null, startMs, word]);
     };
   }
   /** Who said each line of a meeting in a room; null when its voices were never looked for. */
@@ -177,31 +180,36 @@ export class VoiceNames {
     return [...names.values()].sort((a, b) => b.count - a.count).slice(0, limit).map(n => n.name);
   }
 
-  /** The words each stretch of shown text touches, whole: where they stand and when they were said. */
-  words(id: string, parts: { line: string; from: number; to: number }[]) {
+  /** The words each stretch touches, whole: where they stand now and when they were said. */
+  words(id: string, parts: Stretch[]) {
     const now = this.compute(id);
     return parts.flatMap(part => {
       const starts = now?.starts.get(part.line), line = now?.lines.get(part.line);
       if (!starts || !line) return [];
       const endOf = (i: number) => starts[i] + Math.max(1, line.text.slice(starts[i], starts[i + 1]).trimEnd().length);
-      const first = starts.findIndex((_, i) => endOf(i) > part.from), after = starts.findIndex(start => start >= part.to), end = after < 0 ? starts.length : after;
+      let first: number, end: number;
+      if ('first' in part) { first = part.first; end = Math.min(part.end ?? starts.length, starts.length); }
+      else {
+        if (part.revision !== line.revision) throw refused(409, 'The text was corrected just now. Choose the words again.');
+        const after = starts.findIndex(start => start >= part.to);
+        first = starts.findIndex((_, i) => endOf(i) > part.from); end = after < 0 ? starts.length : after;
+      }
       if (first < 0 || end <= first) return [];
       return [{ line: part.line, first, end, from: starts[first], to: endOf(end - 1), startMs: line.words[first].startMs, endMs: line.words[end - 1].endMs }];
     });
   }
-  /** `join`: part of the step before it, so one Undo takes both back. */
-  private change<T>(id: string, work: (state: State, now: Computed) => T, join = false): T {
+  /** `join`: part of that step, if nothing was changed after it, so one Undo takes both back. */
+  private change<T>(id: string, work: (state: State) => T, join?: number): T & { step: number } {
     this.store.meeting(id);
-    const now = this.compute(id);
-    if (!now) throw refused(409, 'The voices of this meeting are not known yet.');
-    const state = this.state(id), before = structuredClone(state), result = work(state, now);
-    const past = this.past.get(id) ?? [];
-    if (!join || !past.length) this.past.set(id, [...past, before].slice(-50));
+    if (!this.compute(id)) throw refused(409, 'The voices of this meeting are not known yet.');
+    const state = this.state(id), before = structuredClone(state), result = work(state), past = this.past.get(id) ?? [];
+    const step = join !== undefined && past.at(-1)?.step === join ? join : ++this.step;
+    if (step !== join) this.past.set(id, [...past, { step, state: before }].slice(-50));
     this.save(id, state);
-    return result;
+    return { ...result, step };
   }
   /** Everywhere, also for what is said later. A name another person here has makes them one person. Empty: back to their letter. */
-  name(id: string, who: string, value: string, join = false): { who: string; merged: boolean } {
+  name(id: string, who: string, value: string, join?: number): { who: string; merged: boolean; step: number } {
     const name = cleanName(value);
     return this.change(id, state => {
       const person = state.people.find(p => p.id === who);
@@ -214,8 +222,8 @@ export class VoiceNames {
       return { who: other.id, merged: true };
     }, join);
   }
-  /** These stretches of shown text were said by someone else: a person of this meeting, or somebody new (null). */
-  said(id: string, parts: { line: string; from: number; to: number }[], who: string | null): { who: string } {
+  /** These stretches were said by someone else: a person of this meeting, or somebody new (null). */
+  said(id: string, parts: Stretch[], who: string | null): { who: string; step: number } {
     return this.change(id, state => {
       if (who !== null && !state.people.some(p => p.id === who)) throw refused(404, 'That person is no longer in this meeting.');
       const words = this.words(id, parts);
@@ -231,7 +239,7 @@ export class VoiceNames {
   canUndo(id: string): boolean { return Boolean(this.past.get(id)?.length); }
   /** Takes back the last naming only: whoever was heard for the first time since then stays, with the same letter. */
   undo(id: string): boolean {
-    const past = this.past.get(id), before = past?.pop();
+    const before = this.past.get(id)?.pop()?.state;
     if (!before) return false;
     const now = this.state(id);
     for (const [voice, who] of Object.entries(now.voices)) if (!(voice in before.voices)) {

@@ -12,6 +12,8 @@ import type { MeetingStore } from './store.ts';
 import type { VoiceNames } from './voice-names.ts';
 
 const STEP_SAMPLES = VOICE_STEP_MS * SAMPLE_RATE / 1000;
+/** With this much more sound than it has answered for, an answer is due: 10.24 s and 0.32 s ahead, and a little. */
+const ANSWER_STEPS = 140;
 type Sound = { startMs: number; endMs: number; read: (fromMs: number, signal: AbortSignal) => Promise<Float32Array> };
 
 /** Where in the meeting each step of the stream was: recordings and imports follow each other in it, without their gaps. */
@@ -39,6 +41,8 @@ export class VoiceJobs {
     /** The meeting being recorded now, if any. */
     recording: () => string | null;
     log?: (message: string) => void; pollMs?: number; retryMs?: number;
+    /** So long without an answer that is due, and the helper is taken to hang. Its first start prepares the model, which can take a minute. */
+    stallMs?: number;
   };
   private current: { id: string; live: boolean; stop: AbortController; done: Promise<void> } | null = null;
   private failures = new Map<string, { count: number; at: number }>();
@@ -70,7 +74,8 @@ export class VoiceJobs {
   busy(id: string): boolean { return this.current?.id === id; }
   /** Voices are being looked for, or still will be: the app stays, and the audio with it. */
   working(id?: string): boolean {
-    return this.ready() && (id === undefined ? this.current !== null || this.names.unfinished().length > 0 : this.busy(id) || this.names.run(id)?.state === 'running');
+    if (id === undefined ? this.current !== null : this.busy(id)) return true;
+    return this.ready() && (id === undefined ? this.names.unfinished().length > 0 : this.names.run(id)?.state === 'running');
   }
   prune(existing: Set<string>) { for (const id of this.failures.keys()) if (!existing.has(id)) this.failures.delete(id); }
   state(id: string): 'live' | 'finding' | 'done' | 'failed' | null {
@@ -89,7 +94,7 @@ export class VoiceJobs {
   }
   /** Called every 2 s: starts what is due, the meeting being recorded before anything else. */
   sweep() {
-    if (!this.ready()) return;
+    if (!this.ready()) { this.current?.stop.abort(); return; } // switched off: what was found so far stays
     const live = this.options.recording();
     if (live && this.current?.id !== live && this.possible(live)) {
       if ((this.failures.get(live)?.at ?? 0) > Date.now()) return;
@@ -142,7 +147,13 @@ export class VoiceJobs {
         voices.add(spans.map(s => ({ startMs: s.startMs, data: Uint8Array.from(s.bytes) })));
       } catch (error) { failure = error as Error; kill(); }
     });
-    let over = false;
+    let over = false, waiting = false, still = 0, seen = -1; // waiting: for it to take what is written, or to finish
+    // Counted in turns of the timer, so that the time the Mac was asleep is not held against it.
+    const limit = this.options.stallMs ?? 180_000, every = Math.min(5000, limit / 4), watch = setInterval(() => {
+      const due = waiting || clock.samples / STEP_SAMPLES - step > ANSWER_STEPS;
+      still = due && step === seen ? still + every : 0; seen = step;
+      if (still >= limit) { failure ??= new Error('It stopped answering.'); kill(); }
+    }, every);
     const ended = new Promise<number | null>(resolve => { child.once('close', code => { over = true; resolve(code); }); });
     try {
       let heard = -Infinity, misses = 0;
@@ -170,13 +181,16 @@ export class VoiceJobs {
         heard = next.endMs;
         const bytes = Buffer.alloc(pcm.length * 2);
         for (let i = 0; i < pcm.length; i++) bytes.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32768))), i * 2);
-        if (!child.stdin.write(bytes)) await Promise.race([ended, new Promise(resolve => child.stdin.once('drain', resolve))]);
+        if (child.stdin.write(bytes)) continue;
+        waiting = true;
+        await Promise.race([ended, new Promise(resolve => child.stdin.once('drain', resolve))]);
+        waiting = false;
       }
-      child.stdin.end();
+      child.stdin.end(); waiting = true;
       const code = await ended;
       signal.throwIfAborted();
       if (failure || code !== 0) throw failure ?? new Error(stderr.trim() || `it stopped (${code})`);
-    } finally { signal.removeEventListener('abort', kill); kill(); await ended; }
+    } finally { clearInterval(watch); signal.removeEventListener('abort', kill); kill(); await ended; }
   }
   /** Stops without marking anything done: the next start goes on with it. */
   async close() {

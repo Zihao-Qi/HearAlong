@@ -1467,11 +1467,13 @@ export async function startServer(options: {
             if (!value || typeof value !== 'object') throw new HttpError(400, 'Give a name to set.');
             if (value.action === 'name') {
               if (!id(value.who) || typeof value.name !== 'string') throw new HttpError(400, 'Give a person and their name.');
-              send(res, 200, voiceNames.name(meetingId, value.who, value.name, value.join === true)); return;
+              send(res, 200, voiceNames.name(meetingId, value.who, value.name, Number.isInteger(value.join) ? value.join : undefined)); return;
             }
             if (value.action === 'said' || value.action === 'words') {
               const parts = Array.isArray(value.parts) ? value.parts.slice(0, 500) : [];
-              if (!parts.length || !parts.every((p: any) => p && id(p.line) && Number.isInteger(p.from) && Number.isInteger(p.to) && p.from >= 0 && p.to > p.from) || !(value.action === 'words' || value.who === null || id(value.who))) throw new HttpError(400, 'Give the words and who said them.');
+              const whole = (from: unknown, to: unknown) => Number.isInteger(from) && Number.isInteger(to) && (from as number) >= 0 && (to as number) > (from as number);
+              const stretch = (p: any) => p && id(p.line) && ('first' in p ? whole(p.first, p.end === null ? p.first + 1 : p.end) : whole(p.from, p.to) && Number.isInteger(p.revision));
+              if (!parts.length || !parts.every(stretch) || !(value.action === 'words' || value.who === null || id(value.who))) throw new HttpError(400, 'Give the words and who said them.');
               send(res, 200, value.action === 'words' ? { words: voiceNames.words(meetingId, parts) } : voiceNames.said(meetingId, parts, value.who)); return;
             }
             if (value.action === 'undo') { send(res, 200, { undone: voiceNames.undo(meetingId) }); return; }

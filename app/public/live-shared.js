@@ -4,14 +4,14 @@
 /** A sentence ends only at the end of a line (possibly before closing quotes/brackets). */
 const sentenceEnd = text => /[.?!…。？！][\p{Pe}\p{Pf}"']*$/u.test((text ?? '').trim());
 
-/** The parts of a line said by different people in a room (`who`, src/voice-names.ts), each with its own words and times.
+/** The parts of a line said by different people in a room (`who`, src/voice-names.ts), each with its own words [first, end) and times.
  * A line without them stays whole. `part` names a part for as long as it begins at the same word; the first keeps the line's id. */
 export function partsOf(line) {
   if (!line.who?.length) return [line];
-  return line.who.map(([from, speaker, startMs], i) => {
+  return line.who.map(([from, speaker, startMs, word], i) => {
     const next = line.who[i + 1];
     return { ...line, part: from ? `${line.id}@${from}` : line.id, from, text: line.text.slice(from, next?.[0]).trimEnd(),
-      startMs: i ? startMs : line.startMs, endMs: next ? next[2] : line.endMs, speaker, room: true };
+      startMs: i ? startMs : line.startMs, endMs: next ? next[2] : line.endMs, speaker, room: true, first: word, end: next?.[3] ?? null };
   });
 }
 

@@ -2,7 +2,6 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 const [, , log, failFile] = process.argv;
 if (log) appendFileSync(log, 'start\n');
-try { if (failFile && readFileSync(failFile, 'utf8') === 'fail') { console.error('No model here.'); process.exit(1); } } catch { /* no such file */ }
 const STEP = 1280 * 2, CHUNK = 128, numbers = new Map();
 let bytes = Buffer.alloc(0);
 const out = steps => {
@@ -16,5 +15,12 @@ const out = steps => {
   bytes = bytes.subarray(Math.min(bytes.length, steps * STEP));
   process.stdout.write(JSON.stringify({ steps, p: p.toString('base64') }) + '\n');
 };
+function listen() {
 process.stdin.on('data', part => { bytes = Buffer.concat([bytes, part]); while (bytes.length >= CHUNK * STEP) out(CHUNK); });
 process.stdin.on('end', () => { if (bytes.length >= 2) out(Math.ceil(bytes.length / STEP)); });
+}
+let mode = '';
+try { if (failFile) mode = readFileSync(failFile, 'utf8'); } catch { /* no such file */ }
+if (mode === 'fail') { console.error('No model here.'); process.exit(1); }
+if (mode === 'hang') setInterval(() => {}, 1000);
+else listen();

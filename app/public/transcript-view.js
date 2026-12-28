@@ -377,12 +377,14 @@ export function createTranscriptView(box, { segmentNode, nameNode = () => null, 
     const oldHeight = box.scrollHeight, oldTop = box.scrollTop;
     const held = [...box.children].filter(node => frozen.has(node.dataset.key)).map(node => displayed.get(node.dataset.key));
     // Voices known meanwhile may cut a line anew: one that is partly in the selection stays cut as it is shown.
-    const kept = new Map(held.flatMap(r => r.segments.filter(s => s.room).map(s => [s.id, shownLines.get(s.id)])));
+    // So does one that was whole until now, with nobody's name on it.
+    const heldIds = new Set(held.flatMap(r => r.segments.map(s => s.id))), kept = new Map();
+    if (heldIds.size && next.voices?.show) for (const s of next.segments) if (heldIds.has(s.id) && shownLines.has(s.id)) kept.set(s.id, shownLines.get(s.id));
     const incoming = transcriptRows(kept.size ? { ...next, segments: next.segments.map(s => kept.get(s.id) ?? s) } : next);
     const rows = frozen.size ? aroundSelection(incoming, held) : incoming;
     const wanted = new Set(rows.map(r => r.key));
     for (const [key, node] of view.paragraphs) if (!wanted.has(key)) { node.remove(); view.paragraphs.delete(key); displayed.delete(key); }
-    shownLines = new Map((next.voices?.show ? next.segments : []).map(s => [s.id, kept.get(s.id) ?? s]));
+    shownLines = new Map((next.voices ? next.segments : []).map(s => [s.id, kept.get(s.id) ?? (next.voices.show || !s.who ? s : { ...s, who: undefined })]));
     let previous = null, firstActive = ![...frozen].some(key => view.paragraphs.get(key).id === 'live-draft');
     for (const row of rows) {
       let node = view.paragraphs.get(row.key);

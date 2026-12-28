@@ -29,6 +29,9 @@ test('a published folder is left out of the names on this Mac, and a file cut sh
   assert.equal(pinnedWhole(small, root), true);
   await writeFile(join(root, 'two.bin'), 'ab');
   assert.equal(pinnedWhole(small, root), false);
+  await assert.rejects(installPinned(small, root, new AbortController().signal, async () => new Response('abc')), /damaged/);
+  await installPinned({ ...small, replace: true }, root, new AbortController().signal, async () => new Response('abc'));
+  assert.equal(pinnedWhole(small, root), true);
 });
 
 test('the voices model: a download that is not the published one leaves nothing, says so, and turning off stops one', async t => {

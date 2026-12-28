@@ -40,6 +40,11 @@ test('words without any voice stay with the part before; sound never listened to
   const heard = new VoiceTimeline([{ ...s.span, data: s.span.data.slice(0, 26 * VOICES) }], true);
   assert.equal(shown(s.lines, voicesOf(s.lines, heard)), '0: That was the last point. ?: Then something else came after it.');
 });
+test('where listening stopped in a sentence, the words after it are nobody\'s', () => {
+  const s = said([[0, 'Shall we start with the budget and the new shop page today?']]);
+  const heard = new VoiceTimeline([{ ...s.span, data: s.span.data.slice(0, 10 * VOICES) }], true); // 0.8 s: two words, and those right after go with them
+  assert.equal(shown(s.lines, voicesOf(s.lines, heard)), '0: Shall we start with ?: the budget and the new shop page today?');
+});
 test('during the meeting a sentence waits until all of it was heard, and then stays as it is', () => {
   const s = said([[0, 'Shall we start with the budget?'], [1, 'Yes, I have the new numbers.'], [0, '| Good, then go ahead with them.']]);
   const until = (steps: number) => shown(s.lines, voicesOf(s.lines, new VoiceTimeline([{ ...s.span, data: s.span.data.slice(0, steps * VOICES) }])));

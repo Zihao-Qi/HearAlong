@@ -28,7 +28,9 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   /** The people heard in the transcript, in the order they were first heard. */
   const heard = () => { const here = new Set(parts().map(p => p.speaker)); return people().filter(p => here.has(p.id)); };
   const path = id => `/api/meetings/${id}/names`;
-  const wholeLines = segments => segments.map(s => ({ line: s.id, from: s.from ?? 0, to: (s.from ?? 0) + s.text.length }));
+  /** Parts of lines: `from`, `to` where they stand on screen; `first`, `end` their words, which stay the same when the text is corrected. */
+  const wholeLines = segments => segments.map(s => ({ line: s.id, from: s.from, to: s.from + s.text.length, first: s.first, end: s.end }));
+  const said = chosen => chosen.map(({ line, from, to, first, end, revision }) => first === undefined ? { line, from, to, revision } : { line, first, end });
   let earlier = [];
   const learn = async id => { try { const known = await get(path(id)); if (id === owner()) earlier = known.earlier; } catch { /* no suggestions */ } };
   /** From earlier meetings, and not in this one yet. A name that is already here is offered once it is typed. */
@@ -66,7 +68,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     face(button, true);
     const stop = () => { if (sound === mine) silence(); };
     try {
-      const { words } = await post(path(id), { action: 'words', parts: chosen });
+      const { words } = await post(path(id), { action: 'words', parts: said(chosen) });
       const pieces = [];
       for (const { startMs, endMs } of words) { const last = pieces.at(-1); if (last && startMs - last.endMs < 400 && startMs >= last.startMs) last.endMs = Math.max(last.endMs, endMs); else pieces.push({ startMs, endMs }); }
       if (sound !== mine || !pieces.length) { stop(); return; }
@@ -178,8 +180,10 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const top = down ? at.rect.bottom + 8 : at.rect.top - 8 - high;
     pop.node.style.left = `${Math.max(16, Math.min(at.left - outer.left - 10, outer.width - pop.node.offsetWidth - 16))}px`;
     pop.node.style.top = `${top - outer.top}px`;
-    // Scrolled away with its words: not left over other ones.
-    pop.node.style.visibility = at.rect.bottom < room.top || at.rect.top > room.bottom ? 'hidden' : '';
+    // Scrolled away with its words: closed, as it holds the transcript still; with a name begun in it, out of the way until they are back.
+    const away = at.rect.bottom < room.top || at.rect.top > room.bottom;
+    if (away && !dirty()) { void closePop(false); return; }
+    pop.node.style.visibility = away ? 'hidden' : '';
   }
   function open(next) {
     silence(); toast.hidden = true;
@@ -187,11 +191,11 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     if (!pop) {
       pop = { node: el('div', 'nm-pop') };
       pop.node.tabIndex = -1; pop.node.setAttribute('role', 'dialog');
-      pop.node.onkeydown = event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); void closePop(false, true); } };
       pane.append(pop.node);
     }
-    Object.assign(pop, { input: null, made: false }, next);
+    Object.assign(pop, { input: null, made: null }, next);
     draw(); mark(); place(true);
+    if (!pop) return; // its words are no longer there
     if (pop.input) { pop.input.focus({ preventScroll: true }); pop.input.select(); } else pop.node.focus({ preventScroll: true });
   }
   const item = (text, action, className = '') => { const b = el('button', `menu-item ${className}`); b.append(el('span', '', text)); b.onclick = action; return b; };
@@ -263,13 +267,13 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   async function give(who) {
     const { parts: chosen, words } = pop;
     if (who !== null && who === pop.who && !words) { await closePop(false, true); return; }
-    const result = await change({ action: 'said', parts: chosen, who }, who === null ? null : () => `${words ? 'These words are' : 'This part is'} now ${nameOf(person(who))}’s`);
+    const result = await change({ action: 'said', parts: said(chosen), who }, who === null ? null : () => `${words ? 'These words are' : 'This part is'} now ${nameOf(person(who))}’s`);
     if (!pop) return;
     if (!result || who !== null) { shut(); reveal(chosen.at(-1)); box.focus({ preventScroll: true }); return; }
     // Someone new: the same box asks for the name, at the words as they stand now.
     view.hold(false); view.hold(true);
     const row = transcriptRows(snapshot()).find(r => r.person?.id === result.who);
-    open({ view: 'who', who: result.who, parts: row ? wholeLines(row.segments) : chosen, key: row?.key, words: !row, made: true });
+    open({ view: 'who', who: result.who, parts: row ? wholeLines(row.segments) : chosen, key: row?.key, words: !row, made: result.step });
   }
   /** The corrected part and the start of the next one, above the message. */
   function reveal(last) {
@@ -304,7 +308,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       const to = Math.min(length, node.contains(range.endContainer) ? before(range.endContainer, range.endOffset) : length);
       if (to <= from || !node.textContent.slice(from, to).trim()) continue;
       if (!line?.who || partsOf(line).some(p => p.speaker === null && p.from < base + to && base + from < p.from + p.text.length)) return null;
-      out.push({ line: line.id, from: base + from, to: base + to });
+      out.push({ line: line.id, from: base + from, to: base + to, revision: line.revision });
     }
     return out.length ? out : null;
   }
@@ -312,11 +316,11 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const id = owner(), chosen = chosenIn(range);
     if (!chosen) return;
     // Whole words, as the server counts them: what is marked, heard and changed is the same.
-    const { words } = await post(path(id), { action: 'words', parts: chosen });
+    const { words } = await post(path(id), { action: 'words', parts: said(chosen) });
     if (id !== owner() || !words.length) return;
     getSelection().removeAllRanges();
     const first = parts().find(p => p.id === words[0].line && p.from + p.text.length > words[0].from);
-    open({ view: 'part', who: first?.speaker, parts: words.map(({ line, from, to }) => ({ line, from, to })), key: null, words: true });
+    open({ view: 'part', who: first?.speaker, parts: words.map(({ line, from, to, first, end }) => ({ line, from, to, first, end })), key: null, words: true });
   }
 
   // ---------- The list under "After the meeting" ----------
@@ -326,7 +330,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   let listOpen = false, reviewing = false;
   /** A part that lets one hear who it is: the first longer one. */
   const sample = who => parts().filter(p => p.speaker === who).sort((a, b) => Math.min(90, b.text.length) - Math.min(90, a.text.length))[0];
-  const taste = p => { const dot = p.text.lastIndexOf('. ', 110) + 1; return [{ line: p.id, from: p.from, to: p.from + (p.text.length <= 110 ? p.text.length : dot || 90) }]; };
+  const taste = p => { const dot = p.text.lastIndexOf('. ', 110) + 1; return [{ line: p.id, from: p.from, to: p.from + (p.text.length <= 110 ? p.text.length : dot || 90), revision: p.revision }]; };
   async function keepField(who, value) {
     const entry = entries.get(who), name = person(who)?.name ?? '';
     if (!entry) return;
@@ -410,6 +414,11 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   }
 
   document.addEventListener('pointerdown', event => { if (pop && !event.target.closest?.('.nm-pop, .nm, .nm-toast')) void closePop(true); });
+  // Before anything else that Escape closes, wherever the cursor is.
+  document.addEventListener('keydown', event => {
+    if (!pop || event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault(); event.stopPropagation(); void closePop(false, true);
+  }, true);
   document.addEventListener('keydown', event => {
     if (event.key.toLowerCase() !== 'z' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || !voices()?.undo) return;
     const typing = event.target.closest?.('input, textarea, [contenteditable]'), ours = typing?.closest('.nm-pop, .nm-one');

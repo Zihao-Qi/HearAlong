@@ -20,9 +20,9 @@ async function fixture(t: TestContext) {
   const log = join(directory, 'starts'), fail = join(directory, 'fail');
   let on = true, recording: string | null = null, n = 0;
   const live = new LiveCapture(store, { drafts: null, clock: () => 1_000_000 } as any), id = store.createMeeting('Fictional').id;
-  const make = () => new VoiceJobs(store, names, { command: () => on ? { file: process.execPath, args: [helper, log, fail] } : null, recording: () => recording, pollMs: 10, retryMs: 0 });
+  const make = (stallMs?: number) => new VoiceJobs(store, names, { command: () => on ? { file: process.execPath, args: [helper, log, fail] } : null, recording: () => recording, pollMs: 10, retryMs: 0, ...(stallMs ? { stallMs } : {}) });
   const all: VoiceJobs[] = [];
-  const jobs = () => { const j = make(); all.push(j); return j; };
+  const jobs = (stallMs?: number) => { const j = make(stallMs); all.push(j); return j; };
   t.after(async () => { for (const j of all) await j.close(); await live.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
   return { store, names, live, id, log, fail, jobs, set: (r: string | null) => { recording = r; }, turn: (v: boolean) => { on = v; },
     hear: async (seconds: number, level: number) => { for (let i = 0; i < seconds; i++, n++) await live.accept(id, MIC, n, n * 1000, second(level)); },
@@ -87,6 +87,26 @@ test('it tries three times, then says so, and another try works', async t => {
   await rm(f.fail); jobs.want(f.id);
   await until('the voices', () => jobs.state(f.id) === 'done');
   assert.deepEqual(f.voices(1), [0]);
+});
+
+test('a helper that no longer answers is ended, and counts as a failed try', async t => {
+  const f = await fixture(t), jobs = f.jobs(100);
+  await f.hear(3, .1); await f.end(); f.transcribed(); await writeFile(f.fail, 'hang');
+  jobs.want(f.id);
+  await until('giving up', () => { jobs.sweep(); return jobs.state(f.id) === 'failed'; });
+  assert.equal(f.names.run(f.id)?.error, 'It stopped answering.'); assert.equal(jobs.working(), false);
+});
+
+test('switched off during a recording: it stops listening, and goes on from there when it is on again', async t => {
+  const f = await fixture(t), jobs = f.jobs();
+  f.set(f.id); await f.hear(12, .1); jobs.sweep();
+  await until('the first voices', () => f.names.heardUntil(f.id) > 10_000);
+  f.turn(false); assert.equal(jobs.working(), true, 'its helper still runs'); jobs.sweep();
+  await until('the stop', () => !jobs.working());
+  const heard = f.names.heardUntil(f.id); await f.hear(12, .2); jobs.sweep(); await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual([f.names.heardUntil(f.id), jobs.busy(f.id), jobs.state(f.id)], [heard, false, 'done']);
+  f.turn(true); jobs.sweep(); await until('the next voices', () => f.names.heardUntil(f.id) > 20_000);
+  assert.deepEqual(f.voices(5, 15), [0, 1]);
 });
 
 test('a call is not listened to, nor anything while speaker names are off', async t => {

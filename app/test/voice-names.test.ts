@@ -34,7 +34,7 @@ async function room(t: TestContext, ...pieces: [voice: number, text: string][][]
     const view = names.view(id)!, label = new Map(view.people.map(p => [p.id, p.name ?? p.letter]));
     return store.segments(id).flatMap(s => partsOf({ ...s, who: view.lines.get(s.id) })).map(p => `${p.speaker ? label.get(p.speaker) : '?'}: ${p.text}`);
   };
-  const line = (text: string) => { const s = store.segments(id).find(x => x.text.includes(text))!; return { line: s.id, from: s.text.indexOf(text), to: s.text.indexOf(text) + text.length }; };
+  const line = (text: string) => { const s = store.segments(id).find(x => x.text.includes(text))!; return { line: s.id, from: s.text.indexOf(text), to: s.text.indexOf(text) + text.length, revision: s.revision }; };
   const person = (letter: string) => names.view(id)!.people.find(p => p.letter === letter)!.id;
   return { store, names, id, say, read, line, person };
 }
@@ -77,7 +77,7 @@ test('a part of a word moves the whole word; text without a speaker cannot be mo
   const at = f.line('udge');
   f.names.said(f.id, [at], f.person('B'));
   assert.deepEqual(f.read(), ['A: Shall we start with the', 'B: budget?', 'B: Yes, I have the new numbers.']);
-  assert.throws(() => f.names.said(f.id, [{ line: 'nowhere:1', from: 0, to: 3 }], null), /no speaker/);
+  assert.throws(() => f.names.said(f.id, [{ line: 'nowhere:1', from: 0, to: 3, revision: 0 }], null), /no speaker/);
   assert.throws(() => f.names.name(f.id, 'p99', 'Ada'), /no longer/);
 });
 
@@ -101,6 +101,21 @@ test('a corrected term moves the parts after it, and the exports carry the names
   assert.match(f.store.plainText(f.id, f.names.spokenBy(f.id)), /Speaker A: We use Kubeflow Pipelines for that\.\n\nDana: Yes, I have the new numbers\./);
   assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Speaker A: We use cube flow for that\.\n\n\[00:00:\d\d\] Dana: Yes/);
   assert.doesNotMatch(f.store.plainText(f.id), /Speaker/);
+  // Chosen before the correction: by its words it is still the same part, by its place in the older text it is refused.
+  assert.throws(() => f.names.said(f.id, [{ line: line.id, from: 21, to: 24, revision: line.revision }], f.person('B')), /corrected just now/);
+  f.names.said(f.id, [{ line: line.id, first: 4, end: 5 }], f.names.view(f.id)!.people[1].id);
+  assert.deepEqual(f.read(), ['A: We use Kubeflow Pipelines', 'Dana: for', 'A: that.', 'Dana: Yes, I have the new numbers.']);
+});
+
+test('naming someone new belongs to the step that made them, unless something else was changed in between', async t => {
+  const f = await room(t, [[0, 'Shall we start with the budget?'], [1, 'Yes, I have the new numbers.']]);
+  const start = f.read(), one = f.names.said(f.id, [f.line('the new')], null);
+  f.names.name(f.id, one.who, 'Noor', one.step);
+  f.names.undo(f.id); assert.deepEqual(f.read(), start, 'one Undo for both');
+  const two = f.names.said(f.id, [f.line('the new')], null);
+  f.names.name(f.id, f.person('A'), 'Dana'); f.names.name(f.id, two.who, 'Noor', two.step);
+  f.names.undo(f.id);
+  assert.deepEqual(f.read().map(l => l.split(':')[0]), ['Dana', 'B', 'D', 'B'], 'only the last name is taken back');
 });
 
 test('earlier names come from other meetings, the most used first; deleting a meeting removes its voices', async t => {

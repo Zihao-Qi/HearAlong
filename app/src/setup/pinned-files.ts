@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, open, rename, rm, statfs } from 'node:fs/promise
 import { dirname, join } from 'node:path';
 
 /** A model made of several files, each named with its size and SHA-256 at one fixed revision. */
-export type PinnedModel = { name: string; /** Left out of the names on this Mac. */ folder?: string; base: string; stage: string; files: readonly (readonly [path: string, size: number, sha256: string])[] };
+export type PinnedModel = { name: string; /** Left out of the names on this Mac. */ folder?: string; base: string; stage: string; /** A damaged copy is replaced by a whole one, not left for the user to move aside. */ replace?: boolean; files: readonly (readonly [path: string, size: number, sha256: string])[] };
 const local = (model: PinnedModel, name: string) => name.startsWith(model.folder ?? '\0') ? name.slice(model.folder!.length) : name;
 /** Every file has its size; what is in them was verified when they were put in place. */
 export function pinnedWhole(model: PinnedModel, root: string) {
@@ -33,7 +33,7 @@ export async function installPinned(model: PinnedModel, root: string, signal: Ab
   await mkdir(parent, { recursive: true, mode: 0o700 });
   if (await lstat(root).catch(() => null)) {
     if (await verifyPinned(model, root)) return;
-    throw new Error(`The ${model.name} model is incomplete or damaged. Move ${root} aside and retry.`);
+    if (!model.replace) throw new Error(`The ${model.name} model is incomplete or damaged. Move ${root} aside and retry.`);
   }
   const space = await statfs(parent);
   if (space.bavail * space.bsize < total + 100_000_000) throw new Error(`Free at least ${Math.ceil((total + 100_000_000) / 1_000_000)} MB to download ${model.name}.`);
@@ -65,6 +65,7 @@ export async function installPinned(model: PinnedModel, root: string, signal: Ab
       done += size;
     }
     signal.throwIfAborted();
+    if (model.replace) await rm(root, { recursive: true, force: true });
     await rename(stage, root);
   } finally { await rm(stage, { recursive: true, force: true }); }
 }

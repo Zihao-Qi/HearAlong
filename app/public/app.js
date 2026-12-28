@@ -60,6 +60,8 @@ const names = createNames({ box: $('transcript'), pane: $('transcript-pane'), vi
   refresh: async () => { while (segmentsBusy) await new Promise(resolve => setTimeout(resolve, 20)); await refreshSegments(); },
   audible: () => !(capture || requestingMic || micTest || status?.recordingAnywhere) && status?.meetings.find(m => m.id === meetingId)?.audioRemovedAt == null,
   quiet: () => listen.close(), jump: id => { void scrollToSegment(meetingId, id); }, changed: () => renderChecklist() });
+/** Nothing is played into a recording. */
+const soundOff = recording => { listen.recording(recording); if (recording) names.recording(); };
 // The mini view (M7): the helper's native floating window, or without the helper Chrome's Picture-in-Picture window; see openMini.
 const mini = { win: null, revealed: 0, byItself: false, saves: 0 }; // byItself: the user's setting, open it when they leave the app; saves: changes saved here
 const miniSupported = () => 'documentPictureInPicture' in window;
@@ -462,7 +464,7 @@ async function refreshStatus() {
     renderUpdate();
     renderOlderAudio(fresh.audioRetentionNotice);
     renderAudioRemoved(fresh.meetings.find(m => m.id === meetingId));
-    listen.recording(fresh.recordingAnywhere || capture || requestingMic);
+    soundOff(fresh.recordingAnywhere || capture || requestingMic);
     renderChecklist(); // a recording started or ended
     if (fresh.shuttingDown) quitting(); // also with no meeting selected (no transcript polling)
     renderStorageError(fresh.transcriptionStorageError);
@@ -2786,7 +2788,7 @@ function stopLevel() {
 let micTest = null; // { stop } while a level test runs
 $('mic-test').onclick = guarded(async () => {
   if (capture) { $('mic-hint').textContent = 'Recording: the meter shows the live microphone.'; return; }
-  listen.recording(true);
+  soundOff(true);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(false), video: false });
   const context = new AudioContext();
   try {
@@ -3103,7 +3105,7 @@ async function startRecording(online, app = null, { fresh = false, projectId = m
   // The tab picker first, straight from the click; everything else may wait on the network or a permission prompt.
   // Settled at once (stream or error), so a cancelled share is never an unhandled rejection while the microphone starts.
   const tabRequest = online && !app ? pickMeetingTab().then(stream => ({ stream }), error => ({ error })) : null;
-  requestingMic = true; listen.recording(true); controls();
+  requestingMic = true; soundOff(true); controls();
   let micStream, context, session;
   const stillOwner = () => {
     if (quitView.seen) throw new Error('HearAlong is quitting; the recording was not started.');

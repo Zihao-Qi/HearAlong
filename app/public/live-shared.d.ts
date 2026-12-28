@@ -3,7 +3,7 @@ export interface ParagraphLine { id: string; startMs: number; endMs: number; rev
 export interface Paragraph<T extends ParagraphLine> { key: string; startMs: number; endMs: number; segments: T[]; speaker: string | null | undefined; signature: string }
 export interface ParagraphBarrier { startMs: number; speaker?: string | null; all?: boolean }
 export function paragraphsOf<T extends ParagraphLine>(segments: T[], barriers?: ParagraphBarrier[]): Paragraph<T>[];
-export function partsOf<T extends { id: string; text: string; startMs: number; endMs: number; who?: [number, string | null, number][] }>(line: T): (T & { speaker?: string | null; part?: string; from?: number; room?: boolean })[];
+export function partsOf<T extends { id: string; text: string; startMs: number; endMs: number; who?: [number, string | null, number, number][] }>(line: T): (T & { speaker?: string | null; part?: string; from?: number; room?: boolean; first?: number; end?: number | null })[];
 export function paragraphCachePrefix(paragraphs: { startMs: number; endMs: number }[], horizon: number): number;
 export interface Notice { short: string; text: string }
 export const NOTICES: { tabEnded: Notice; savingBehind: Notice; quietTab: Notice; quietMic: Notice };
