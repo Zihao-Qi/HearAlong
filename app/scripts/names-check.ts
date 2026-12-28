@@ -171,17 +171,18 @@ try {
       await page.locator('.nm-person').first().click(); await said('This part is now Speaker A’s');
 
       // 9. One line, selected while its second voice is not known yet, or nobody has listened at all: it stays as it is, once, until it is let go.
-      const both: Turn[] = [[0, 'Shall we begin with the harbour today?'], [1, 'Yes, the harbour first and then the lights.']];
+      const both: Turn[] = [[0, 'Shall we begin with the harbour today'], [1, 'yes the harbour first and then the lights.']]; // one line: no sentence ends inside
       const times = (text: string) => page.evaluate(t => document.getElementById('transcript')!.textContent!.split(t).length - 1, text);
       const heldWhole = async (title: string, asked: boolean) => {
         const late = room(title), more = await (async () => { if (asked) voiceNames.setRun(late.id, 'running'); await late.say([both[0]]); return late.say(both, false); })();
+        if (!asked) store.db.prepare("UPDATE chunks SET path='' WHERE meetingId=?").run(late.id); // nothing to listen to: the page is told nothing about voices
         await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: title }).click();
         await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('then the lights'));
         assert.deepEqual(await names(), [], 'one voice: no names yet');
         await select('first and then'); voiceNames.setRun(late.id, 'running'); more(); await page.waitForTimeout(2500);
         assert.deepEqual([await times('the harbour first and then the lights.'), await page.evaluate(() => getSelection()!.toString())], [1, 'first and then'], title);
         await page.evaluate(() => getSelection()!.removeAllRanges()); await named(['Speaker A', 'Speaker B']); assert.equal(await times('the harbour first and then the lights.'), 1);
-        return late;
+        assert.equal(store.segments(late.id).length, 2); return late;
       };
       await heldWhole('Not asked yet', false); const late = await heldWhole('Late voices', true);
 
