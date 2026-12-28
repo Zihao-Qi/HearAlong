@@ -2,7 +2,7 @@
 // Kept apart from the transcript's lines: a line keeps its id and its words, so notes and Board cards that cite it stay right.
 import type { MeetingStore, Segment, Edit, SpokenBy } from './store.ts';
 import type { EchoWord } from './echo-words.ts';
-import { VoiceTimeline, spanEnd, voicesOf, type VoiceSpan } from './voices.ts';
+import { VOICES, VOICE_STEP_MS, VoiceTimeline, voicesOf, type VoiceSpan } from './voices.ts';
 
 /** `letter` is given once, in the order of appearance, and never to anyone else. */
 export type Person = { id: string; letter: string; name: string | null };
@@ -79,7 +79,9 @@ export class VoiceNames {
   spans(id: string): VoiceSpan[] {
     return (this.store.db.prepare('SELECT startMs,run,data FROM voice_steps WHERE meetingId=? ORDER BY startMs').all(id) as VoiceSpan[]);
   }
-  heardUntil(id: string): number { return this.spans(id).reduce((end, s) => Math.max(end, spanEnd(s)), -Infinity); }
+  heardUntil(id: string): number {
+    return (this.store.db.prepare('SELECT max(startMs+length(data)*?) AS until FROM voice_steps WHERE meetingId=?').get(VOICE_STEP_MS / VOICES, id) as { until: number | null }).until ?? -Infinity;
+  }
   addSpans(id: string, spans: VoiceSpan[]) {
     if (!spans.length) return;
     const add = this.store.db.prepare('INSERT OR REPLACE INTO voice_steps (meetingId,startMs,run,data) VALUES (?,?,?,?)');
@@ -186,7 +188,8 @@ export class VoiceNames {
     return parts.flatMap(part => {
       const starts = now?.starts.get(part.line), line = now?.lines.get(part.line);
       if (!starts || !line) return [];
-      const endOf = (i: number) => starts[i] + Math.max(1, line.text.slice(starts[i], starts[i + 1]).trimEnd().length);
+      // The words of one corrected term stand at the same place: they are chosen together.
+      const endOf = (i: number) => starts[i] + Math.max(1, line.text.slice(starts[i], starts.find(start => start > starts[i])).trimEnd().length);
       let first: number, end: number;
       if ('first' in part) { first = part.first; end = Math.min(part.end ?? starts.length, starts.length); }
       else {
@@ -203,6 +206,7 @@ export class VoiceNames {
     this.store.meeting(id);
     if (!this.compute(id)) throw refused(409, 'The voices of this meeting are not known yet.');
     const state = this.state(id), before = structuredClone(state), result = work(state), past = this.past.get(id) ?? [];
+    if (JSON.stringify(state) === JSON.stringify(before)) return { ...result, step: past.at(-1)?.step ?? 0 }; // nothing to undo
     const step = join !== undefined && past.at(-1)?.step === join ? join : ++this.step;
     if (step !== join) this.past.set(id, [...past, { step, state: before }].slice(-50));
     this.save(id, state);

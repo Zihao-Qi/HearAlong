@@ -41,7 +41,7 @@ let busy = false;
 let glossaryOwner = null; // the meeting whose glossary is open in the editor
 let selectionGeneration = 0;
 let statusSequence = 0;
-const view = createTranscriptView($('transcript'), { segmentNode, nameNode: row => names.nameNode(row), listen: ms => listen.open(ms), canListen: () => !sampleShown(), changed: updateJump,
+const view = createTranscriptView($('transcript'), { segmentNode, nameNode: row => names.nameNode(row), listen: ms => { names.quiet(); listen.open(ms); }, canListen: () => !sampleShown(), changed: updateJump,
   emptyText: snapshot => emptyTranscriptText(snapshot), emptyAction: () => meetingId ? null : emptySampleButton });
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
@@ -61,7 +61,7 @@ const names = createNames({ box: $('transcript'), pane: $('transcript-pane'), vi
   audible: () => !(capture || requestingMic || micTest || status?.recordingAnywhere) && status?.meetings.find(m => m.id === meetingId)?.audioRemovedAt == null,
   quiet: () => listen.close(), jump: id => { void scrollToSegment(meetingId, id); }, changed: () => renderChecklist() });
 /** Nothing is played into a recording. */
-const soundOff = recording => { listen.recording(recording); if (recording) names.recording(); };
+const soundOff = recording => { listen.recording(recording); if (recording) names.quiet(); };
 // The mini view (M7): the helper's native floating window, or without the helper Chrome's Picture-in-Picture window; see openMini.
 const mini = { win: null, revealed: 0, byItself: false, saves: 0 }; // byItself: the user's setting, open it when they leave the app; saves: changes saved here
 const miniSupported = () => 'documentPictureInPicture' in window;
@@ -2362,7 +2362,7 @@ async function refreshSpeakerNames(on) {
   $('speaker-names').closest('label').hidden = !s.available;
   $('speaker-names').checked = s.on;
   $('speaker-names-note').textContent = s.on && s.percent !== null ? `Downloading… ${s.percent}%`
-    : s.on && s.error ? 'The download was interrupted. Turn this off and on to try again.'
+    : s.on && s.error ? `${s.error} Turn this off and on to try again.`
     : `Tells apart who speaks in a room, on this Mac.${s.installed ? '' : ` Downloads ${s.megabytes} MB once (NVIDIA Nemotron 3).`}`;
   if (s.percent !== null) speakerNamesTimer = setTimeout(() => { refreshSpeakerNames().catch(error => log(error.message, true)); }, 1000);
 }

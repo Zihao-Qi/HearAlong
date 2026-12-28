@@ -103,7 +103,7 @@ try {
       await page.locator('.nm', { hasText: 'Sam' }).nth(1).click();
       assert.equal(await box.locator('.nm-head').textContent(), 'Who said this part?'); await inside(); await shot('part');
       assert.deepEqual(await texts('.nm-person'), ['Dana', 'Sam', 'Speaker C', 'Speaker D']);
-      assert.equal(await box.locator('[aria-checked="true"]').textContent(), 'Sam');
+      assert.equal(await box.locator('[aria-current]').textContent(), 'Sam');
       await box.locator('.nm-person', { hasText: 'Dana' }).click(); await said('This part is now Dana’s');
       await named(['Dana', 'Sam', 'Dana', 'Speaker C', 'Dana', 'Speaker D', 'Dana', 'Speaker D', 'Dana', 'Sam']);
       await toast.locator('button').click(); await said('Undone');
@@ -115,7 +115,7 @@ try {
       await select('nly waits for th'); await page.locator('#said-by').click();
       assert.equal(await box.locator('.nm-quote').textContent(), '“only waits for the”'); await inside(); await shot('words');
       assert.equal(await page.evaluate(() => [...(CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('said')!].map(r => r.toString()).join()), 'only waits for the');
-      await box.locator('.nm-new').click(); await page.waitForFunction(() => document.querySelector('.nm-head')?.textContent === 'Who is Speaker E?1 part');
+      await box.locator('.nm-new').evaluate(b => { (b as HTMLElement).click(); (b as HTMLElement).click(); }); await page.waitForFunction(() => document.querySelector('.nm-head')?.textContent === 'Who is Speaker E?1 part');
       await page.keyboard.type('Noor'); await page.keyboard.press('Enter'); await said('Noor, on 1 part');
       await named(['Dana', 'Sam', 'Noor', 'Sam', 'Dana', 'Speaker C', 'Dana', 'Speaker D', 'Sam', 'Speaker D', 'Dana', 'Sam']);
       await page.keyboard.press('Meta+z'); await named(['Dana', 'Sam', 'Dana', 'Speaker C', 'Dana', 'Speaker D', 'Sam', 'Speaker D', 'Dana', 'Sam']);
@@ -150,7 +150,7 @@ try {
       const row = page.locator('[data-step="names"]'); await row.locator('.small-button').click(); await shot('list');
       assert.deepEqual(await page.locator('.nm-one input').evaluateAll(all => all.map(n => (n as HTMLInputElement).value || (n as HTMLInputElement).placeholder)), ['Dana', 'Sam', 'Speaker C', 'Speaker D']);
       const field = () => page.evaluate(() => (document.activeElement as HTMLInputElement).placeholder);
-      assert.equal(await field(), 'Speaker C'); await page.keyboard.type('Marta'); await page.keyboard.press('Enter');
+      assert.equal(await field(), 'Speaker C'); await page.keyboard.type('Marta'); await page.keyboard.press('Enter'); await said('Marta, on 3 parts'); assert.equal(await toast.isVisible(), true);
       await page.waitForFunction(() => (document.activeElement as HTMLInputElement).placeholder === 'Speaker D');
       await page.locator('.nm-done').click(); await page.waitForFunction(() => document.querySelector('[data-step="names"]')?.textContent === 'Namesdone');
       if (compact) await page.locator('#ctab-live').click();
@@ -166,7 +166,7 @@ try {
       await page.setViewportSize({ width: compact ? width : 1000, height: 640 });
       await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: 'Harbour festival' }).click();
       const last = page.locator('.nm', { hasText: 'Maximiliana' }); await last.click(); await inside(); await shot('eight');
-      assert.ok(await box.locator('[aria-checked="true"]').evaluate(n => { const a = n.getBoundingClientRect(), b = n.parentElement!.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }), 'who it is now is in sight');
+      assert.ok(await box.locator('[aria-current]').evaluate(n => { const a = n.getBoundingClientRect(), b = n.parentElement!.getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }), 'who it is now is in sight');
       const bottom = page.locator('.nm-person').last(); await bottom.scrollIntoViewIfNeeded(); assert.equal(await bottom.textContent(), 'Maximiliana Vandenbergh-Oosterhout'); await inside();
       await page.locator('.nm-person').first().click(); await said('This part is now Speaker A’s');
 

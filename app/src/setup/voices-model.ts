@@ -52,7 +52,7 @@ export class VoicesModel {
     const job = { stop: new AbortController(), bytes: 0, done: Promise.resolve() };
     this.installing = job;
     job.done = installPinned(model, this.root, job.stop.signal, this.options.fetchFile, bytes => { job.bytes = bytes; })
-      .catch(error => { if (!job.stop.signal.aborted) this.error = `The download stopped: ${(error as Error).message}`; })
+      .catch(error => { if (!job.stop.signal.aborted) this.error = `The download stopped: ${(error as Error).message.replace(/\.?$/, '.')}`; })
       .finally(() => { this.installing = null; if (job.stop.signal.aborted && this.on() && !this.closed) this.apply(); });
   }
   async close() { this.closed = true; this.installing?.stop.abort(); await this.installing?.done; }

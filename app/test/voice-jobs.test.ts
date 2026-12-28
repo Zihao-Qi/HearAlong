@@ -20,9 +20,9 @@ async function fixture(t: TestContext) {
   const log = join(directory, 'starts'), fail = join(directory, 'fail');
   let on = true, recording: string | null = null, n = 0;
   const live = new LiveCapture(store, { drafts: null, clock: () => 1_000_000 } as any), id = store.createMeeting('Fictional').id;
-  const make = (stallMs?: number) => new VoiceJobs(store, names, { command: () => on ? { file: process.execPath, args: [helper, log, fail] } : null, recording: () => recording, pollMs: 10, retryMs: 0, ...(stallMs ? { stallMs } : {}) });
+  const make = (stallMs?: number, quietMs?: number) => new VoiceJobs(store, names, { command: () => on ? { file: process.execPath, args: [helper, log, fail] } : null, recording: () => recording, pollMs: 10, retryMs: 0, ...(stallMs ? { stallMs } : {}), ...(quietMs ? { quietMs } : {}) });
   const all: VoiceJobs[] = [];
-  const jobs = (stallMs?: number) => { const j = make(stallMs); all.push(j); return j; };
+  const jobs = (stallMs?: number, quietMs?: number) => { const j = make(stallMs, quietMs); all.push(j); return j; };
   t.after(async () => { for (const j of all) await j.close(); await live.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
   return { store, names, live, id, log, fail, jobs, set: (r: string | null) => { recording = r; }, turn: (v: boolean) => { on = v; },
     hear: async (seconds: number, level: number) => { for (let i = 0; i < seconds; i++, n++) await live.accept(id, MIC, n, n * 1000, second(level)); },
@@ -46,7 +46,7 @@ test('a recording is followed while it runs, through its sealed pieces, and fini
   assert.deepEqual(f.voices(1, 11, 13, 30, 33, 40), [0, 0, 1, 1, 0, 0]);
   assert.equal(await f.starts(), 1); assert.equal(jobs.working(), false);
   // "Continue": the voices keep their numbers though the helper starts anew.
-  f.set(f.id); await f.live.accept(f.id, MIC.replace(/1$/, '2'), 0, 60_000, second(.2));
+  f.set(f.id); for (let n = 0; n < 11; n++) await f.live.accept(f.id, MIC.replace(/1$/, '2'), n, 60_000 + n * 1000, second(.2));
   jobs.sweep(); await until('the second start', () => jobs.busy(f.id));
   f.set(null); await until('the end again', () => jobs.state(f.id) === 'done');
   assert.deepEqual(f.voices(60.5), [1]);
@@ -107,6 +107,21 @@ test('switched off during a recording: it stops listening, and goes on from ther
   assert.deepEqual([f.names.heardUntil(f.id), jobs.busy(f.id), jobs.state(f.id)], [heard, false, 'done']);
   f.turn(true); jobs.sweep(); await until('the next voices', () => f.names.heardUntil(f.id) > 20_000);
   assert.deepEqual(f.voices(5, 15), [0, 1]);
+});
+
+test('a call that is joined: what the microphone heard just before starts nothing, and a room before it is finished', async t => {
+  const f = await fixture(t), jobs = f.jobs(0, 200), tab = 'tab:00000000-0000-0000-0000-000000000009';
+  f.set(f.id); await f.hear(4, .1); jobs.sweep();
+  assert.deepEqual([jobs.state(f.id), jobs.busy(f.id)], ['live', false], 'too little for an answer yet');
+  await f.live.accept(f.id, tab, 0, 4000, second(.3)); await f.hear(9, .1); jobs.sweep();
+  assert.equal(jobs.busy(f.id), false); assert.equal(jobs.possible(f.id), false);
+  const room = f.store.createMeeting('Room, then a call').id, mic = MIC.replace(/1$/, '5');
+  f.set(room); for (let n = 0; n < 35; n++) await f.live.accept(room, mic, n, n * 1000, second(n < 20 ? .1 : .2));
+  jobs.sweep(); assert.equal(jobs.busy(room), true);
+  await f.live.accept(room, tab.replace(/9$/, '8'), 0, 35_000, second(.3)); for (let n = 35; n < 38; n++) await f.live.accept(room, mic, n, n * 1000, second(.1));
+  await until('its end during the call', () => !jobs.busy(room));
+  jobs.sweep(); assert.deepEqual([jobs.busy(room), jobs.state(room)], [false, 'done']); assert.equal(await f.starts(), 1);
+  assert.equal(f.names.heardUntil(room) >= 34_900 && f.names.heardUntil(room) < 35_200, true);
 });
 
 test('a call is not listened to, nor anything while speaker names are off', async t => {

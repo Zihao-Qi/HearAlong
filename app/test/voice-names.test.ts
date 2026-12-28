@@ -107,6 +107,18 @@ test('a corrected term moves the parts after it, and the exports carry the names
   assert.deepEqual(f.read(), ['A: We use Kubeflow Pipelines', 'Dana: for', 'A: that.', 'Dana: Yes, I have the new numbers.']);
 });
 
+test('two words corrected into one term are chosen together, and a change that changes nothing has no Undo', async t => {
+  const f = await room(t, [[0, 'We looked at it.'], [1, 'Cube flow runs all of it.']]);
+  const line = f.store.segments(f.id).find(s => s.text.includes('Cube flow'))!, at = line.text.indexOf('Cube flow');
+  f.store.db.prepare('UPDATE segments SET text=?, edits=?, revision=revision+1 WHERE id=?')
+    .run(line.text.replace('Cube flow', 'Kubeflow Pipelines'), JSON.stringify([{ start: at, end: at + 18, from: 'Cube flow', to: 'Kubeflow Pipelines' }]), line.id);
+  assert.equal(f.names.words(f.id, [f.line('Pipelines')])[0].to - f.names.words(f.id, [f.line('Pipelines')])[0].from, 'Kubeflow Pipelines'.length);
+  f.names.said(f.id, [f.line('Pipelines')], f.person('A'));
+  assert.deepEqual(f.read().slice(-2), ['A: Kubeflow Pipelines', 'B: runs all of it.']);
+  assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Cube flow\n\n\[00:00:\d\d\] Speaker B: runs/);
+  f.names.undo(f.id); f.names.name(f.id, f.person('A'), ''); assert.equal(f.names.canUndo(f.id), false);
+});
+
 test('naming someone new belongs to the step that made them, unless something else was changed in between', async t => {
   const f = await room(t, [[0, 'Shall we start with the budget?'], [1, 'Yes, I have the new numbers.']]);
   const start = f.read(), one = f.names.said(f.id, [f.line('the new')], null);

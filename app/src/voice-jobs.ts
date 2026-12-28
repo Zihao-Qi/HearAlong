@@ -14,7 +14,13 @@ import type { VoiceNames } from './voice-names.ts';
 const STEP_SAMPLES = VOICE_STEP_MS * SAMPLE_RATE / 1000;
 /** With this much more sound than it has answered for, an answer is due: 10.24 s and 0.32 s ahead, and a little. */
 const ANSWER_STEPS = 140;
+/** During a recording the helper starts when there is enough for a first answer, and ends when the room is silent for so long: a call was joined. */
+const START_MS = 10_000, QUIET_MS = 30_000;
+/** Less than this of the room in a meeting with a call is what the microphone heard before the call was there. */
+const LEAD_IN_MS = 30_000;
 type Sound = { startMs: number; endMs: number; read: (fromMs: number, signal: AbortSignal) => Promise<Float32Array> };
+
+const lasting = (sounds: Sound[], from = -Infinity) => sounds.reduce((ms, s) => ms + Math.max(0, s.endMs - Math.max(s.startMs, from)), 0);
 
 /** Where in the meeting each step of the stream was: recordings and imports follow each other in it, without their gaps. */
 class StreamClock {
@@ -43,6 +49,7 @@ export class VoiceJobs {
     log?: (message: string) => void; pollMs?: number; retryMs?: number;
     /** So long without an answer that is due, and the helper is taken to hang. Its first start prepares the model, which can take a minute. */
     stallMs?: number;
+    quietMs?: number;
   };
   private current: { id: string; live: boolean; stop: AbortController; done: Promise<void> } | null = null;
   private failures = new Map<string, { count: number; at: number }>();
@@ -66,8 +73,11 @@ export class VoiceJobs {
         const pcm = await readFile(this.store.resolvePath(f.path));
         return new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength)).subarray(Math.max(0, Math.round((fromMs - f.startMs) / 1000 * SAMPLE_RATE)));
       } }));
-    return [...chunks, ...held].sort((a, b) => a.startMs - b.startMs);
+    const all = [...chunks, ...held].sort((a, b) => a.startMs - b.startMs);
+    return speakers.labelled && lasting(all) < LEAD_IN_MS ? [] : all;
   }
+  /** How much of the room was not listened to yet. */
+  private unheard(id: string): number { return lasting(this.sounds(id), this.names.heardUntil(id)); }
   /** The meeting has sound of a room that can still be listened to. */
   possible(id: string): boolean { return this.sounds(id).length > 0; }
   ready(): boolean { return !this.closed && this.options.command() !== null; }
@@ -96,9 +106,10 @@ export class VoiceJobs {
   sweep() {
     if (!this.ready()) { this.current?.stop.abort(); return; } // switched off: what was found so far stays
     const live = this.options.recording();
-    if (live && this.current?.id !== live && this.possible(live)) {
+    if (live && this.current?.id !== live && this.unheard(live) > 1000) {
       if ((this.failures.get(live)?.at ?? 0) > Date.now()) return;
       this.names.setRun(live, 'running');
+      if (this.unheard(live) < START_MS) return;
       if (this.current) { this.current.stop.abort(); return; } // the next sweep starts it
       this.start(live, true);
       return;
@@ -156,14 +167,15 @@ export class VoiceJobs {
     }, every);
     const ended = new Promise<number | null>(resolve => { child.once('close', code => { over = true; resolve(code); }); });
     try {
-      let heard = -Infinity, misses = 0;
+      let heard = -Infinity, misses = 0, quiet = 0;
       for (;;) {
         signal.throwIfAborted();
         if (over || failure) break;
         const next = this.sounds(id).find(s => s.endMs > heard + 1);
         if (!next) {
-          if (this.options.recording() !== id) break;
-          await Promise.race([ended, new Promise(resolve => setTimeout(resolve, this.options.pollMs ?? 1000))]);
+          const poll = this.options.pollMs ?? 1000;
+          if (this.options.recording() !== id || (quiet += poll) > (this.options.quietMs ?? QUIET_MS)) break;
+          await Promise.race([ended, new Promise(resolve => setTimeout(resolve, poll))]);
           continue;
         }
         const from = Math.max(next.startMs, heard);
@@ -176,7 +188,7 @@ export class VoiceJobs {
           if (++misses > 100) throw error;
           continue;
         }
-        misses = 0;
+        misses = quiet = 0;
         clock.add(from, pcm.length);
         heard = next.endMs;
         const bytes = Buffer.alloc(pcm.length * 2);

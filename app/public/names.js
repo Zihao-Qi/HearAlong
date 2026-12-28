@@ -93,7 +93,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     toast.replaceChildren(el('span', '', text));
     if (undo) { const back = el('button', '', 'Undo'); back.onclick = () => void takeBack(); toast.append(back); }
     // Where the user is: beside the list, when the transcript is on another tab.
-    (pane.offsetParent ? pane : list.closest('.board-pane') ?? pane).append(toast);
+    (pane.offsetParent ? pane : document.querySelector('.board-pane') ?? pane).append(toast);
     toast.hidden = false; toastTimer = setTimeout(() => { toast.hidden = true; }, undo ? 10_000 : 2200);
   }
   pane.append(toast);
@@ -110,18 +110,25 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       return result;
     } catch (error) { if (id === owner()) say(error.message, false); return null; }
   }
+  let undoing = false;
   async function takeBack() {
-    await closePop(false);
-    if (await change({ action: 'undo' })) say('Undone', false);
+    if (undoing) return;
+    undoing = true;
+    try { await closePop(false); if (await change({ action: 'undo' })) say('Undone', false); } finally { undoing = false; }
     if (document.activeElement === document.body) box.focus({ preventScroll: true });
   }
-  const setName = (who, name, join) => change({ action: 'name', who, name, join }, result => {
-    const now = person(result.who);
-    return now?.name ? `${now.name}, on ${times(count(now.id))}` : `${now ? nameOf(now) : 'Speaker'} again`;
-  });
+  const naming = new Map(); // on its way: a second Enter or click is the same request
+  function setName(who, name, join) {
+    const key = JSON.stringify([owner(), who, name]);
+    if (!naming.has(key)) naming.set(key, change({ action: 'name', who, name, join }, result => {
+      const now = person(result.who);
+      return now?.name ? `${now.name}, on ${times(count(now.id))}` : `${now ? nameOf(now) : 'Speaker'} again`;
+    }).finally(() => naming.delete(key)));
+    return naming.get(key);
+  }
 
   // ---------- The box at a name, or at selected words ----------
-  let pop = null; // { node, view, who, parts, words, key, anchor, input, made }
+  let pop = null; // { node, view, who, parts, words, key, input, made, sending: its change on the way }
   const rowNode = key => [...box.children].find(n => n.dataset.key === key) ?? null;
   const nodesOf = () => pop.words ? [] : [rowNode(pop.key)].filter(Boolean);
   const dirty = () => Boolean(pop?.input) && pop.input.value.trim().replace(/\s+/g, ' ') !== (person(pop.who)?.name ?? '');
@@ -174,7 +181,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const down = below() || (!above() && under >= over), high = Math.min(height, Math.max(150, down ? under : over));
     if (high < height) pop.node.style.maxHeight = `${high}px`;
     if (list) { // opened with the one ticked in sight
-      const now = settle && list.querySelector('[aria-checked="true"]');
+      const now = settle && list.querySelector('[aria-current]');
       list.scrollTop = now ? now.offsetTop - list.offsetTop - (list.clientHeight - now.offsetHeight) / 2 : kept;
     }
     const top = down ? at.rect.bottom + 8 : at.rect.top - 8 - high;
@@ -193,7 +200,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       pop.node.tabIndex = -1; pop.node.setAttribute('role', 'dialog');
       pane.append(pop.node);
     }
-    Object.assign(pop, { input: null, made: null }, next);
+    Object.assign(pop, { input: null, made: null, sending: null }, next);
     draw(); mark(); place(true);
     if (!pop) return; // its words are no longer there
     if (pop.input) { pop.input.focus({ preventScroll: true }); pop.input.select(); } else pop.node.focus({ preventScroll: true });
@@ -208,7 +215,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     if (audible()) row.append(playButton(pop.words ? 'Listen to these words' : 'Listen to this part', () => pop.parts));
     if (pop.view === 'who') {
       head.append(el('em', '', times(count(pop.who))));
-      const chips = el('div', 'nm-offers'), input = pop.input = field(who?.name ?? '', 'Name', pop.who, value => void save(value), list => {
+      const chips = el('div', 'nm-offers'), input = pop.input = field(chips, who?.name ?? '', 'Name', pop.who, value => void save(value), list => {
         chips.replaceChildren(...list.map(o => { const b = item(o.name, () => void save(o.name), o.at ? 'at' : ''); if (o.note) b.append(el('span', 'when', o.note)); return b; }));
         place();
       });
@@ -222,18 +229,26 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     row.append(el('span', 'nm-quote', `“${text}”`));
     const list = el('div', 'nm-people');
     for (const p of heard()) {
-      const b = item(nameOf(p), () => void give(p.id), 'nm-person'); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(p.id === pop.who));
+      const b = item(nameOf(p), () => void give(p.id), 'nm-person'); if (p.id === pop.who) b.setAttribute('aria-current', 'true');
       list.append(b);
     }
     node.replaceChildren(head, row, list, item('Someone else', () => void give(null), 'nm-new'));
     if (who && !pop.words) node.append(el('div', 'menu-sep'), item(`${who.name ? 'Rename' : 'Name'} ${nameOf(who)} everywhere…`, () => open({ view: 'who' }), 'nm-rename'));
   }
   /** A name to type, with names to pick from: arrows choose, Enter takes the chosen or the typed one. */
-  function field(value, label, who, done, show) {
+  let fields = 0;
+  function field(chips, value, label, who, done, show) {
     const input = el('input'); input.type = 'text'; input.value = value; input.maxLength = 60; input.placeholder = label; input.autocomplete = 'off'; input.spellcheck = false;
     input.setAttribute('aria-label', label);
+    chips.id = `nm-offers-${++fields}`; chips.setAttribute('role', 'listbox'); chips.setAttribute('aria-label', 'Names');
+    for (const [key, of] of [['role', 'combobox'], ['aria-autocomplete', 'list'], ['aria-controls', chips.id]]) input.setAttribute(key, of);
     let at = -1, list = [];
-    const again = () => show(list.map((o, i) => ({ ...o, at: i === at })));
+    const again = () => {
+      show(list.map((o, i) => ({ ...o, at: i === at })));
+      [...chips.children].forEach((b, i) => { b.id = `${chips.id}-${i}`; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === at)); });
+      input.setAttribute('aria-expanded', String(list.length > 0));
+      if (at < 0) input.removeAttribute('aria-activedescendant'); else input.setAttribute('aria-activedescendant', `${chips.id}-${at}`);
+    };
     input.offer = () => { at = -1; list = offers(who, input.value); again(); };
     input.oninput = input.offer;
     input.onkeydown = event => {
@@ -246,6 +261,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   /** Closes the box. A name typed in it is kept, as in the list, unless Escape gave it up. */
   async function closePop(keep = true, focus = false) {
     if (!pop) return;
+    if (pop.sending) { await pop.sending; return; }
     if (keep && dirty() && pop.input.value.trim()) { await save(pop.input.value, focus); return; }
     const { key, made, who } = pop;
     shut();
@@ -253,22 +269,25 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     if (focus) rowNode(key)?.querySelector('.nm')?.focus({ preventScroll: true });
   }
   function shut() { silence(); pop.node.remove(); pop = null; mark(); view.hold(false); }
-  async function save(value, focus = true) {
-    const { who, made, parts: chosen, key } = pop;
+  // One change at a time: another click while it is on its way waits for the same one.
+  const save = (value, focus = true) => pop.sending ??= saving(value, focus);
+  const give = who => pop.sending ??= giving(who);
+  async function saving(value, focus) {
+    const mine = pop, { who, made, parts: chosen, key } = pop;
     if (!value.trim() && made) { await closePop(false, focus); return; }
     if (value.trim().replace(/\s+/g, ' ') === (person(who)?.name ?? '')) { await closePop(false, focus); return; }
     pop.input.disabled = true;
     await setName(who, value, made);
-    if (pop) shut();
+    if (pop === mine) shut();
     if (made) reveal(chosen.at(-1));
     if (focus) (rowNode(key)?.querySelector('.nm') ?? box).focus({ preventScroll: true });
   }
   /** Only these words, or this part. */
-  async function give(who) {
-    const { parts: chosen, words } = pop;
+  async function giving(who) {
+    const mine = pop, { parts: chosen, words } = pop;
     if (who !== null && who === pop.who && !words) { await closePop(false, true); return; }
     const result = await change({ action: 'said', parts: said(chosen), who }, who === null ? null : () => `${words ? 'These words are' : 'This part is'} now ${nameOf(person(who))}’s`);
-    if (!pop) return;
+    if (pop !== mine) return;
     if (!result || who !== null) { shut(); reveal(chosen.at(-1)); box.focus({ preventScroll: true }); return; }
     // Someone new: the same box asks for the name, at the words as they stand now.
     view.hold(false); view.hold(true);
@@ -346,7 +365,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       if (!entry) {
         const node = el('div', 'nm-one'); node.dataset.voice = p.id;
         const quote = el('button', 'nm-said'), row = el('div', 'nm-row'), cell = el('div', 'nm-field'), chips = el('div', 'nm-chips'); chips.hidden = true;
-        const input = field('', `Speaker ${p.letter}`, p.id, value => void next(p.id, value), offered => {
+        const input = field(chips, '', `Speaker ${p.letter}`, p.id, value => void next(p.id, value), offered => {
           chips.hidden = !offered.length || document.activeElement !== input;
           chips.replaceChildren(...offered.map(o => {
             const b = el('button', `nm-chip${o.at ? ' at' : ''}`), face = el('span', '', o.name); b.tabIndex = -1;
@@ -433,6 +452,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     drawn: () => { drawList(); },
     /** Another meeting is shown, or the transcript is not. */
     leave() { if (pop) { pop.node.remove(); pop = null; mark(); } silence(); view.hold(false); listOpen = false; entries.clear(); all.replaceChildren(); toast.hidden = true; clearTimeout(toastTimer); },
-    recording: () => silence(),
+    /** Something else is played, or a recording starts. */
+    quiet: silence,
   };
 }

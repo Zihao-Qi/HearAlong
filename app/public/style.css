@@ -610,8 +610,8 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .plans .menu-item:focus-visible { box-shadow: none; }
 .menu-item:disabled, .menu-item[aria-disabled="true"] { opacity: .45; cursor: not-allowed; background: transparent; }
 .menu-item { position: relative; }
-.menu-item[aria-checked="true"] { font-weight: 600; background: var(--accent-tint); color: var(--accent-ink); padding-right: 30px; }
-.menu-item[aria-checked="true"]::after { content: "✓"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; }
+.menu-item:is([aria-checked="true"], [aria-current="true"]) { font-weight: 600; background: var(--accent-tint); color: var(--accent-ink); padding-right: 30px; }
+.menu-item:is([aria-checked="true"], [aria-current="true"])::after { content: "✓"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; }
 .menu-item .when { font-size: 12px; font-weight: 400; color: var(--muted); }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--line); }
 .menu-label { padding: 4px 10px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
