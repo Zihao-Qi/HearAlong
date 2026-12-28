@@ -1,8 +1,5 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, rename, rm, statfs } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { ultraDirectory } from '../apple-speech.ts';
+import { installPinned, pinnedBytes, verifyPinned, type PinnedModel } from './pinned-files.ts';
 
 // Parakeet Ultra by Moondream (NVIDIA Parakeet TDT v3), Core ML conversion by FluidInference, CC BY 4.0.
 // AnySpeechRecognizer supplies its own frontend. No second encoder or unused preprocessor.
@@ -22,59 +19,12 @@ export const ultraFiles = [
   ['JointDecisionv3.mlmodelc/weights/weight.bin', 12642764, '3f310b85b82341c53ec383025ab094a4e462ee1c592e1ad7c6bfe39cff66ca25'],
   ['parakeet_vocab.json', 151122, '7ec60e05f1b24480736ec0eed40900f4626bce1fa9a60fd700ec7e2a59198735'],
 ] as const;
-export const ultraBytes = ultraFiles.reduce((sum, [, size]) => sum + size, 0);
+const model: PinnedModel = { name: 'Ultra', base, stage: '.ultra-', files: ultraFiles };
+export const ultraBytes = pinnedBytes(model);
 
 /** A bundle becomes selectable only after the complete pinned manifest has been verified. */
-export async function verifyUltra(directory: string) {
-  const root = ultraDirectory(directory);
-  try {
-    if (!(await lstat(root)).isDirectory()) return false;
-    for (const [name, size, sha] of ultraFiles) {
-      const path = join(root, name), info = await lstat(path);
-      if (!info.isFile() || info.size !== size) return false;
-      const hash = createHash('sha256');
-      for await (const part of createReadStream(path)) hash.update(part);
-      if (hash.digest('hex') !== sha) return false;
-    }
-    return true;
-  } catch { return false; }
-}
+export const verifyUltra = (directory: string) => verifyPinned(model, ultraDirectory(directory));
 
-/** Only an explicit Download & use starts a transfer. Never modify an existing directory in place. */
-export async function installUltra(directory: string, signal: AbortSignal, fetchFile = fetch) {
-  const root = ultraDirectory(directory), parent = dirname(root);
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  if (await lstat(root).catch(() => null)) {
-    if (await verifyUltra(directory)) return;
-    throw new Error(`The Ultra model is incomplete or damaged. Move ${root} aside and retry.`);
-  }
-  const space = await statfs(parent);
-  if (space.bavail * space.bsize < ultraBytes + 100_000_000) throw new Error('Free at least 732 MB to download Ultra.');
-  const stage = await mkdtemp(join(parent, '.ultra-'));
-  try {
-    for (const [name, size, sha] of ultraFiles) {
-      signal.throwIfAborted();
-      const path = join(stage, name);
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      const file = await open(path, 'wx', 0o600);
-      try {
-        const response = await fetchFile(base + name, { signal });
-        if (response.status !== 200 || !response.body) {
-          await response.body?.cancel(); throw new Error(`Ultra download returned HTTP ${response.status}.`);
-        }
-        const hash = createHash('sha256');
-        let bytes = 0;
-        for await (const part of response.body) {
-          signal.throwIfAborted();
-          bytes += part.length;
-          if (bytes > size) throw new Error('Unexpected Ultra file size.');
-          hash.update(part);
-          await file.writeFile(part);
-        }
-        if (bytes !== size || hash.digest('hex') !== sha) throw new Error(`Ultra file verification failed: ${name}.`);
-      } finally { await file.close(); }
-    }
-    signal.throwIfAborted();
-    await rename(stage, root);
-  } finally { await rm(stage, { recursive: true, force: true }); }
-}
+/** Only an explicit Download & use starts a transfer. */
+export const installUltra = (directory: string, signal: AbortSignal, fetchFile: Parameters<typeof installPinned>[3] = fetch) =>
+  installPinned(model, ultraDirectory(directory), signal, fetchFile);

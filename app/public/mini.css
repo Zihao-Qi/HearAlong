@@ -54,6 +54,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pending-preview { color: var(--muted); overflow-wrap: anywhere; user-select: none; -webkit-user-select: none; }
 .lines.plain .ln, .lines.plain .pending-ln { grid-template-columns: minmax(0, 1fr); }
 .lines.plain .who { display: none; }
+/* People told apart in a room: the name above their words, as in the transcript. */
+.lines.room .ln, .lines.room .pending-ln { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.lines.room .who { text-transform: none; letter-spacing: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lines.room .who:empty { display: none; }
+.lines.room .finals { gap: 7px; }
 .who { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; line-height: 18px; color: var(--accent-ink); }
 .who.them { color: var(--them); }
 .draft, .empty { color: var(--muted); user-select: none; -webkit-user-select: none; }

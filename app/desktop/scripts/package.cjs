@@ -91,15 +91,19 @@ function pruneModules(modules) {
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'footprint'), join(source, 'native/footprint.swift')]);
   run('/usr/bin/swiftc', ['-parse-as-library', '-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'apple-speech'), join(source, 'native/apple-speech.swift')]);
   const speech = join(cache, 'speech');
-  run('/usr/bin/swift', ['build', '--package-path', join(source, 'native'), '--scratch-path', speech,
-    '--cache-path', join(cache, 'swiftpm'), '--disable-automatic-resolution', '-c', 'release', '--product', 'parakeet-ultra']);
-  cpSync(join(speech, 'release/parakeet-ultra'), join(bin, 'parakeet-ultra'));
+  for (const helper of ['parakeet-ultra', 'voices']) {
+    run('/usr/bin/swift', ['build', '--package-path', join(source, 'native'), '--scratch-path', speech,
+      '--cache-path', join(cache, 'swiftpm'), '--disable-automatic-resolution', '-c', 'release', '--product', helper]);
+    cpSync(join(speech, 'release', helper), join(bin, helper));
+  }
   const checkouts = join(speech, 'checkouts');
   for (const project of readdirSync(checkouts)) {
     for (const file of readdirSync(join(checkouts, project)).filter(name => /^(LICENSE|NOTICE)(\.|$)/i.test(name))) {
       cpSync(join(checkouts, project, file), join(resources, 'THIRD-PARTY-LICENSES', `${project}-${file}`));
     }
   }
+  // What FluidAudio's voice code includes from others.
+  for (const name of ['fastcluster', 'vbx']) cpSync(join(checkouts, 'FluidAudio/ThirdPartyLicenses', `${name}-LICENSE.md`), join(resources, 'THIRD-PARTY-LICENSES', `FluidAudio-${name}-LICENSE.md`));
   run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx26.0', '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'hearalong-capture'),
     ...['AppAudio.swift', 'AudioPipeline.swift', 'AppCaptureClient.swift', 'capture-main.swift'].map(file => join(source, 'launcher', file))]);
   run('/usr/bin/swiftc', [...HARE_SWIFT, '-module-cache-path', join(cache, 'swift'), '-o', join(bin, 'hearalong-hare'), ...HARE_SOURCES.map(file => join(source, 'launcher', file))]);

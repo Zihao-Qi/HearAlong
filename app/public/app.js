@@ -2,6 +2,7 @@ import { stamp, TYPE_LABELS, NOTICES, SAVING_BEHIND_FRAMES } from '/live-shared.
 import { transcriptionStorageMessage } from '/storage-error.js';
 import { choosePlansApi, createPlansView, progressCard } from '/plans.js';
 import { createTranscriptView } from '/transcript-view.js';
+import { createNames } from '/names.js';
 import { createListenPlayer } from '/listen.js';
 import { createSegmentsPoll } from '/segments-poll.js';
 import { createMeetingSearch } from '/meeting-search.js';
@@ -40,7 +41,7 @@ let busy = false;
 let glossaryOwner = null; // the meeting whose glossary is open in the editor
 let selectionGeneration = 0;
 let statusSequence = 0;
-const view = createTranscriptView($('transcript'), { segmentNode, listen: ms => listen.open(ms), canListen: () => !sampleShown(), changed: updateJump,
+const view = createTranscriptView($('transcript'), { segmentNode, nameNode: row => names.nameNode(row), listen: ms => listen.open(ms), canListen: () => !sampleShown(), changed: updateJump,
   emptyText: snapshot => emptyTranscriptText(snapshot), emptyAction: () => meetingId ? null : emptySampleButton });
 const listen = createListenPlayer($('transcript-pane'), { owner: () => meetingId,
   recording: () => Boolean(capture || requestingMic || micTest || status?.recordingAnywhere),
@@ -53,6 +54,12 @@ const meetingSearch = createMeetingSearch({ request: api, current: () => meeting
   },
   unmark: unmarkLines,
   transcript: () => lastSnapshot && { owner: lastSnapshot.meetingId, lines: lastSnapshot.segments } });
+const names = createNames({ box: $('transcript'), pane: $('transcript-pane'), view, owner: () => meetingId, snapshot: () => lastSnapshot,
+  get: path => api(path), post: (path, data) => post(path, data),
+  // Waits for a fetch on its way: that one may have been answered before the change.
+  refresh: async () => { while (segmentsBusy) await new Promise(resolve => setTimeout(resolve, 20)); await refreshSegments(); },
+  audible: () => !(capture || requestingMic || micTest || status?.recordingAnywhere) && status?.meetings.find(m => m.id === meetingId)?.audioRemovedAt == null,
+  quiet: () => listen.close(), jump: id => { void scrollToSegment(meetingId, id); }, changed: () => renderChecklist() });
 // The mini view (M7): the helper's native floating window, or without the helper Chrome's Picture-in-Picture window; see openMini.
 const mini = { win: null, revealed: 0, byItself: false, saves: 0 }; // byItself: the user's setting, open it when they leave the app; saves: changes saved here
 const miniSupported = () => 'documentPictureInPicture' in window;
@@ -130,17 +137,20 @@ function inlineError(control, message) {
 let citedLines = new Set();
 function segmentNode(segment) {
   const span = el('span');
+  // `from`: where this part begins in its line, when several people said it.
+  const from = segment.from ?? 0;
   span.dataset.id = segment.id;
-  span.id = `transcript-${segment.id}`;
+  if (from) span.dataset.from = String(from); else span.id = `transcript-${segment.id}`;
   if (citedLines.has(segment.id)) span.classList.add('cited');
   let at = 0;
   for (const edit of [...segment.edits].sort((a, b) => a.start - b.start)) {
-    if (edit.start < at || edit.end > segment.text.length) continue;
-    span.append(segment.text.slice(at, edit.start));
-    const fixed = el('span', segment.text.slice(edit.start, edit.end), 'fix');
+    const start = edit.start - from, end = edit.end - from;
+    if (start < at || end > segment.text.length) continue;
+    span.append(segment.text.slice(at, start));
+    const fixed = el('span', segment.text.slice(start, end), 'fix');
     fixed.title = `Heard: “${edit.from}” — corrected from the project glossary`;
     span.append(fixed);
-    at = edit.end;
+    at = end;
   }
   span.append(`${segment.text.slice(at)} `);
   return span;
@@ -164,7 +174,7 @@ $('jump').onclick = () => view.follow();
 let menuSelection = null; // {owner, text, segmentIds} captured when the menu opened
 let menuTimer;
 function selectedSegments(range) {
-  return [...$('transcript').querySelectorAll('span[data-id]')].filter(span => range.intersectsNode(span)).map(span => span.dataset.id);
+  return [...new Set([...$('transcript').querySelectorAll('span[data-id]')].filter(span => range.intersectsNode(span)).map(span => span.dataset.id))];
 }
 function closeSelectionMenu() {
   $('selection-menu').hidden = true;
@@ -176,7 +186,9 @@ function renderSelectionActions() {
   // The sample offers only what it has an answer for; the menu is then as wide as its buttons.
   const ready = sampleShown() ? sampleActions(menuSelection?.segmentIds ?? [], menuSelection?.text ?? '') : null;
   $('selection-menu').classList.toggle('ready-made', Boolean(ready));
-  for (const button of $('selection-menu').querySelectorAll('.selection-actions button')) {
+  const range = activeRange();
+  $('said-by').hidden = Boolean(ready) || !range || !names.canSay(range);
+  for (const button of $('selection-menu').querySelectorAll('.selection-actions button[data-action]')) {
     button.hidden = ready ? !ready.includes(button.dataset.action) : button.dataset.action === 'lookUp' && actionsView.web !== true;
   }
 }
@@ -190,7 +202,7 @@ function placeSelectionMenu() {
   const ids = selectedSegments(range);
   // Spoken words only: times and speaker labels are not part of what was said.
   const fragment = range.cloneContents();
-  fragment.querySelectorAll('time, .capture-gap, .draft-selection-note').forEach(n => n.remove());
+  fragment.querySelectorAll('time, .nm, .capture-gap, .draft-selection-note').forEach(n => n.remove());
   const text = fragment.textContent.replace(/\s+/g, ' ').trim();
   if (!ids.length || !text) { closeSelectionMenu(); return; }
   menuSelection = { owner: meetingId, text, segmentIds: ids };
@@ -224,7 +236,12 @@ const MATERIAL_ACTIONS = new Set(['answer', 'findSource']);
 const materialsHint = () => typeof layoutView !== 'undefined' && layoutView.compact
   ? 'This needs your project files: use Add materials in the meeting menu, top left.'
   : 'This needs your project files: use Add materials next to the meeting name.';
-for (const button of $('selection-menu').querySelectorAll('.selection-actions button')) {
+$('said-by').onclick = guarded(async () => {
+  const range = activeRange();
+  if (range) await names.saidBy(range.cloneRange());
+  closeSelectionMenu();
+});
+for (const button of $('selection-menu').querySelectorAll('.selection-actions button[data-action]')) {
   button.onclick = guarded(async event => {
     const action = button.dataset.action;
     if (!menuSelection) return;
@@ -357,6 +374,7 @@ async function refreshSegments() {
     if (typeof snapshot.mini?.opensItself === 'boolean' && !$('mini-by-itself').dataset.running && mini.saves === savesBefore) $('mini-by-itself').checked = mini.byItself = snapshot.mini.opensItself;
     if (snapshot.shuttingDown) quitting();
     renderTranscript(snapshot.segments, snapshot);
+    names.drawn();
     meetingSearch.drawn(requested, snapshot.segments);
     renderLive(snapshot);
     // A Stop asked from the mini view, also here in case this page's uploads are stuck (normally it comes with a frame's reply).
@@ -563,6 +581,7 @@ function selectMeeting(id) {
   $('save-glossary').hidden = true;
   $('search-results').replaceChildren();
   store.set('meeting-id', id ?? '');
+  names.leave();
   view.reset();
   citedLines = new Set();
   meetingSearch.moved(id);
@@ -1027,11 +1046,10 @@ async function scrollToSegment(owner, segmentId, citedIds = [segmentId], { found
   view.jumped();
   unmarkLines();
   citedLines = new Set([node.dataset.id, ...citedIds]);
-  node.classList.remove('flash');
-  void node.offsetWidth;
-  node.classList.add('flash');
-  node.classList.add('cited');
-  for (const id of citedIds) $('transcript').querySelector(`span[data-id="${CSS.escape(id)}"]`)?.classList.add('cited');
+  // All of the line, also where several people said it.
+  const parts = id => $('transcript').querySelectorAll(`span[data-id="${CSS.escape(id)}"]`);
+  for (const part of parts(node.dataset.id)) { part.classList.remove('flash'); void part.offsetWidth; part.classList.add('flash', 'cited'); }
+  for (const id of citedIds) for (const part of parts(id)) part.classList.add('cited');
   updateJump();
 }
 function noteControl(text, cites, record, owner) {
@@ -2283,6 +2301,7 @@ async function loadSettings() {
   try {
     const settings = await api('/api/settings');
     $('audio-retention').value = settings.audioRetention;
+    void refreshSpeakerNames();
     $('board-model').value = settings.boardModel;
     $('auto-answers').checked = settings.autoAnswers !== false;
     $('auto-answers').closest('label').hidden = !settings.autoAnswersEnabled;
@@ -2333,6 +2352,19 @@ $('audio-retention').onchange = guarded(async () => {
   try { await send('/api/settings', 'PUT', { audioRetention: $('audio-retention').value }); }
   finally { await loadSettings(); }
 });
+// Speaker names: turning them on the first time downloads their model, told here while it runs.
+let speakerNamesTimer;
+async function refreshSpeakerNames(on) {
+  clearTimeout(speakerNamesTimer);
+  const s = on === undefined ? await api('/api/setup/voices') : await send('/api/setup/voices', 'PUT', { on });
+  $('speaker-names').closest('label').hidden = !s.available;
+  $('speaker-names').checked = s.on;
+  $('speaker-names-note').textContent = s.on && s.percent !== null ? `Downloading… ${s.percent}%`
+    : s.on && s.error ? 'The download was interrupted. Turn this off and on to try again.'
+    : `Tells apart who speaks in a room, on this Mac.${s.installed ? '' : ` Downloads ${s.megabytes} MB once (NVIDIA Nemotron 3).`}`;
+  if (s.percent !== null) speakerNamesTimer = setTimeout(() => { refreshSpeakerNames().catch(error => log(error.message, true)); }, 1000);
+}
+$('speaker-names').onchange = guarded(() => refreshSpeakerNames($('speaker-names').checked));
 function renderOlderAudio(notice) {
   $('older-audio').hidden = !notice;
   if (notice) $('older-audio-text').textContent = `Remove the audio of ${notice.count} older meetings (${(notice.bytes / 1_000_000).toFixed(1)} MB)? Transcripts and notes are kept.`;
@@ -3697,13 +3729,13 @@ function placeChecklist() {
   const host = layoutView.compact ? $('board-panel') : $('board-pane');
   if (box.parentElement !== host) host.insertBefore(box, layoutView.compact ? host.firstElementChild : document.querySelector('#board-pane > .pane-head'));
 }
-/** Notes, then Project (project meetings), then Plans: what is done, running, or one button to do next. */
+/** Names (a meeting in a room), Notes, then Project (project meetings), then Plans: what is done, running, or one button to do next. */
 function checklistSteps() {
   // Each action is bound to the meeting it was drawn for: after a switch it does nothing (the list is redrawn at once anyway).
   const owner = meetingId, here = () => owner === meetingId;
   const notes = notesView.owner === meetingId ? notesView.data : null;
   const written = Boolean(notes?.notes);
-  const steps = [];
+  const steps = [names.step()].filter(Boolean); // who said what (names.js): one may leave it, so it never keeps the list from being done
   const writing = notes?.job?.state === 'running' || notes?.job?.state === 'queued';
   steps.push({ id: 'notes', label: 'Notes', ...(writing ? { note: 'writing…' } : written ? { note: 'done', done: true }
     : notes ? { button: 'Write', primary: true, disabled: $('write-notes').disabled, run: async () => { if (here()) await writeNotesFor(owner); } } : { note: '' }) });
@@ -3740,12 +3772,12 @@ function renderChecklist() {
   delete box.dataset.signature;
   const shown = checklistShown();
   const steps = shown ? checklistSteps() : [];
-  const allDone = steps.length > 0 && steps.every(s => s.done);
+  const allDone = steps.length > 0 && steps.every(s => s.done || (s.optional && !s.open));
   // Something left that is on screen (a line still loading, with no note or button, is not; nor a list on a compact tab not shown).
   const onScreen = shown && (box.parentElement?.getClientRects().length ?? 0) > 0;
-  if (onScreen && steps.some(s => !s.done && (s.button || s.note))) checklistView.watched = meetingId;
+  if (onScreen && steps.some(s => !s.done && !s.optional && (s.button || s.note))) checklistView.watched = meetingId;
   const open = !allDone || checklistView.unfolded.has(meetingId) || checklistView.watched === meetingId;
-  const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary])]);
+  const signature = JSON.stringify([shown, meetingId, open, allDone, steps.map(s => [s.id, s.note, s.button, s.disabled, s.primary, s.open, Boolean(s.toggle)])]);
   if (signature === checklistView.signature) return;
   checklistView.signature = signature;
   box.hidden = !shown;
@@ -3774,8 +3806,13 @@ function renderChecklist() {
       row.dataset.step = step.id;
       // The label opens its tab.
       const label = focusKey(el('button', step.label, 'checklist-label'), `checklist:${step.id}`);
-      label.setAttribute('aria-label', `Open ${step.label}`);
-      label.onclick = () => openPane(step.id);
+      if (step.optional) {
+        // Its list opens in place.
+        label.disabled = !step.toggle; label.setAttribute('aria-expanded', String(step.open)); label.onclick = () => step.toggle();
+      } else {
+        label.setAttribute('aria-label', `Open ${step.label}`);
+        label.onclick = () => openPane(step.id);
+      }
       row.append(label);
       if (step.button) {
         const act = focusKey(el('button', step.button, `button small-button${step.primary ? ' primary' : ''}`), `checklist:${step.id}:act`);
@@ -3784,6 +3821,7 @@ function renderChecklist() {
         row.append(act);
       } else if (step.note) row.append(el('span', step.note, 'muted small checklist-note'));
       box.append(row);
+      if (step.list) box.append(step.list);
     }
   });
 }

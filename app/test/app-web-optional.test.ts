@@ -46,7 +46,7 @@ function selectionFixture(web: boolean | null, sample = false) {
     menu.append(button);
   }
   const query = menu.querySelectorAll.bind(menu);
-  menu.querySelectorAll = selector => query(selector === '.selection-actions button' ? 'button' : selector);
+  menu.querySelectorAll = selector => query(selector?.startsWith('.selection-actions button') ? 'button' : selector);
   const rect = { top: 100, bottom: 120, left: 10, width: 600 };
   Object.assign(menu, { style: {}, offsetWidth: 300, offsetHeight: 60 });
   Object.assign($('transcript'), { contains: () => true, parentElement: { getBoundingClientRect: () => rect }, getBoundingClientRect: () => rect,
@@ -55,7 +55,7 @@ function selectionFixture(web: boolean | null, sample = false) {
     cloneContents: () => ({ textContent: 'Selected speech', querySelectorAll: () => [] }) };
   const actionsView = { web, owner: 'm1', sequence: 0 };
   const context = { $, sampleShown: () => sample, sampleActions: () => ['explain', 'compute'], document: doc, window: { getSelection: () => ({ rangeCount: 1, isCollapsed: false, getRangeAt: () => range }) },
-    activeRange: () => range, actionsView, meetingId: 'm1', guarded: (fn: unknown) => fn,
+    activeRange: () => range, names: { canSay: () => false }, actionsView, meetingId: 'm1', guarded: (fn: unknown) => fn,
     clearTimeout() {}, setTimeout() {}, api: async () => ({ jobs: [], enabled: true, materials: false, web: actionsView.web }),
     renderActions() {}, updateBoardBadge() {}, startAction() {} };
   const source = app.slice(app.indexOf('// Selection menu (M3):'), app.indexOf('// ---------- Polling ----------'));

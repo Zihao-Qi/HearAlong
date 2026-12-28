@@ -16,7 +16,7 @@ export const nativeModels = [
 ] as const;
 export type NativeModel = typeof nativeModels[number];
 export const ultraDirectory = (directory: string) => join(directory, 'models', 'parakeet-ultra-coreml');
-const bin = fileURLToPath(new URL(process.env.HEARALONG_PACKAGED === '1' ? '../../bin/' : '../artifacts/bin/', import.meta.url));
+export const bin = fileURLToPath(new URL(process.env.HEARALONG_PACKAGED === '1' ? '../../bin/' : '../artifacts/bin/', import.meta.url));
 export function helper(model: NativeModel) { return join(bin, model.id === ULTRA ? 'parakeet-ultra' : 'apple-speech'); }
 export function hasHelper(model: NativeModel) {
   return process.platform === 'darwin' && process.arch === 'arm64' && existsSync(helper(model));

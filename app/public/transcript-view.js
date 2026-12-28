@@ -1,7 +1,9 @@
-import { paragraphsOf, stamp } from './live-shared.js';
+import { paragraphsOf, partsOf, stamp } from './live-shared.js';
 import { composePreview, coversTime, overlapsTime, midpoint, wordText } from './preview-composition.js';
 import { captureGapText, mergeCaptureGaps } from './capture-gaps.js';
 
+/** A line of a room can stand in several places, one for each person who said a part of it (partsOf). */
+const partKey = segment => segment.part ?? segment.id;
 const chunkOf = id => id.includes(':') ? id.slice(0, id.lastIndexOf(':')) : id;
 // MIN_WORD_MS in src/word-ends.ts: finals are capped there, preview words are not, so a preview word before a pause lasts through it.
 // A capped final word is only cut back to at least this long, so the point below, at most 200 ms after the word's start, falls
@@ -65,9 +67,10 @@ export function transcriptRows(snapshot) {
   const rows = [];
   const gaps = mergeCaptureGaps(snapshot.captureGaps ?? []);
   const previews = composePreview(snapshot.drafts, snapshot.pending, snapshot.segments).flatMap(p => gapBoundedPreviews(p, gaps));
-  const segments = snapshot.segments ?? [];
+  const people = snapshot.voices?.show ? new Map(snapshot.voices.people.map(p => [p.id, p])) : null;
+  const segments = people ? (snapshot.segments ?? []).flatMap(partsOf) : snapshot.segments ?? [];
   const firstInChunk = new Map();
-  for (const segment of segments) if (!firstInChunk.has(chunkOf(segment.id))) firstInChunk.set(chunkOf(segment.id), segment.id);
+  for (const segment of segments) if (!firstInChunk.has(chunkOf(segment.id))) firstInChunk.set(chunkOf(segment.id), partKey(segment));
   const barriers = [...previews.map(p => ({ startMs: p.startMs, speaker: snapshot.labelled ? p.speaker : undefined })),
     ...gaps.map(g => ({ startMs: g.atMs, all: true })), ...(snapshot.paragraphBarriers ?? [])];
   for (const p of paragraphsOf(segments, barriers)) {
@@ -81,14 +84,20 @@ export function transcriptRows(snapshot) {
   for (const gap of gaps) rows.push({ key: `gap:${gap.fromWallMs}`, kind: 'gap', gap, gapText: captureGapText(gap),
     startMs: gap.atMs, endMs: gap.atMs, segments: [] });
   const ordered = gaps.length ? coalesceGapRows(rows) : rows.sort(compareRows);
-  for (const row of ordered) row.signature = JSON.stringify([row.signature, row.preview?.text, row.speaker, row.gapText]);
+  let speaking;
+  for (const row of ordered) {
+    // A name stands where someone starts to speak; in their next paragraphs it is there on hover only.
+    if (row.segments[0]?.room && row.speaker) { row.person = people.get(row.speaker); row.starts = row.speaker !== speaking; }
+    if (row.kind !== 'gap') speaking = row.person?.id;
+    row.signature = JSON.stringify([row.signature, row.preview?.text, row.speaker, row.gapText, ...(row.person ? [row.starts, row.person.name] : [])]);
+  }
   return ordered;
 }
 
 const compareRows = (a, b) => a.startMs - b.startMs || (Number(b.kind === 'gap') - Number(a.kind === 'gap')) || a.key.localeCompare(b.key);
 
 /** Keyed, synchronous handoffs. A drag holds the render; a lingering selection holds only its intersecting rows. */
-export function createTranscriptView(box, { segmentNode, listen = () => {}, canListen = () => true, changed = () => {},
+export function createTranscriptView(box, { segmentNode, nameNode = () => null, listen = () => {}, canListen = () => true, changed = () => {},
   emptyText = () => 'Waiting for transcribed speech…', emptyAction = () => null }) {
   const view = { paragraphs: new Map(), following: true };
   const displayed = new Map();
@@ -101,6 +110,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
   };
   let jumping = false; // the app's own scroll to a line is on its way: leaving the end is not being there
   let place = null, placeTimer, placeSize, saveDue = false; // the reader's line (see savePlace), the box size then, a save pending
+  let shownLines = new Map(); // the lines of a room as they are on screen, whole
   let snapshot, down = false, pointer = null, draftDrag = null, setTop = box.scrollTop, selectionAnchor = null;
   let draftNote = null, noteTimer, transcriptSelected = false, heardMs = null, userScrolledAt = 0;
   const selectionRanges = () => {
@@ -109,7 +119,13 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
     return Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i)).filter(range => range.intersectsNode(box));
   };
   const selected = () => selectionRanges().length > 0;
-  const blocked = () => down || selected();
+  let holding = false; // a box about these lines is open (names.js): they stay as they are until it closes
+  const blocked = () => down || holding || selected();
+  /** The part of a line that holds this character, and the character's place in it. */
+  const partAt = (id, offset = 0) => {
+    const parts = [...box.querySelectorAll(`[data-id="${CSS.escape(id)}"]`)], line = parts.findLast(n => Number(n.dataset.from ?? 0) <= offset) ?? parts[0] ?? null;
+    return { line, offset: Math.max(0, offset - Number(line?.dataset.from ?? 0)) };
+  };
   // Where it already is, nothing is set: that would end a smooth scroll that is still on its way (to a cited line, while a poll redraws).
   const scrollTo = top => { if (Math.abs(top - box.scrollTop) >= .5) box.scrollTop = top; setTop = box.scrollTop; };
   const visible = () => Boolean(box.offsetParent) && box.clientHeight > 0;
@@ -148,7 +164,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       if (line && node) {
         const prefix = document.createRange(); prefix.selectNodeContents(line); prefix.setEnd(caret.startContainer, caret.startOffset);
         return { range, y: range.getBoundingClientRect().top, node, nodeY: node.getBoundingClientRect().top,
-          segmentId: line.dataset.id, segmentY: line.getBoundingClientRect().top, offset: prefix.toString().length };
+          segmentId: line.dataset.id, segmentY: line.getBoundingClientRect().top, offset: Number(line.dataset.from ?? 0) + prefix.toString().length };
       }
       if (node) {
         const model = displayed.get(node.dataset.key), preview = node.querySelector('.preview-text'), word = model?.preview?.words[0];
@@ -208,8 +224,8 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
     // over the older place. Keep where they are now and remember it.
     if (saveDue) { savePlace(); changed(); return; }
     if (!place) { changed(); return; }
-    const line = place.segmentId ? box.querySelector(`[data-id="${CSS.escape(place.segmentId)}"]`) : null;
-    const caret = line && place.offset !== undefined ? caretIn(line, place.offset) : undefined;
+    const { line, offset } = place.segmentId ? partAt(place.segmentId, place.offset) : { line: null };
+    const caret = line && place.offset !== undefined ? caretIn(line, offset) : undefined;
     // A paragraph fallback measures what anchor() measured: a live preview's text, else the paragraph.
     const node = place.node?.isConnected ? place.node.querySelector('.preview-text') ?? place.node : null;
     const target = caret ?? line ?? node;
@@ -262,7 +278,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       button.textContent = stamp(row.startMs); button.setAttribute('aria-label', `Listen from ${stamp(row.startMs)}`);
       button.onclick = () => listen(row.startMs); time.append(button);
     } else time.textContent = stamp(row.startMs);
-    if (row.speaker) { const who = document.createElement('span'); who.className = 'speaker'; who.textContent = row.speaker; time.append(who); }
+    if (row.speaker && !row.person) { const who = document.createElement('span'); who.className = 'speaker'; who.textContent = row.speaker; time.append(who); }
     const text = document.createElement('p');
     for (const segment of row.segments) {
       const line = segmentNode(segment);
@@ -279,17 +295,20 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       preview.textContent = `${row.segments.length ? ' ' : ''}${row.preview.text}`;
       text.append(preview);
     }
-    node.className = `para${row.kind === 'gap' ? ' capture-gap' : ''}${row.speaker === 'Me' ? ' me' : row.speaker === 'Them' ? ' them' : ''}`;
+    const name = row.person ? nameNode(row) : null, body = name ? document.createElement('div') : text;
+    if (name) { body.className = 'spoken'; body.append(name, text); }
+    node.className = `para${name ? row.starts ? ' named starts' : ' named' : ''}${row.kind === 'gap' ? ' capture-gap' : ''}${row.speaker === 'Me' ? ' me' : row.speaker === 'Them' ? ' them' : ''}`;
     node.setAttribute('aria-hidden', row.segments.length || row.kind === 'gap' ? 'false' : 'true');
     node.dataset.kind = row.kind;
     node.dataset.ids = row.segments.map(s => s.id).join(' ');
     node.dataset.start = String(row.startMs);
     node.dataset.end = String(row.endMs);
     node.dataset.signature = row.signature;
-    node.replaceChildren(time, text);
+    node.dataset.person = row.person?.id ?? '';
+    node.replaceChildren(time, body);
   }
   function aroundSelection(rows, held) {
-    const ids = new Set(held.flatMap(r => r.segments.map(s => s.id)));
+    const ids = new Set(held.flatMap(r => r.segments.map(partKey)));
     const claims = held.filter(r => r.preview).map(r => r.preview);
     // Protect this composed run's displayed words, not its parent stream's committed interval.
     // A merged post-cut lane may contain words from several owners, each with gaps elsewhere on screen.
@@ -311,7 +330,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
         if (!heldGap) remaining.push(row);
         continue;
       }
-      const segments = row.segments.filter(s => !ids.has(s.id) && !chunks.has(chunkOf(s.id)));
+      const segments = row.segments.filter(s => !ids.has(partKey(s)) && !chunks.has(chunkOf(s.id)));
       const words = row.preview?.words.filter(w => !owns(row.preview.source, handoffAt(w)));
       if (!segments.length && !words?.length) continue;
       if (segments.length === row.segments.length && (!words || words.length === row.preview.words.length) && !heldKeys.has(row.key)) { remaining.push(row); continue; }
@@ -319,10 +338,10 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       // Approved selection exception: an immutable held lane gets one temporary growth row.
       // Ordinary reconciliation merges it into that same lane node when the selection clears.
       remaining.push({ ...row, segments, preview,
-        key: heldKeys.has(row.key) ? `growth:${row.key}:${segments[0]?.id ?? words[0].startMs}` : row.key,
+        key: heldKeys.has(row.key) ? `growth:${row.key}:${(segments[0] && partKey(segments[0])) ?? words[0].startMs}` : row.key,
         startMs: Math.min(...segments.map(s => s.startMs), preview?.startMs ?? Infinity),
         endMs: Math.max(...segments.map(s => s.endMs), preview?.endMs ?? -Infinity),
-        signature: JSON.stringify([row.signature, segments.map(s => s.id), preview?.text]) });
+        signature: JSON.stringify([row.signature, segments.map(partKey), preview?.text]) });
     }
     // If a held tail blocks a whole final segment, keep the other, previously visible words of that handoff too.
     // They can still be superseded by a new preview; only the indivisible final waits for the selection to clear.
@@ -345,7 +364,7 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
   function render(next, preserve = false, released = false) {
     observeScroll();
     snapshot = next;
-    if (down) return;
+    if (down || holding) return;
     const ranges = selectionRanges();
     if (ranges.length) transcriptSelected = true;
     const frozen = new Set([...view.paragraphs].filter(([, node]) => ranges.some(range => range.intersectsNode(node))).map(([key]) => key));
@@ -356,10 +375,14 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       node, nodeY: (model?.preview ? node.querySelector('.preview-text') : node)?.getBoundingClientRect().top, ids: model?.segments.map(s => s.id),
       at: word && handoffAt(word), source: model?.preview?.source } : selectionAnchor ?? anchor();
     const oldHeight = box.scrollHeight, oldTop = box.scrollTop;
-    const incoming = transcriptRows(next);
-    const rows = frozen.size ? aroundSelection(incoming, [...box.children].filter(node => frozen.has(node.dataset.key)).map(node => displayed.get(node.dataset.key))) : incoming;
+    const held = [...box.children].filter(node => frozen.has(node.dataset.key)).map(node => displayed.get(node.dataset.key));
+    // Voices known meanwhile may cut a line anew: one that is partly in the selection stays cut as it is shown.
+    const kept = new Map(held.flatMap(r => r.segments.filter(s => s.room).map(s => [s.id, shownLines.get(s.id)])));
+    const incoming = transcriptRows(kept.size ? { ...next, segments: next.segments.map(s => kept.get(s.id) ?? s) } : next);
+    const rows = frozen.size ? aroundSelection(incoming, held) : incoming;
     const wanted = new Set(rows.map(r => r.key));
     for (const [key, node] of view.paragraphs) if (!wanted.has(key)) { node.remove(); view.paragraphs.delete(key); displayed.delete(key); }
+    shownLines = new Map((next.voices?.show ? next.segments : []).map(s => [s.id, kept.get(s.id) ?? s]));
     let previous = null, firstActive = ![...frozen].some(key => view.paragraphs.get(key).id === 'live-draft');
     for (const row of rows) {
       let node = view.paragraphs.get(row.key);
@@ -402,10 +425,10 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
       const rangeLive = reading.range?.startContainer.isConnected && (reading.range.startContainer.nodeType === Node.TEXT_NODE || ranges.length > 0);
       const replacement = rows.flatMap(r => r.segments).find(s => s.id === reading.segmentId || reading.ids?.includes(s.id)
         || (reading.at !== undefined && coversTime(s, reading.at) && (!s.source || s.source === reading.source)));
-      const line = replacement && [...box.querySelectorAll('[data-id]')].find(n => n.dataset.id === replacement.id);
+      const { line, offset } = replacement ? partAt(replacement.id, replacement.id === reading.segmentId ? reading.offset : replacement.from) : { line: null };
       let restored;
       // fill() replaces text nodes, so rebuild the caret using its durable segment id and text offset.
-      if (!rangeLive && line && reading.offset !== undefined) restored = caretIn(line, reading.offset);
+      if (!rangeLive && line && reading.offset !== undefined) restored = caretIn(line, offset);
       const target = rangeLive ? reading.range : restored ?? (reading.segmentId || !reading.node?.isConnected ? line : null)
         ?? (reading.node?.isConnected ? reading.node : null);
       if (target) { scrollTo(box.scrollTop + target.getBoundingClientRect().top - (rangeLive || restored ? reading.y : reading.segmentY ?? reading.nodeY ?? reading.y)); anchored = true; }
@@ -499,12 +522,18 @@ export function createTranscriptView(box, { segmentNode, listen = () => {}, canL
   };
   view.follow = () => { if (blocked()) return; jumping = false; heightFloor = 0; reserveHeight(0); view.following = true; scrollTo(box.scrollHeight); placeSize = size(); savePlace(); changed(); };
   view.keepPlace = keepPlace;
+  /** While a box about these lines is open, new speech and names wait; closing it shows them, at the same place. */
+  view.hold = on => {
+    if (holding === on) return;
+    holding = on;
+    if (!on && snapshot) render(snapshot, true, true);
+  };
   /** After the app scrolls the transcript itself (a citation's scrollIntoView): that spot is the reader's place now, even
    * if the transcript was just shown and its size change is observed next frame. A smooth scroll re-saves as it moves. */
   // Its scroll is ours (setTop), not the reader's, yet it still holds off playback's auto-scroll like a reader scroll.
   view.jumped = () => { jumping = true; setTop = box.scrollTop; userScrolledAt = Date.now(); placeSize = size(); savePlace(); };
   /** Before the transcript is hidden (another compact tab): save a reader scroll still waiting for its debounce. */
   view.settle = () => { if (saveDue) savePlace(); };
-  view.reset = () => { jumping = false; clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeSize = undefined; saveDue = false; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
+  view.reset = () => { jumping = false; holding = false; shownLines = new Map(); clearTimeout(noteTimer); draftNote = null; draftDrag = null; transcriptSelected = false; snapshot = null; down = false; heardMs = null; userScrolledAt = 0; heightFloor = 0; reserveHeight(0); selectionAnchor = null; clearTimeout(placeTimer); place = null; placeSize = undefined; saveDue = false; displayed.clear(); view.following = true; view.paragraphs.clear(); box.replaceChildren(); setTop = 0; };
   return view;
 }

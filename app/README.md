@@ -20,6 +20,7 @@ npm ci --ignore-scripts
 # Optional native helpers (already included in desktop builds):
 npm run build:apple-speech  # macOS 26+ SDK
 npm run build:ultra         # Swift 6.3+; no model download at build time
+npm run build:voices        # speaker names; its model is downloaded when they are turned on in Settings
 npm start
 ```
 

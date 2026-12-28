@@ -13,7 +13,7 @@ import { detectFrameCaptureGaps, type CaptureTiming } from './capture-gaps.ts';
 import { CaptureConflict } from './capture-error.ts';
 import { heldMicrophoneFinals } from './live-finals.ts';
 import { captureGapText, mergeCaptureGaps, type CaptureGap } from '../public/capture-gaps.js';
-import { paragraphsOf } from '../public/live-shared.js';
+import { paragraphsOf, partsOf } from '../public/live-shared.js';
 
 export type Mode = 'periodic' | 'manual' | 'questions';
 /** autoTitle: the name HearAlong itself last gave the meeting (its dated name, or the notes' title); null once the user named it.
@@ -108,6 +108,8 @@ export function cleanSuggestedTitle(value: unknown): string {
 const QUOTE_PAIRS: Record<string, string> = { '"': '"“”', "'": "'‘’", '“': '”"', '”': '”', '‘': '’\'', '’': '’', '«': '»', '»': '«', '`': '`' };
 const SHORT_ABBREVIATION = /(?:^|\s)(?:etc|vs|approx|incl|misc|dept|corp|inc|ltd|co|no|vol|mr|mrs|ms|dr|prof|st|jr|sr)\.$/i;
 
+/** Who said the parts of a line in a room (VoiceNames): where each begins in its text, the name to show, when. */
+export type SpokenBy = (lineId: string, raw: boolean) => [offset: number, name: string | null, startMs: number][] | undefined;
 export class MeetingStore {
   db: DatabaseSync;
   directory: string;
@@ -418,6 +420,13 @@ export class MeetingStore {
   withoutEchoes<T>(meetingId: string, lines: Record<string, T>): Record<string, T> {
     const { echoes } = this.transcript(meetingId);
     return Object.fromEntries(Object.entries(lines).filter(([id]) => !echoes.has(id)));
+  }
+  /** Every line shown, with its words and their times as they were first heard (a corrected line keeps those), for telling voices apart.
+   * `key` is another object whenever anything of it may have changed. */
+  timedLines(meetingId: string, speakers = this.speakers(meetingId)): { key: object; lines: () => (Segment & { words: EchoWord[] })[] } {
+    const key = this.transcript(meetingId, speakers);
+    return { key, lines: () => key.all.filter(s => !key.echoes.has(s.id)).map(s => ({ ...s,
+      words: key.wordsFor({ ...s, text: s.originalText }) ?? [{ text: s.originalText, startMs: s.startMs, endMs: s.endMs }] })) };
   }
   /** Raw id lookup preserves old citations, even when their line is now hidden. */
   segment(id: string): Segment | undefined {
@@ -867,7 +876,7 @@ export class MeetingStore {
     });
   }
   /** Both exports share entries and paragraph boundaries; only their presentation differs. */
-  private transcriptParagraphs(id: string, mode: 'corrected' | 'raw', locale?: string, plain = false) {
+  private transcriptParagraphs(id: string, mode: 'corrected' | 'raw', locale?: string, plain = false, room?: SpokenBy) {
     const prefix = (ms: number) => plain ? '' : `[${String(Math.floor(ms / 3_600_000)).padStart(2, '0')}${new Date(ms).toISOString().slice(13, 19)}] `;
     // Exports use the same sentence-aware, per-speaker grouping as both transcript views.
     const { labelled, roleOf } = this.speakers(id);
@@ -877,9 +886,11 @@ export class MeetingStore {
       ...this.captureGaps(id).map(g => ({ startMs: g.atMs, all: true, gap: plain ? `[${captureGapText(g, locale, false)}]` : `*${captureGapText(g, locale)}*` })),
       ...this.chunkParagraphBarriers(id),
     ];
-    const grouped = paragraphsOf(segments.map(s => {
+    const grouped = paragraphsOf(segments.flatMap(s => {
       const role = labelled ? roleOf(s.source, s.startMs, s.endMs) : null;
-      return { ...s, text: mode === 'raw' ? s.originalText : s.text, speaker: role ? ROLE_LABEL[role] : null };
+      const line = { ...s, text: mode === 'raw' ? s.originalText : s.text, speaker: role ? ROLE_LABEL[role] : null };
+      const who = role ? undefined : room?.(s.id, mode === 'raw');
+      return who ? partsOf({ ...line, who }) : [line];
     }), entries);
     const paragraphs = [...grouped.map(p => ({ startMs: p.startMs, all: false,
       text: `${prefix(p.startMs)}${p.speaker ? `${p.speaker}: ` : ''}${p.segments.map(s => s.text).join(' ')}` })),
@@ -887,20 +898,20 @@ export class MeetingStore {
       .sort((a, b) => a.startMs - b.startMs || Number(b.all) - Number(a.all)).map(e => e.text);
     return { labelled, paragraphs };
   }
-  plainText(id: string): string {
+  plainText(id: string, room?: SpokenBy): string {
     const title = this.meeting(id).title.replace(/[\r\n]/g, ' ');
-    const { paragraphs } = this.transcriptParagraphs(id, 'corrected', undefined, true);
+    const { paragraphs } = this.transcriptParagraphs(id, 'corrected', undefined, true, room);
     return `${title}${paragraphs.length ? `\n\n${paragraphs.join('\n\n')}` : ''}\n`;
   }
   /** Paragraph export from segments; failed chunks stay visible as gaps rather than disappearing. */
-  markdown(id: string, mode: 'corrected' | 'raw' = 'corrected', locale?: string): string {
+  markdown(id: string, mode: 'corrected' | 'raw' = 'corrected', locale?: string, room?: SpokenBy): string {
     const meeting = this.meeting(id);
-    const { labelled, paragraphs } = this.transcriptParagraphs(id, mode, locale);
+    const { labelled, paragraphs } = this.transcriptParagraphs(id, mode, locale, false, room);
     const note = mode === 'raw' ? 'Raw speech recognition, before glossary corrections.' : 'Glossary-corrected where marked in the app; raw export is available.';
     const sources = this.db.prepare('SELECT source FROM chunks WHERE meetingId=? UNION SELECT source FROM frames WHERE meetingId=?').all(id, id) as { source: string }[];
     const app = sources.some(s => s.source.startsWith('app:')), tab = sources.some(s => s.source.startsWith('tab:'));
     const call = app ? (tab ? 'meeting tab or app' : 'meeting app') : 'meeting tab';
-    const who = labelled ? `Speaker labels are capture channels: "Them" is the ${call} (everyone on the call), "Me" is this microphone during the call.` : 'No speaker labels;';
+    const who = labelled ? `Speaker labels are capture channels: "Them" is the ${call} (everyone on the call), "Me" is this microphone during the call.` : room ? 'Speakers were told apart by their voices;' : 'No speaker labels;';
     return `# ${meeting.title.replace(/[\r\n]/g, ' ')}\n\nTranscript — ${note} ${who}${labelled ? ' Not' : ' not'} verified meeting decisions.\n\n${paragraphs.join('\n\n')}\n`;
   }
   close() { this.transcripts.clear(); this.doubled.clear(); this.db.close(); }
