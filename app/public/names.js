@@ -268,7 +268,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const { key, made, who } = pop;
     shut();
     if (made) { const now = person(who); if (now) say(`This part is now ${nameOf(now)}’s`, true); }
-    if (focus) rowNode(key)?.querySelector('.nm')?.focus({ preventScroll: true });
+    if (focus) (rowNode(key)?.querySelector('.nm') ?? box).focus({ preventScroll: true });
   }
   function shut() { silence(); pop.node.remove(); pop = null; mark(); view.hold(false); }
   // One change at a time: another click while it is on its way waits for the same one.

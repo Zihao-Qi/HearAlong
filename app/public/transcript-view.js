@@ -112,7 +112,7 @@ export function createTranscriptView(box, { segmentNode, nameNode = () => null, 
   };
   let jumping = false; // the app's own scroll to a line is on its way: leaving the end is not being there
   let place = null, placeTimer, placeSize, saveDue = false; // the reader's line (see savePlace), the box size then, a save pending
-  let shownLines = new Map(); // the lines of a room as they are on screen, whole
+  let shownLines = new Map(); // the lines as they are on screen, whole
   let snapshot, down = false, pointer = null, draftDrag = null, setTop = box.scrollTop, selectionAnchor = null;
   let draftNote = null, noteTimer, transcriptSelected = false, heardMs = null, userScrolledAt = 0;
   const selectionRanges = () => {
@@ -386,7 +386,7 @@ export function createTranscriptView(box, { segmentNode, nameNode = () => null, 
     const rows = frozen.size ? aroundSelection(incoming, held) : incoming;
     const wanted = new Set(rows.map(r => r.key));
     for (const [key, node] of view.paragraphs) if (!wanted.has(key)) { node.remove(); view.paragraphs.delete(key); displayed.delete(key); }
-    shownLines = new Map((next.voices ? next.segments : []).map(s => [s.id, kept.get(s.id) ?? (next.voices.show || !s.who ? s : { ...s, who: undefined })]));
+    shownLines = new Map((next.segments ?? []).map(s => [s.id, kept.get(s.id) ?? (next.voices?.show || !s.who ? s : { ...s, who: undefined })]));
     let previous = null, firstActive = ![...frozen].some(key => view.paragraphs.get(key).id === 'live-draft');
     for (const row of rows) {
       let node = view.paragraphs.get(row.key);

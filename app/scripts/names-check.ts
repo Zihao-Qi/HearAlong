@@ -170,16 +170,20 @@ try {
       const bottom = page.locator('.nm-person').last(); await bottom.scrollIntoViewIfNeeded(); assert.equal(await bottom.textContent(), 'Maximiliana Vandenbergh-Oosterhout'); await inside();
       await page.locator('.nm-person').first().click(); await said('This part is now Speaker A’s');
 
-      // 9. One line, selected while its second voice is not known yet: it stays as it is, once, until it is let go.
-      const late = room('Late voices'), both: Turn[] = [[0, 'Shall we begin with the harbour today?'], [1, 'Yes, the harbour first and then the lights.']];
-      voiceNames.setRun(late.id, 'running'); await late.say([both[0]]); const more = await late.say(both, false);
-      await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: 'Late voices' }).click();
-      await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('then the lights'));
-      assert.deepEqual(await names(), [], 'one voice: no names yet');
-      await select('first and then'); more(); await page.waitForTimeout(2500);
+      // 9. One line, selected while its second voice is not known yet, or nobody has listened at all: it stays as it is, once, until it is let go.
+      const both: Turn[] = [[0, 'Shall we begin with the harbour today?'], [1, 'Yes, the harbour first and then the lights.']];
       const times = (text: string) => page.evaluate(t => document.getElementById('transcript')!.textContent!.split(t).length - 1, text);
-      assert.deepEqual([await times('the harbour first and then the lights.'), await page.evaluate(() => getSelection()!.toString())], [1, 'first and then']);
-      await page.evaluate(() => getSelection()!.removeAllRanges()); await named(['Speaker A', 'Speaker B']); assert.equal(await times('the harbour first and then the lights.'), 1);
+      const heldWhole = async (title: string, asked: boolean) => {
+        const late = room(title), more = await (async () => { if (asked) voiceNames.setRun(late.id, 'running'); await late.say([both[0]]); return late.say(both, false); })();
+        await page.locator('#meeting-button').click(); await page.locator('#meeting-list button', { hasText: title }).click();
+        await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('then the lights'));
+        assert.deepEqual(await names(), [], 'one voice: no names yet');
+        await select('first and then'); voiceNames.setRun(late.id, 'running'); more(); await page.waitForTimeout(2500);
+        assert.deepEqual([await times('the harbour first and then the lights.'), await page.evaluate(() => getSelection()!.toString())], [1, 'first and then'], title);
+        await page.evaluate(() => getSelection()!.removeAllRanges()); await named(['Speaker A', 'Speaker B']); assert.equal(await times('the harbour first and then the lights.'), 1);
+        return late;
+      };
+      await heldWhole('Not asked yet', false); const late = await heldWhole('Late voices', true);
 
       // The text is corrected while words of it are selected: the older place is not used, and the new text can be chosen from.
       const line = store.segments(late.id).find(s => s.text.includes('lights'))!, at = line.text.indexOf('harbour first');
@@ -189,6 +193,7 @@ try {
       assert.match(errors.splice(0).join(), /^\d+: 409 \S+\/names$/, 'that one refusal, and nothing else');
       await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('Harbour Festival first'));
       await select('lights'); await page.locator('#said-by').click(); assert.equal(await box.locator('.nm-quote').textContent(), '“lights.”'); await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'transcript', 'the keyboard goes on in the transcript');
 
       // 10. A sample being played ends when a recording starts.
       if (!compact) {
