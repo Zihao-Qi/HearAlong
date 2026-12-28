@@ -146,18 +146,19 @@ export function createMeetingSearch({ request, current, locked, when, open, show
     if (typeof Highlight !== 'function') return;
     const ranges = [];
     for (const line of opened?.places ? new Set(opened.places.flat()) : []) {
-      const node = box.querySelector(`span[data-id="${CSS.escape(line.id)}"]`);
-      if (!node) continue;
-      const texts = [], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      for (let text, from = 0; (text = walker.nextNode()); from += text.length) texts.push([text, from]);
-      const point = (offset, end) => {
-        const [text, from] = texts.findLast(([, start]) => end ? start < offset : start <= offset) ?? texts[0];
-        return [text, Math.min(text.length, offset - from)];
-      };
-      for (const [from, to] of marksOf(node.textContent, opened.words)) {
-        const range = document.createRange();
-        range.setStart(...point(from, false)); range.setEnd(...point(to, true));
-        ranges.push(range);
+      // Several, where more than one person said a part of the line.
+      for (const node of box.querySelectorAll(`span[data-id="${CSS.escape(line.id)}"]`)) {
+        const texts = [], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let text, from = 0; (text = walker.nextNode()); from += text.length) texts.push([text, from]);
+        const point = (offset, end) => {
+          const [text, from] = texts.findLast(([, start]) => end ? start < offset : start <= offset) ?? texts[0];
+          return [text, Math.min(text.length, offset - from)];
+        };
+        for (const [from, to] of marksOf(node.textContent, opened.words)) {
+          const range = document.createRange();
+          range.setStart(...point(from, false)); range.setEnd(...point(to, true));
+          ranges.push(range);
+        }
       }
     }
     if (ranges.length) CSS.highlights.set('found', new Highlight(...ranges)); else CSS.highlights.delete('found');

@@ -188,6 +188,7 @@ function lineRow(speaker, label, text, className) {
 }
 function renderLines(recording, selection) {
   $('m-lines').classList.toggle('plain', !recording.labelled);
+  $('m-lines').classList.toggle('room', Boolean(recording.room));
   let previous;
   const pending = (recording.pending ?? []).flatMap(p => p.placements ?? [])
     .map(p => ({ ...p, kind: 'pending', pending: true, signature: `pending#${p.key}:${encodeURIComponent(p.text)}` })).sort(compareDisplayOrder);

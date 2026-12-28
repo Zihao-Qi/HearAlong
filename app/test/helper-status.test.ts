@@ -19,7 +19,7 @@ const labels: Record<HelperActivity, string> = {
   'the memory update': 'Updating memory', 'a board scan': 'Scanning the Board',
   'the glossary corrections': 'Correcting the transcript', 'the glossary build': 'Building the glossary',
   'the recording': 'Finishing the recording', 'the replay': 'Finishing the replay',
-  'the transcription': 'Transcribing audio', 'the import': 'Importing audio', 'the speech download': 'Downloading the speech model',
+  'the transcription': 'Transcribing audio', 'the import': 'Importing audio', 'the speaker names': 'Telling voices apart', 'the speech download': 'Downloading the speech model',
 };
 for (const [activity, label] of Object.entries(labels)) test(`helper endpoint body: ${activity}`, () => {
   for (const pageOpen of [false, true]) {

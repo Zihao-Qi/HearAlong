@@ -9,7 +9,7 @@ const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8')
 const source = app.slice(app.indexOf('function checklistSteps()'), app.indexOf('function renderChecklist()'));
 assert.ok(source.startsWith('function checklistSteps()') && source.length > 200);
 
-type State = { notes?: unknown; job?: string; project?: boolean; proposals?: { meetingId: string }[]; run?: unknown; plans?: unknown };
+type State = { notes?: unknown; job?: string; project?: boolean; proposals?: { meetingId: string }[]; run?: unknown; plans?: unknown; names?: object };
 function lines(state: State) {
   const context: Record<string, unknown> = {
     meetingId: 'm1',
@@ -18,6 +18,7 @@ function lines(state: State) {
     plansView: state.plans === undefined ? null : { owner: 'm1', data: state.plans },
     meetingOf: (p: { meetingId: string }) => p.meetingId,
     $: () => ({ disabled: false }),
+    names: { step: () => state.names ?? null },
   };
   runInNewContext(`${source}\nglobalThis.out = checklistSteps();`, context);
   return [...(context.out as { id: string; note?: string; button?: string; done?: boolean }[])].map(s => `${s.id}:${s.button ? `[${s.button}]` : s.note}${s.done ? ' ✓' : ''}`);
@@ -46,4 +47,8 @@ test('checklist: Plans starts after the notes, follows the run, and has no line 
   assert.deepEqual(lines({ notes, plans: plans({ run: { state: 'done' }, current: { version: 1 } }) })[1], 'plans:done ✓');
   assert.deepEqual(lines({ notes, plans: plans({ enabled: false }) }), ['notes:done ✓']);
   assert.deepEqual(lines({ notes }), ['notes:done ✓', 'plans:'], 'not read yet: the line waits, without a button');
+});
+
+test('checklist: Names comes first when voices were told apart, and the rest stays as it is', () => {
+  assert.deepEqual(lines({ notes, plans: plans(), names: { id: 'names', button: 'Add names', optional: true } }), ['names:[Add names]', 'notes:done ✓', 'plans:[Start]']);
 });

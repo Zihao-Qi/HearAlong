@@ -153,6 +153,7 @@ export const EXPECTED_SECONDS: Readonly<Record<string, number>> = {
   'hare-page': 12, // added later: about 6 s locally, not yet a CI mean
   'sample-meeting': 30, // added later: about 15 s locally (two sizes), not yet a CI mean
   'meeting-search': 40, // added later: about 25 s locally (two sizes), not yet a CI mean
+  names: 45, // added later: about 25 s locally (two sizes), not yet a CI mean
 };
 export const DEFAULT_SECONDS = 60;
 export const expectedSeconds = (name: string) => Object.hasOwn(EXPECTED_SECONDS, name) ? EXPECTED_SECONDS[name] : DEFAULT_SECONDS;
@@ -212,6 +213,7 @@ export function checkTasks(out: string, audio: string, browserOnly: boolean): Ta
     ['delete-meeting', check('delete-meeting-check', join(out, 'delete-meeting'))],
     ['sample-meeting', check('sample-meeting-check', join(out, 'sample-meeting'))],
     ['meeting-search', check('meeting-search-check', join(out, 'meeting-search'))],
+    ['names', check('names-check', join(out, 'names'))],
     ['echo-page', check('echo-page-check', join(out, 'echo-page'))],
     ['browser-smoke', check('browser-smoke', join(out, 'browser-smoke'))],
     ['mini-check', check('mini-check', audio, audio, join(out, 'mini'))],

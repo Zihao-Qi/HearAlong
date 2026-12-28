@@ -30,7 +30,10 @@ import { SwitchableRecognizer } from './setup/switchable-recognizer.ts';
 import { JobManager, type Recognizer } from './jobs.ts';
 import { LiveDrafts, ownsDisplayInterval, type Draft } from './drafts.ts';
 import { miniPreviewWords, miniLog, midpoint, wordText } from '../public/preview-composition.js';
-import { NOTICES, paragraphCachePrefix } from '../public/live-shared.js';
+import { NOTICES, paragraphCachePrefix, partsOf } from '../public/live-shared.js';
+import { VoiceNames } from './voice-names.ts';
+import { VoiceJobs } from './voice-jobs.ts';
+import { VoicesModel, type VoicesModelOptions } from './setup/voices-model.ts';
 import { LiveCapture } from './live.ts';
 import type { EchoOptions } from './echo-audio.ts';
 import { captureDiscontinuities } from './capture-gaps.ts';
@@ -105,6 +108,8 @@ export async function startServer(options: {
   directory?: string; port?: number; recognizer?: Recognizer | null;
   /** Bounded discovery and injectable OS/network boundaries for setup tests. */
   setup?: SetupOptions;
+  /** The voices model behind speaker names (tests: a stand-in helper). */
+  voices?: VoicesModelOptions & { timing?: { pollMs?: number; retryMs?: number } };
   ai?: Omit<AiSetup['options'], 'cwd' | 'cloud' | 'keysReady' | 'chatgpt'>;
   /** Sign in with ChatGPT's network and browser boundaries (tests give stand-ins); null leaves it out. */
   chatgpt?: Omit<ChatGptOptions, 'directory' | 'onChange'>;
@@ -150,7 +155,7 @@ export async function startServer(options: {
     pdfText?: PdfText; quick?: Quick | null; notes?: NotesJobs; proposals?: Proposals; files?: MemoryFiles;
     actions?: ActionJobs; gate?: ModelRpc | null; boards?: Boards; explorations?: Explorations; titles?: MeetingTitles;
     closeHttp?: () => Promise<void>; stopBuilds?: () => Promise<unknown>; stopAppCapture?: () => Promise<void>;
-    settings?: () => Promise<unknown>;
+    settings?: () => Promise<unknown>; voiceJobs?: VoiceJobs; voicesModel?: VoicesModel;
   } = {};
   try {
     const publicRoot = options.publicRoot ?? join(options.codeRoot ?? ROOT, 'public');
@@ -165,7 +170,7 @@ export async function startServer(options: {
       '/live-shared.js': ['live-shared.js', 'text/javascript'],
       '/preview-composition.js': ['preview-composition.js', 'text/javascript'],
       '/transcript-view.js': ['transcript-view.js', 'text/javascript'],
-      '/listen.js': ['listen.js', 'text/javascript'],
+      '/listen.js': ['listen.js', 'text/javascript'], '/names.js': ['names.js', 'text/javascript'],
       '/search.js': ['search.js', 'text/javascript'], '/meeting-search.js': ['meeting-search.js', 'text/javascript'],
       '/segments-poll.js': ['segments-poll.js', 'text/javascript'],
       '/sample.js': ['sample.js', 'text/javascript'],
@@ -245,11 +250,18 @@ export async function startServer(options: {
       applied: next => drafts?.setModel(next.path, Boolean(next.streaming)),
       kick: () => liveJobs.kick(),
     });
+    // Who is speaking in a room, told apart by voice (src/voice-names.ts): on while the user has it switched on.
+    const voicesModel = startup.voicesModel = new VoicesModel(directory, () => settings.speakerNames, options.voices);
+    const voiceNames = new VoiceNames(store);
+    const voiceJobs = startup.voiceJobs = new VoiceJobs(store, voiceNames, { command: () => voicesModel.command(),
+      recording: () => capture.recordingNow()?.meetingId ?? null, log: message => console.warn(message), ...options.voices?.timing });
+    voicesModel.apply();
     // Seals sources that went quiet, including frames saved before a restart.
     let onAudioSweep = () => {};
     sweep = setInterval(() => {
       // The periodic sweep must not hold the timer callback; capture.close() drains its source chains.
       capture.sweep().then(() => onAudioSweep()).catch(error => console.warn(`Audio sweep failed: ${(error as Error).message}`));
+      try { voiceJobs.sweep(); } catch (error) { console.warn(`Voices: ${(error as Error).message}`); }
     }, 2000);
     sweep.unref();
     startupLoops.add(sweep);
@@ -554,12 +566,12 @@ export async function startServer(options: {
     ];
     /** Materials being added, by meeting: their row is written after a file-system check. */
     const addingMaterial = new Map<string, number>();
-    store.registerDeletionGuard('server activity', id => busy(id).length > 0 || capture.active(id) || importing.has(id) || addingMaterial.has(id));
+    store.registerDeletionGuard('server activity', id => busy(id).length > 0 || capture.active(id) || importing.has(id) || addingMaterial.has(id) || voiceJobs.busy(id));
     /** Why "Delete this meeting…" must wait, in the words Move uses; null when nothing named is running. */
     const deletionWait = (meetingId: string) => {
       const running = [...busy(meetingId), ...(importing.has(meetingId) ? ['the import'] : []),
         ...(capture.active(meetingId) && !busy(meetingId).includes('the recording') ? ['the recording'] : []),
-        ...(addingMaterial.has(meetingId) ? ['the material being added'] : [])];
+        ...(addingMaterial.has(meetingId) ? ['the material being added'] : []), ...(voiceJobs.busy(meetingId) ? ['the speaker names'] : [])];
       return running.length ? `Wait for ${running.join(', ')} to finish before deleting this meeting.` : null;
     };
     /** The deletion engine's own refusals (409), in words; null for any other error. */
@@ -582,7 +594,7 @@ export async function startServer(options: {
     };
     const appStoreRef = store;
     const audioRetention = new AudioRetention(store, { setting: () => settings.audioRetention, clock,
-      pending: id => receivingPcm.has(id),
+      pending: id => receivingPcm.has(id) || voiceJobs.working(id),
       active: id => isRecording(id) || capture.active(id) || importing.has(id), log: message => console.warn(message) });
     retention = audioRetention;
     if (jobs) jobs.onSettled = () => audioRetention.observe();
@@ -620,6 +632,7 @@ export async function startServer(options: {
       }
       capture.pruneMeetings(existing);
       liveView.pruneMeetings(existing);
+      voiceNames.prune(existing); voiceJobs.prune(existing);
     };
     const boardLoop = setInterval(() => {
       pruneDeletedMeetingState();
@@ -683,7 +696,7 @@ export async function startServer(options: {
       // Asked several times a second: what the database knows takes one small query over all meetings, never one per meeting.
       || appStoreRef.queuedCount() > 0 || appStoreRef.hasHeldFrame() || replaying()
       || (meetingIds.all() as { id: string }[]).some(({ id }) => receivingPcm.has(id) || recentAudio(id) || jobsOf(id).length > 0)
-      || Boolean(startup.proposals?.briefPending());
+      || Boolean(startup.proposals?.briefPending()) || voiceJobs.working() || voicesModel.downloading;
     const helperWork = (): HelperWork | undefined => {
       // Reuse the same meeting activity as working(); an unclassified admission still gets the neutral fallback.
       for (const m of appStoreRef.meetings()) {
@@ -694,6 +707,7 @@ export async function startServer(options: {
       if (uploading || importing.size) return { activity: 'the import' };
       if (capture.recording()) return { activity: 'the recording' };
       if (appStoreRef.queuedCount() > 0) return { activity: 'the transcription' };
+      if (voiceJobs.working() || voicesModel.downloading) return { activity: 'the speaker names' };
       return undefined;
     };
     const pageOpen = () => [...pages.values()].some(at => Date.now() - at <= 180_000);
@@ -766,6 +780,12 @@ export async function startServer(options: {
       const paragraphBarriers = appStore.chunkParagraphBarriers(meetingId).map(({ startMs, speaker }) => ({ startMs, speaker }));
       return { labelled, roleOf, visible, heldChunks, speaker, paragraphBarriers };
     };
+    /** For the page: how far the voices are and the people heard. Null for a meeting whose sound says nothing about voices. */
+    const voicesOf = (meetingId: string) => {
+      const view = voiceNames.view(meetingId), state = voiceJobs.state(meetingId);
+      if (!view || !state) return { voices: voiceJobs.ready() && voiceJobs.possible(meetingId) ? { state: 'new' as const, show: false, people: [], reviewed: false, undo: false } : null, lines: undefined };
+      return { voices: { state, show: view.show, people: view.people, reviewed: voiceNames.reviewed(meetingId), undo: voiceNames.canUndo(meetingId) }, lines: view.lines };
+    };
     /** Display-only previews, annotated once for both response shapes. Retirement sees the finals in the same reply. */
     const displayPreviews = (meetingId: string, visible: ReturnType<typeof appStore.visibleSegments>, heldChunks: Set<string>, speaker: (source: string, startMs: number, endMs: number) => string | null) => {
       const annotate = <T extends Draft>(draft: T) => {
@@ -806,7 +826,11 @@ export async function startServer(options: {
       const { meetingId } = now;
       const { labelled, roleOf, visible, heldChunks, speaker, paragraphBarriers } = labelledLines(meetingId);
       // The whole meeting's paragraphs, grouped as the transcript groups them; the mini view scrolls back through them.
-      const lines = visible.map(s => ({ id: s.id, source: s.source, startMs: s.startMs, endMs: s.endMs, revision: s.revision, text: s.text, ...(labelled ? { speaker: speaker(s.source, s.startMs, s.endMs) } : {}) }));
+      const room = voiceNames.spokenBy(meetingId);
+      const lines = visible.flatMap(s => {
+        const line = { id: s.id, source: s.source, startMs: s.startMs, endMs: s.endMs, revision: s.revision, text: s.text, ...(labelled ? { speaker: speaker(s.source, s.startMs, s.endMs) } : {}) };
+        return partsOf({ ...line, who: line.speaker ? undefined : room?.(s.id, false) });
+      });
       const previews = displayPreviews(meetingId, visible, heldChunks, speaker);
       const { paragraphs: meeting, placements } = miniLog(lines, previews.drafts, previews.pending, appStore.captureGaps(meetingId), paragraphBarriers);
       // Names the first n paragraphs as they are now, in this recording: any change among them (a correction, a line hidden)
@@ -838,7 +862,7 @@ export async function startServer(options: {
       const cards = (await boards.cards(meetingId)).filter(c => !c.dismissed).sort((a, b) => b.createdAt - a.createdAt);
       const newest = cards.find(c => c.type !== 'other') ?? cards[0];
       return {
-        recording: { meetingId, session: liveView.sessionId(), clockMs: liveView.clockMs() ?? now.clockMs, stopping: liveView.stopping(), labelled,
+        recording: { meetingId, session: liveView.sessionId(), clockMs: liveView.clockMs() ?? now.clockMs, stopping: liveView.stopping(), labelled: labelled || Boolean(room), room: Boolean(room),
           paragraphs, paragraphsFrom: from, paragraphsTag: tag(cacheable), drafts: slots, pending: previews.pending.map(p => ({ ...p,
             placements: placements.filter(r => r.chunkId === p.chunkId) })),
           card: newest ? { id: newest.id, type: newest.type, firstMs: newest.firstMs, text: newest.text } : null, notices: liveView.notices(now.sources) },
@@ -1003,6 +1027,15 @@ export async function startServer(options: {
           if (action === 'recheck') { await Promise.all([speechSetup.recheck(), ai.recheck()]); send(res, 200, setupStatus()); return; }
           if (action === 'seen') { send(res, 200, await speechSetup.seen()); return; }
           throw new HttpError(404, 'Not found.');
+        }
+        if (url.pathname === '/api/setup/voices') {
+          if (req.method === 'PUT') {
+            const value = await json(req);
+            if (typeof value?.on !== 'boolean') throw new HttpError(400, 'on is true or false.');
+            await saveSettings({ speakerNames: value.on });
+            voicesModel.apply();
+          } else if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed.');
+          send(res, 200, voicesModel.status()); return;
         }
         if (url.pathname === '/api/settings') {
           if (req.method === 'PUT') {
@@ -1425,7 +1458,33 @@ export async function startServer(options: {
             'Content-Disposition': downloadDisposition(appStore.meeting(meetingId).title, suffix) });
           let locale: string | undefined;
           try { locale = Intl.getCanonicalLocales(req.headers['accept-language']?.split(',')[0].split(';')[0] ?? [])[0]; } catch { /* use the Mac's locale */ }
-          res.end(plain ? appStore.plainText(meetingId) : appStore.markdown(meetingId, raw ? 'raw' : 'corrected', locale)); return;
+          const room = voiceNames.spokenBy(meetingId);
+          res.end(plain ? appStore.plainText(meetingId, room) : appStore.markdown(meetingId, raw ? 'raw' : 'corrected', locale, room)); return;
+        }
+        if (action === 'names') {
+          if (req.method === 'POST') {
+            const value = await json(req), id = (v: unknown): v is string => typeof v === 'string' && v.length <= 200;
+            if (!value || typeof value !== 'object') throw new HttpError(400, 'Give a name to set.');
+            if (value.action === 'name') {
+              if (!id(value.who) || typeof value.name !== 'string') throw new HttpError(400, 'Give a person and their name.');
+              send(res, 200, voiceNames.name(meetingId, value.who, value.name, Number.isInteger(value.join) ? value.join : undefined)); return;
+            }
+            if (value.action === 'said' || value.action === 'words') {
+              const parts = Array.isArray(value.parts) ? value.parts.slice(0, 500) : [];
+              const whole = (from: unknown, to: unknown) => Number.isInteger(from) && Number.isInteger(to) && (from as number) >= 0 && (to as number) > (from as number);
+              const stretch = (p: any) => p && id(p.line) && ('first' in p ? whole(p.first, p.end === null ? p.first + 1 : p.end) : whole(p.from, p.to) && Number.isInteger(p.revision));
+              if (!parts.length || !parts.every(stretch) || !(value.action === 'words' || value.who === null || id(value.who))) throw new HttpError(400, 'Give the words and who said them.');
+              send(res, 200, value.action === 'words' ? { words: voiceNames.words(meetingId, parts) } : voiceNames.said(meetingId, parts, value.who)); return;
+            }
+            if (value.action === 'undo') { send(res, 200, { undone: voiceNames.undo(meetingId) }); return; }
+            if (value.action === 'reviewed') { voiceNames.setReviewed(meetingId); send(res, 200, {}); return; }
+            if (value.action === 'find') {
+              if (!voiceJobs.want(meetingId)) throw new HttpError(409, 'The audio of this meeting is no longer here.');
+              send(res, 202, {}); return;
+            }
+            throw new HttpError(400, 'Unknown action.');
+          }
+          if (req.method === 'GET') { send(res, 200, { earlier: voiceNames.earlier(meetingId) }); return; }
         }
         if (req.method === 'GET' && action === 'segment-location') {
           const id = appStore.citationSegment(meetingId, url.searchParams.get('id') ?? '');
@@ -1435,8 +1494,10 @@ export async function startServer(options: {
         if (req.method === 'GET' && action === 'segments') {
           // Only the transcript list is a delta; all live state still travels on every poll.
           const { labelled, visible, heldChunks, speaker, paragraphBarriers } = labelledLines(meetingId);
+          const { voices, lines: spoken } = voicesOf(meetingId);
           const segments = visible.map(s => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, text: s.text, originalText: s.originalText, edits: JSON.parse(s.edits),
-            revision: s.revision, timing: s.timing, ...(labelled ? { source: s.source, speaker: speaker(s.source, s.startMs, s.endMs) } : {}) }));
+            revision: s.revision, timing: s.timing, ...(labelled ? { source: s.source, speaker: speaker(s.source, s.startMs, s.endMs) } : {}),
+            ...(spoken?.has(s.id) ? { who: spoken.get(s.id) } : {}) }));
           const delta = segmentsTag.delta(meetingId, segments, url.searchParams.get('have'));
           const replay = appStore.replay(meetingId);
           const now = clock();
@@ -1445,7 +1506,7 @@ export async function startServer(options: {
           const canBuild = options.heavy === undefined && ai.mode() === 'off' ? 'AI is off. Change it in AI settings.' : !heavy ? 'Needs cloud models (they are off).' : !rootsFor(meetingId).length ? 'Attach materials first.' : null;
           send(res, 200, {
             meetingId,
-            captureGaps: appStore.captureGaps(meetingId), paragraphBarriers,
+            captureGaps: appStore.captureGaps(meetingId), paragraphBarriers, voices,
             replay: replay ? { speed: replay.speed, positionMs: appStore.replayPositionMs(replay, now), durationMs: replay.durationMs, baseMs: replay.baseMs } : null,
             // Active recognizers and sealed display previews have separate lifetimes.
             ...displayPreviews(meetingId, visible, heldChunks, speaker),
@@ -1755,7 +1816,7 @@ export async function startServer(options: {
             if (appStore.queuedCount() + Math.ceil(duration / CHUNK_SECONDS) > 1000) throw new HttpError(429, 'Too much audio is queued; retry after processing.');
             const source = appStore.addMedia(meetingId, path, duration);
             accepted = true;
-            appJobs.kick(); send(res, 201, { source, duration, chunkSeconds: CHUNK_SECONDS });
+            appJobs.kick(); voiceJobs.want(meetingId); send(res, 201, { source, duration, chunkSeconds: CHUNK_SECONDS });
           } finally { uploading = false; importing.delete(meetingId); appStore.recordingEnded(meetingId, clock()); if (!accepted) await rm(path, { force: true }); }
           return;
         }
@@ -1802,7 +1863,7 @@ export async function startServer(options: {
     const app = {
       url: origin, directory, store: appStore, jobs: appJobs, audioRetention, capture,
       /** The explorations' runtime and the shared quota cooldown, and the plans made with them (tests). */
-      explorations, cooldowns, plans: planJobs,
+      explorations, cooldowns, plans: planJobs, voiceNames, voiceJobs,
       /** What is running for a meeting, in words (a move waits for all of it). */
       busy,
       /**
@@ -1861,6 +1922,7 @@ export async function startServer(options: {
         // First, so that no waiting run is admitted as the jobs it waits for close; a running one is stopped (its process
         // groups ended) and keeps what it saved.
         () => explorations.close(),
+        () => Promise.all([voiceJobs.close(), voicesModel.close()]), // before the store closes; an unfinished meeting goes on at the next start
         () => capture.close(), // waits for saves and seals in progress (also a lost call source's), before the store closes
         // Unended recordings stay durable and get the reconnect/abandonment protocol on the next start.
         () => { recording.clear(); audioRetention.observe(true); },
@@ -1906,6 +1968,8 @@ export async function startServer(options: {
       () => startup.stopBuilds?.(),
       () => startup.explorations?.close(),
       () => startup.stopAppCapture?.(),
+      () => startup.voiceJobs?.close(),
+      () => startup.voicesModel?.close(),
       () => live?.close(),
       () => drafts?.close(),
       () => startup.notes?.close(),

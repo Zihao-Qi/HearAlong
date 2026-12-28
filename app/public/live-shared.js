@@ -4,30 +4,45 @@
 /** A sentence ends only at the end of a line (possibly before closing quotes/brackets). */
 const sentenceEnd = text => /[.?!…。？！][\p{Pe}\p{Pf}"']*$/u.test((text ?? '').trim());
 
+/** The parts of a line said by different people in a room (`who`, src/voice-names.ts), each with its own words [first, end) and times.
+ * A line without them stays whole. `part` names a part for as long as it begins at the same word; the first keeps the line's id. */
+export function partsOf(line) {
+  if (!line.who?.length) return [line];
+  return line.who.map(([from, speaker, startMs, word], i) => {
+    const next = line.who[i + 1];
+    return { ...line, part: from ? `${line.id}@${from}` : line.id, from, text: line.text.slice(from, next?.[0]).trimEnd(),
+      startMs: i ? startMs : line.startMs, endMs: next ? next[2] : line.endMs, speaker, room: true, first: word, end: next?.[3] ?? null };
+  });
+}
+
 /** One open paragraph per speaker, keyed by its first line. Only gaps close all speakers;
- * previews/missing chunks close their own speaker (the single open lane in unlabelled meetings). */
+ * previews/missing chunks close their own speaker (the single open lane in unlabelled meetings).
+ * In a room (partsOf) people speak in turn: whoever starts closes the paragraph of whoever spoke before. */
 export function paragraphsOf(segments, barriers = []) {
   const out = [], open = new Map();
+  const room = except => { for (const [speaker, p] of open) if (p.segments[0].room && speaker !== except) open.delete(speaker); };
+  const close = speaker => { open.delete(speaker); if (speaker === undefined) room(); };
   const entries = [...segments.map(segment => ({ segment, startMs: segment.startMs })),
     ...barriers.map(barrier => ({ barrier, startMs: barrier.startMs }))]
     .sort((a, b) => a.startMs - b.startMs || Number(Boolean(b.barrier?.all)) - Number(Boolean(a.barrier?.all))
       || Number(Boolean(a.barrier)) - Number(Boolean(b.barrier)));
   for (const entry of entries) {
     if (entry.barrier) {
-      if (entry.barrier.all) open.clear(); else open.delete(entry.barrier.speaker ?? undefined);
+      if (entry.barrier.all) open.clear(); else close(entry.barrier.speaker ?? undefined);
       continue;
     }
     const segment = entry.segment, speaker = segment.speaker ?? undefined;
+    if (segment.room) room(speaker);
     const current = open.get(speaker);
     const ended = current && sentenceEnd(current.segments.at(-1).text);
     const length = current ? segment.startMs - current.startMs : 0;
     if (!current || segment.startMs - current.endMs >= (ended ? 2000 : 10_000)
       || length >= 60_000 || (length >= 45_000 && ended)) {
-      const paragraph = { key: segment.id, startMs: segment.startMs, endMs: segment.endMs, segments: [segment], speaker };
+      const paragraph = { key: segment.part ?? segment.id, startMs: segment.startMs, endMs: segment.endMs, segments: [segment], speaker };
       out.push(paragraph); open.set(speaker, paragraph);
     } else { current.segments.push(segment); current.endMs = Math.max(current.endMs, segment.endMs); }
   }
-  for (const p of out) p.signature = `${p.speaker ?? ''}#` + p.segments.map(s => `${s.id}:${s.revision}`).join('|');
+  for (const p of out) p.signature = `${p.speaker ?? ''}#` + p.segments.map(s => s.part ? `${s.part}:${s.revision}.${s.text.length}` : `${s.id}:${s.revision}`).join('|');
   return out;
 }
 /** Cache only before any paragraph that could still join not-yet-final speech. A preview
@@ -36,9 +51,9 @@ export function paragraphCachePrefix(paragraphs, horizon) {
   const firstMutable = paragraphs.findIndex(p => p.endMs + 10_000 > horizon && p.startMs + 60_000 > horizon);
   return firstMutable < 0 ? paragraphs.length : firstMutable;
 }
-/** The ids of a paragraph's lines, from its signature. */
+/** The ids of a paragraph's lines, from its signature (also of a line it holds only a part of). */
 export function signatureLines(signature) {
-  return signature.slice(signature.indexOf('#') + 1).split('|').map(line => line.slice(0, line.lastIndexOf(':')));
+  return signature.slice(signature.indexOf('#') + 1).split('|').map(line => line.slice(0, line.lastIndexOf(':')).replace(/@\d+$/, ''));
 }
 
 /** A transcript time: m:ss under an hour, h:mm:ss after. */

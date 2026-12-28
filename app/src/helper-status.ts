@@ -11,6 +11,7 @@ const activities = {
   'the replay': { kind: 'replay', label: 'Finishing the replay' },
   'the transcription': { kind: 'transcription', label: 'Transcribing audio' },
   'the import': { kind: 'import', label: 'Importing audio' },
+  'the speaker names': { kind: 'names', label: 'Telling voices apart' },
   'the speech download': { kind: 'download', label: 'Downloading the speech model' },
 } as const;
 export type HelperActivity = keyof typeof activities;

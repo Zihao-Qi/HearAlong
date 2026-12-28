@@ -138,6 +138,7 @@
         <button role="menuitem" data-action="compute" title="Do the calculation, assumptions stated">Compute</button>
         <button role="menuitem" data-action="findSource" title="Where your materials discuss this">Find source</button>
         <button role="menuitem" data-action="lookUp" title="Look it up on the web (never books or pays)" hidden>Look up</button>
+        <button id="said-by" role="menuitem" title="Say who said these words" hidden>Said by…</button>
         <button role="menuitem" data-action="other" title="Your own request about the selection">Other…</button>
       </div>
       <form id="selection-other" class="selection-other" hidden>
@@ -357,6 +358,9 @@
         <select id="audio-retention"><option value="day">1 day</option><option value="week">1 week</option><option value="month">1 month</option><option value="always">Always</option></select>
       </label>
       <p class="muted small">After recording ends and every piece is transcribed. Transcripts and notes are kept.</p>
+      <label class="check small" for="speaker-names" hidden><input type="checkbox" id="speaker-names">
+        <span>Speaker names<span id="speaker-names-note" class="muted block"></span></span>
+      </label>
       <details class="queue"><summary class="small">Transcription queue</summary><div id="jobs" class="scroll small"></div></details>
       <button id="retry" class="button" hidden>Retry failed pieces</button>
     </section>

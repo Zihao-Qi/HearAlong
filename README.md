@@ -15,6 +15,7 @@ For a quick tour, visit the [HearAlong website](https://zihao-qi.github.io/HearA
 ## What it does
 
 - **Live transcript, on the Mac.** It records the room microphone, or a call in a meeting app such as Zoom or Teams or in a browser. On a call, your microphone is labelled *Me* and the call *Them*. Without headphones, HearAlong removes the call's sound from your microphone, so you can talk over the call; headphones still give the cleanest *Me* text. Grey preview text appears about 2 seconds after the words are spoken (about a second later during a call through speakers) and settles into final text in place. Apple Speech can transcribe US English or Mandarin Chinese (Simplified). For mixed conversations, try **Mandarin + English · 中英双语** (beta).
+- **Who said what, in a room.** Turn on *Speaker names* in Settings (a 199 MB download) and the transcript is told apart by voice during the meeting, about 10 seconds behind. Click *Speaker A* to say who it is; the name then stands everywhere. Voices are compared on your Mac only.
 - **Ask about any line.** Select a sentence to have it explained, answered from your project's files, looked up, or worked out as a small calculation, with the sources shown.
 - **A board of questions and decisions** that fills in during the meeting (in On this Mac mode, once you stop).
 - **Notes and plans afterwards.** Each point links to where it came from, and the quotes are checked against the source.
@@ -70,7 +71,7 @@ Accuracy and latency on a public meeting corpus are in [Benchmarks](docs/benchma
 
 ## Built with
 
-TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, Apple Speech, Parakeet Ultra via Core ML, GGUF speech models via `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
+TypeScript and Node.js, plain JavaScript in the browser, SQLite, Electron, Swift for native macOS tools, Apple Speech, Parakeet Ultra and NVIDIA Nemotron 3 Diarization via Core ML, GGUF speech models via `transcribe-cpp`, and the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent for language models.
 
 I designed HearAlong and made its product decisions; the code was written with AI coding agents under my direction.
 

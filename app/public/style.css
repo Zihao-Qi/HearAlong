@@ -471,6 +471,75 @@ body.layout-compact .start-menu { left: auto; right: 0; }
 .para time .speaker { display: block; width: fit-content; margin-top: 2px; font: 600 11px var(--sans); letter-spacing: .03em; text-transform: uppercase; color: var(--accent-ink); }
 .para.them time .speaker { color: #8A4B08; }
 
+/* Who said it, in a room (names.js): a name above the words where someone starts to speak. In their next paragraphs it is there on hover. */
+.para.named { padding-bottom: 4px; }
+.para.starts:not(:first-child) { margin-top: 8px; }
+.spoken { flex: 1; min-width: 0; max-width: 80ch; }
+.spoken p { max-width: none; }
+.para.named time { padding-top: 0; line-height: 20px; }
+.para.named .listen-time { margin-top: -6px; }
+.para.named:not(.starts) time { padding-top: 4px; }
+.nm { position: relative; display: block; width: fit-content; min-width: 28px; max-width: 100%; margin: 0 0 1px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--ink); font: 600 14px/20px var(--sans); text-align: left; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.nm::before { content: ""; position: absolute; inset: -14px -8px -8px; }
+.nm > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm.new { font-weight: 400; color: var(--muted); }
+.nm:hover > span { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+.nm:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.nm.on { background: var(--accent-tint); color: var(--accent-ink); box-shadow: 0 0 0 6px var(--accent-tint); }
+.para.part { background: var(--accent-tint); }
+.para.part .nm.on { background: none; box-shadow: none; }
+::highlight(said) { background-color: var(--select); }
+.para.named { position: relative; }
+.para.named:hover, .para.named:focus-within { z-index: 1; } /* its name on hover reaches a little under the row */
+.nm.more { position: absolute; left: 10px; top: 34px; width: 60px; margin: 0; font-size: 13px; line-height: 18px; opacity: 0; }
+.nm.more::before { inset: 0 -8px -26px; }
+.para:hover .nm.more, .nm.more:focus-visible, .nm.more.on { opacity: 1; }
+body.layout-compact .nm.more { left: 4px; width: 50px; }
+/* One box for "Who is this?" and "Who said this part?". */
+.nm-pop { position: absolute; z-index: 6; width: min(300px, calc(100% - 32px)); box-sizing: border-box; padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px rgba(24,33,47,.16); display: flex; flex-direction: column; gap: 2px; font: 14px var(--sans); overflow-y: auto; overscroll-behavior: contain; }
+.nm-pop > * { flex: none; }
+.nm-pop:focus { outline: none; }
+.nm-head { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 6px 10px; font: 600 14px/20px var(--sans); }
+.nm-head span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nm-head em { font: 400 13px/20px var(--sans); color: var(--muted); white-space: nowrap; }
+.nm-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.nm-play { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--accent-ink); cursor: pointer; }
+.nm-play[hidden] { display: none; }
+.nm-play:hover { background: var(--accent-tint); }
+.nm-field { flex: 1; min-width: 0; }
+.nm-field input { box-sizing: border-box; width: 100%; height: 44px; margin: 0; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); font: 15px var(--sans); }
+.nm-field input::placeholder { color: var(--muted); opacity: 1; }
+.nm-field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.nm-quote { flex: 1; min-width: 0; padding: 0 10px; line-height: 44px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-play + .nm-quote { padding-left: 0; }
+.nm-pop .menu-item { flex: none; flex-direction: row; align-items: center; justify-content: flex-start; }
+.nm-pop .menu-item > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-pop .menu-item.at, .nm-chip.at > span { background: var(--accent-tint); }
+/* More follows where there is a shade. */
+.nm-people, .nm-all { overflow-y: auto; background: linear-gradient(var(--panel) 40%, transparent) top/100% 28px no-repeat local, linear-gradient(transparent, var(--panel) 60%) bottom/100% 28px no-repeat local, linear-gradient(rgba(24,33,47,.14), transparent) top/100% 9px no-repeat, linear-gradient(transparent, rgba(24,33,47,.14)) bottom/100% 9px no-repeat; }
+.nm-pop > .nm-people { flex: 0 1 auto; min-height: 92px; }
+.nm-people { display: flex; flex-direction: column; gap: 2px; max-height: min(230px, 32vh); }
+.nm-toast { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 7; display: flex; align-items: center; gap: 4px; min-height: 44px; max-width: min(560px, 60%); padding: 0 16px; box-sizing: border-box; border-radius: 8px; background: var(--ink); color: #FFF; font: 14px var(--sans); white-space: nowrap; }
+.nm-toast[hidden] { display: none; }
+.nm-toast > span { overflow: hidden; text-overflow: ellipsis; }
+.nm-toast button { flex: none; min-height: 44px; margin-right: -12px; padding: 0 12px; border: none; background: none; color: #FFF; font: 600 14px var(--sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.transcript-pane.listening .nm-toast { bottom: calc(var(--listen-height, 64px) + 20px); }
+.board-pane:has(> .nm-toast) { position: relative; }
+/* "Names" under After the meeting: every voice with something it said; many of them scroll, and Done stays in sight. */
+.checklist-label:disabled { color: inherit; text-decoration: none; cursor: default; }
+.nm-list { padding: 0 0 6px; }
+.nm-all { max-height: max(190px, calc(100vh - 390px)); margin-right: -8px; padding: 0 8px 4px 0; }
+.nm-said { display: block; box-sizing: border-box; width: calc(100% - 52px); margin: 0 0 0 52px; padding: 18px 0 6px; border: none; background: none; font: 13px/20px var(--sans); color: var(--muted); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.nm-said:hover { text-decoration: underline; text-decoration-color: var(--line-strong); }
+.nm-chips { display: flex; margin: 0 0 0 52px; }
+.nm-one:has(.nm-play[hidden]) :is(.nm-said, .nm-chips) { width: 100%; margin-left: 0; }
+.nm-chips[hidden] { display: none; }
+.nm-chip { flex: 0 1 auto; min-width: 0; height: 44px; padding: 0 8px 0 0; border: none; background: none; font: 14px var(--sans); color: var(--ink); cursor: pointer; }
+.nm-chip > span { display: block; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--panel); line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-chip:hover > span, .nm-chip.at > span { border-color: var(--accent); }
+.nm-chip em { font-style: normal; color: var(--muted); }
+.nm-end { display: flex; justify-content: flex-end; padding: 6px 0 4px; }
+
 /* New meeting and rename, beside the meeting name. */
 .icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; flex: 0 0 auto; }
 .icon-button:hover, .icon-button:focus-visible { border-color: var(--line-strong); color: var(--ink); }
@@ -541,8 +610,8 @@ body.layout-compact .icon-button { min-width: 44px; min-height: 44px; }
 .plans .menu-item:focus-visible { box-shadow: none; }
 .menu-item:disabled, .menu-item[aria-disabled="true"] { opacity: .45; cursor: not-allowed; background: transparent; }
 .menu-item { position: relative; }
-.menu-item[aria-checked="true"] { font-weight: 600; background: var(--accent-tint); color: var(--accent-ink); padding-right: 30px; }
-.menu-item[aria-checked="true"]::after { content: "✓"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; }
+.menu-item:is([aria-checked="true"], [aria-current="true"]) { font-weight: 600; background: var(--accent-tint); color: var(--accent-ink); padding-right: 30px; }
+.menu-item:is([aria-checked="true"], [aria-current="true"])::after { content: "✓"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; }
 .menu-item .when { font-size: 12px; font-weight: 400; color: var(--muted); }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--line); }
 .menu-label { padding: 4px 10px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }

@@ -71,13 +71,14 @@ jobs:
           HOMEBREW_NO_ANALYTICS: 1
           HOMEBREW_NO_ENV_HINTS: 1
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      # The release builds these two helpers (package.cjs); build them on every change too, so a Swift or Package.resolved
+      # The release builds these three helpers (package.cjs); build them on every change too, so a Swift or Package.resolved
       # error shows up here, not after tagging. An empty input must end at once (a helper once waited forever for audio).
       - name: Build native speech helpers
         run: |
           npm run build:apple-speech
           npm run build:ultra
-          for helper in apple-speech parakeet-ultra; do test -x "artifacts/bin/$helper"; done
+          npm run build:voices
+          for helper in apple-speech parakeet-ultra voices; do test -x "artifacts/bin/$helper"; done
           perl -e 'alarm 20; exec @ARGV' artifacts/bin/apple-speech en-US final < /dev/null || [ $? -ne 142 ]
       # The desktop hare is a program of its own: compile it and go through its states with a stand-in for HearAlong.
       - name: Desktop hare
