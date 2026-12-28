@@ -109,6 +109,18 @@ test('switched off during a recording: it stops listening, and goes on from ther
   assert.deepEqual(f.voices(5, 15), [0, 1]);
 });
 
+test('continued while this was switched off: the rest is offered, and found when it is asked for', async t => {
+  const f = await fixture(t), jobs = f.jobs();
+  f.set(f.id); await f.hear(12, .1); jobs.sweep(); await f.live.end(f.id, MIC, 11); f.set(null);
+  await until('the first end', () => jobs.state(f.id) === 'done');
+  const later = MIC.replace(/1$/, '6');
+  f.turn(false); for (let n = 0; n < 15; n++) await f.live.accept(f.id, later, n, 60_000 + n * 1000, second(.2));
+  await f.live.end(f.id, later, 14); f.transcribed(); jobs.sweep(); assert.equal(jobs.state(f.id), 'done');
+  f.turn(true); jobs.sweep(); assert.deepEqual([jobs.state(f.id), jobs.busy(f.id)], ['new', false]);
+  assert.equal(jobs.want(f.id), true); await until('the rest', () => jobs.state(f.id) === 'done');
+  assert.deepEqual(f.voices(5, 65), [0, 1]);
+});
+
 test('a call that is joined: what the microphone heard just before starts nothing, and a room before it is finished', async t => {
   const f = await fixture(t), jobs = f.jobs(0, 200), tab = 'tab:00000000-0000-0000-0000-000000000009';
   f.set(f.id); await f.hear(4, .1); jobs.sweep();

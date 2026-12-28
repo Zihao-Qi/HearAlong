@@ -29,18 +29,19 @@ const refused = (status: number, message: string) => Object.assign(new Error(mes
 function offsets(line: Pick<Segment, 'text' | 'originalText' | 'edits'>, words: { text: string }[]): number[] {
   let edits: Edit[] = [];
   try { edits = (JSON.parse(line.edits) as Edit[]).sort((a, b) => a.start - b.start); } catch { /* none */ }
-  let from = 0;
+  let from = 0, moved = 0;
+  const terms = edits.map(edit => {
+    const start = edit.start - moved; // where the edit began in the original
+    moved += edit.to.length - edit.from.length;
+    return { start, end: start + edit.from.length, moved, shown: edit.start };
+  });
   return words.map((word, i) => {
     const found = i ? line.originalText.indexOf(word.text, from) : 0, at = found < 0 ? from : found;
     from = at + word.text.length;
-    let moved = 0;
-    for (const edit of edits) {
-      const start = edit.start - moved; // where the edit began in the original
-      if (at < start) break;
-      if (at < start + edit.from.length) return edit.start; // a cut never falls inside a corrected term
-      moved += edit.to.length - edit.from.length;
-    }
-    return Math.min(at + moved, line.text.length);
+    // A cut never falls inside a corrected term, nor between it and a sign its first word begins with (“).
+    const shown = terms.find(t => at >= t.start && at < t.end)?.shown ?? Math.min(at + (terms.findLast(t => at >= t.end)?.moved ?? 0), line.text.length);
+    for (const term of terms) if (at < term.start && term.start < from) term.shown = shown;
+    return shown;
   });
 }
 
@@ -239,6 +240,8 @@ export class VoiceNames {
       if (who !== null && !state.people.some(p => p.id === who)) throw refused(404, 'That person is no longer in this meeting.');
       const words = this.words(id, parts);
       if (!words.length) throw refused(409, 'Those words have no speaker to change yet.');
+      const owners = this.cache.get(id)!.owners;
+      if (who !== null && words.every(w => owners.get(w.line)!.slice(w.first, w.end).every(owner => owner === who))) return { who }; // theirs already
       const to = who ?? this.add(state).id;
       for (const { line, first, end } of words) {
         state.said = state.said.filter(s => s.line !== line || s.from < first || s.to > end);

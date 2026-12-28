@@ -94,7 +94,9 @@ export function transcriptRows(snapshot) {
   return ordered;
 }
 
-const compareRows = (a, b) => a.startMs - b.startMs || (Number(b.kind === 'gap') - Number(a.kind === 'gap')) || a.key.localeCompare(b.key);
+/** Parts of a line without word times start together: they stand by their place in it, @8 before @12. */
+const byKey = new Intl.Collator('en', { numeric: true });
+const compareRows = (a, b) => a.startMs - b.startMs || (Number(b.kind === 'gap') - Number(a.kind === 'gap')) || byKey.compare(a.key, b.key);
 
 /** Keyed, synchronous handoffs. A drag holds the render; a lingering selection holds only its intersecting rows. */
 export function createTranscriptView(box, { segmentNode, nameNode = () => null, listen = () => {}, canListen = () => true, changed = () => {},

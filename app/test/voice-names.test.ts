@@ -130,6 +130,19 @@ test('a word given to someone before it became part of a term gives them the ter
   assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Speaker A: We use\n\n\[[^\]]*\] Speaker B: cube flow\n/);
 });
 
+test('a corrected term in quotation marks has one owner, and words that are someone\'s already change nothing', async t => {
+  const f = await room(t, [[0, 'We use “cube flow” for this.'], [1, 'Yes, I have the new numbers.']]);
+  const line = f.store.segments(f.id).find(s => s.text.includes('cube flow'))!, at = line.text.indexOf('cube flow');
+  f.store.db.prepare('UPDATE segments SET text=?, edits=?, revision=revision+1 WHERE id=?')
+    .run(line.text.replace('cube flow', 'Kubeflow'), JSON.stringify([{ start: at, end: at + 8, from: 'cube flow', to: 'Kubeflow' }]), line.id);
+  f.names.said(f.id, [f.line('Kubeflow')], f.person('B'));
+  assert.deepEqual(f.read().slice(0, 3), ['A: We use', 'B: “Kubeflow”', 'A: for this.']);
+  assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Speaker B: “cube flow”\n/);
+  assert.equal(f.names.said(f.id, [f.line('We use')], f.person('A')).changed, false);
+  assert.equal(f.names.said(f.id, [f.line('“Kubeflow”')], f.person('B')).changed, false);
+  f.names.undo(f.id); assert.equal(f.read()[0], 'A: We use “Kubeflow” for this.');
+});
+
 test('a line without word times is one person\'s, and still its words can be chosen one by one', async t => {
   const f = await room(t, [[0, 'Shall we start with the budget?'], [1, 'Yes, I have the new numbers.']]);
   f.store.db.exec("UPDATE segments SET timing='segment', revision=revision+1");

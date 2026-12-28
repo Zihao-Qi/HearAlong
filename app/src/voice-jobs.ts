@@ -101,10 +101,12 @@ export class VoiceJobs {
     return this.ready() && (id === undefined ? this.names.unfinished().length > 0 : this.names.run(id)?.state === 'running');
   }
   prune(existing: Set<string>) { for (const id of this.failures.keys()) if (!existing.has(id)) this.failures.delete(id); }
-  state(id: string): 'live' | 'finding' | 'done' | 'failed' | null {
+  state(id: string): 'live' | 'finding' | 'done' | 'failed' | 'new' | null {
     const run = this.names.run(id);
     // The seconds before a call was joined: nothing of the room to listen to after all.
     if (run?.state === 'running' && !this.possible(id) && this.names.heardUntil(id) === -Infinity) return null;
+    // Continued while this was switched off: there is more to find.
+    if (run?.state === 'done' && this.ready() && this.options.recording() !== id && this.unheard(id) >= START_MS) return 'new';
     // Switched off on the way: what was found so far stays.
     return !run ? null : run.state !== 'running' ? run.state : !this.ready() ? 'done' : this.options.recording() === id ? 'live' : 'finding';
   }

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LiveView } from '../src/live-view.ts';
 import { NOTICES, paragraphsOf, partsOf, signatureLines } from '../public/live-shared.js';
+import { transcriptRows } from '../public/transcript-view.js';
 import { startServer } from '../src/server.ts';
 
 const mic = () => `mic:${randomUUID()}`;
@@ -26,6 +27,12 @@ test('in a room a line is cut where someone else takes over, and each new voice 
   // On a call both sides keep their paragraph while the other speaks, as before.
   const call = paragraphsOf([line('m', 0, { speaker: 'Me' }), line('t', 1000, { speaker: 'Them' }), line('n', 9500, { speaker: 'Me' })]);
   assert.deepEqual(call.map((p: any) => p.key), ['m', 't']);
+});
+
+test('the parts of a line without word times stand in the order they were said', () => {
+  const text = 'We will not sign.', people = [{ id: 'p1', letter: 'A', name: null }, { id: 'p2', letter: 'B', name: null }];
+  const rows = transcriptRows({ voices: { show: true, people }, segments: [{ id: 'chunk:0', startMs: 0, endMs: 9000, revision: 0, text, edits: [], who: [[0, 'p1', 0, 0], [8, 'p2', 0, 2], [12, 'p1', 0, 3]] }] } as any);
+  assert.deepEqual(rows.map((r: any) => `${r.speaker}: ${r.segments.map((s: any) => s.text).join(' ')}`), ['p1: We will', 'p2: not', 'p1: sign.']);
 });
 
 test('a paragraph\'s lines are read back from its signature (the mini view holds back regrouped paragraphs by them)', () => {

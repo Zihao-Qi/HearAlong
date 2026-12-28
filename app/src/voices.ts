@@ -11,7 +11,7 @@ const PAUSE_MS = 700;
 /** Inside a sentence, a voice takes over only with this many words in a row. */
 const TAKEOVER_WORDS = 4;
 /** A word at the very edge of what was heard (the last step can be cut short) counts by the step next to it. */
-const EDGE_MS = 100;
+const EDGE_MS = VOICE_STEP_MS;
 /** A shorter part has a name of its own only when its voice leads by this much; otherwise it stays with the part before. */
 const SURE = 0.3;
 /** Below this no voice was heard: noise, or a word the recognizer made of silence. */

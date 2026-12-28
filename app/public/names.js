@@ -307,11 +307,11 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const button = el('button', `nm${row.person.name ? '' : ' new'}${row.starts ? '' : ' more'}`);
     button.append(el('span', '', nameOf(row.person))); button.title = nameOf(row.person); button.setAttribute('aria-haspopup', 'dialog');
     button.onclick = async () => {
-      const last = row.segments.at(-1).id, same = pop && !pop.words && pop.key === row.key;
+      const last = row.segments.at(-1), same = pop && !pop.words && pop.key === row.key;
       if (pop) await closePop(true);
       if (same) return;
       // A name typed in the box before may have joined paragraphs: the one that holds these words now.
-      const now = transcriptRows(snapshot()).find(r => r.key === row.key && r.person) ?? transcriptRows(snapshot()).find(r => r.person && r.segments.some(s => s.id === last));
+      const now = transcriptRows(snapshot()).find(r => r.key === row.key && r.person) ?? transcriptRows(snapshot()).find(r => r.person && r.segments.some(s => s.id === last.id && s.from <= last.from && last.from < s.from + Math.max(1, s.text.length)));
       if (!now || !rowNode(now.key)) return;
       void learn(owner()).then(() => pop?.input?.offer());
       open({ view: now.person.name ? 'part' : 'who', who: now.person.id, parts: wholeLines(now.segments), key: now.key, words: false });
