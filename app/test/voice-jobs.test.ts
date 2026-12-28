@@ -114,7 +114,7 @@ test('a call that is joined: what the microphone heard just before starts nothin
   f.set(f.id); await f.hear(4, .1); jobs.sweep();
   assert.deepEqual([jobs.state(f.id), jobs.busy(f.id)], ['live', false], 'too little for an answer yet');
   await f.live.accept(f.id, tab, 0, 4000, second(.3)); await f.hear(9, .1); jobs.sweep();
-  assert.equal(jobs.busy(f.id), false); assert.equal(jobs.possible(f.id), false);
+  assert.deepEqual([jobs.busy(f.id), jobs.possible(f.id), jobs.state(f.id)], [false, false, null], 'a call like any other');
   const room = f.store.createMeeting('Room, then a call').id, mic = MIC.replace(/1$/, '5');
   f.set(room); for (let n = 0; n < 35; n++) await f.live.accept(room, mic, n, n * 1000, second(n < 20 ? .1 : .2));
   jobs.sweep(); assert.equal(jobs.busy(room), true);

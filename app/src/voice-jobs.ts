@@ -103,6 +103,8 @@ export class VoiceJobs {
   prune(existing: Set<string>) { for (const id of this.failures.keys()) if (!existing.has(id)) this.failures.delete(id); }
   state(id: string): 'live' | 'finding' | 'done' | 'failed' | null {
     const run = this.names.run(id);
+    // The seconds before a call was joined: nothing of the room to listen to after all.
+    if (run?.state === 'running' && !this.possible(id) && this.names.heardUntil(id) === -Infinity) return null;
     // Switched off on the way: what was found so far stays.
     return !run ? null : run.state !== 'running' ? run.state : !this.ready() ? 'done' : this.options.recording() === id ? 'live' : 'finding';
   }
@@ -130,7 +132,7 @@ export class VoiceJobs {
     if (this.current || live) return;
     // The transcript first: both read the same audio, and names stand on its lines.
     const id = this.names.unfinished().find(m => !this.store.transcribing(m) && (this.failures.get(m)?.at ?? 0) <= Date.now());
-    if (id) this.start(id, false);
+    if (id && this.possible(id)) this.start(id, false); else if (id) this.names.setRun(id, 'done');
   }
   private start(id: string, live: boolean) {
     const stop = new AbortController();

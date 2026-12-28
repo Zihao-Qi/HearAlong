@@ -115,7 +115,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     if (undoing) return;
     undoing = true;
     const id = owner();
-    try { await closePop(false); if (id === owner() && await change({ action: 'undo' })) say('Undone', false); } finally { undoing = false; }
+    try { await closePop(false); if (id === owner() && (await change({ action: 'undo' }))?.undone) say('Undone', false); } finally { undoing = false; }
     if (document.activeElement === document.body) box.focus({ preventScroll: true });
   }
   const naming = new Map(); // on its way: a second Enter or click is the same request
@@ -257,6 +257,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && list.length) { event.preventDefault(); at = Math.max(-1, Math.min(list.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))); again(); }
       else if (event.key === 'Enter') { event.preventDefault(); done(list[at]?.name ?? input.value); }
     };
+    input.addEventListener('blur', () => { input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); });
     return input;
   }
   /** Closes the box. A name typed in it is kept, as in the list, unless Escape gave it up. */
@@ -442,7 +443,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     event.preventDefault(); event.stopPropagation(); void closePop(false, true);
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.key.toLowerCase() !== 'z' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || !voices()?.undo) return;
+    if (event.key.toLowerCase() !== 'z' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || !voices()?.undo || document.querySelector('dialog[open]')) return;
     const typing = event.target.closest?.('input, textarea, [contenteditable]'), ours = typing?.closest('.nm-pop, .nm-one');
     if (typing && (!ours || dirty() || [...entries.values()].some(e => e.value !== undefined))) return;
     event.preventDefault(); void takeBack();
