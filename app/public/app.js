@@ -141,7 +141,7 @@ function segmentNode(segment) {
   const span = el('span');
   // `from`: where this part begins in its line, when several people said it.
   const from = segment.from ?? 0;
-  span.dataset.id = segment.id;
+  span.dataset.id = segment.id; span.dataset.revision = String(segment.revision); // of the text it shows, while a selection holds it
   if (from) span.dataset.from = String(from); else span.id = `transcript-${segment.id}`;
   if (citedLines.has(segment.id)) span.classList.add('cited');
   let at = 0;

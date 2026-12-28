@@ -57,7 +57,7 @@ test('fresh starts pick a tab before creating, release it on creation failure, a
     const stream = { getTracks: () => [{ stop() { events.push('release tab'); } }] };
     const context = { window: {}, closeStartMenu() {}, micTest: null, base: () => `/api/meetings/${context.meetingId}`, meetingId: 'old', captureGeneration: 0,
       pickMeetingTab: () => { events.push('picker'); return Promise.resolve(stream); }, requestingMic: false,
-      listen: { recording() {} }, controls() {}, quitView: { seen: false }, capture: undefined,
+      soundOff() {}, controls() {}, quitView: { seen: false }, capture: undefined,
       menuProjectId: () => 'project', closeMeetingMenu() { events.push('close menu'); },
       post: async (_path: string, body: any) => { events.push('create'); assert.equal(body.projectId, 'project'); assert.equal(body.autoTitle, true); assert.match(body.title, /^Meeting /); if (failure === 'create') throw new Error('create failed'); return { id: 'fresh' }; },
       selectMeeting(id: string) { events.push('select'); context.meetingId = id; }, refreshStatus: async () => { events.push('refresh'); },

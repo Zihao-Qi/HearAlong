@@ -15,6 +15,8 @@ export type LinePart = [offset: number, who: string | null, startMs: number, wor
 /** A stretch of a line: as shown, in this revision of its text, or by its words [first, end). */
 export type Stretch = { line: string; from: number; to: number; revision: number } | { line: string; first: number; end: number | null };
 export type RoomVoices = { people: Person[]; show: boolean; lines: Map<string, LinePart[]> };
+/** `step`: which one it was, for a change that belongs to it. */
+export type Change = { step: number; changed: boolean };
 export const MAX_NAME = 60;
 
 const letterOf = (n: number): string => n < 26 ? String.fromCharCode(65 + n) : letterOf(Math.floor(n / 26) - 1) + letterOf(n % 26);
@@ -143,7 +145,12 @@ export class VoiceNames {
     for (const s of state.said) said.set(s.line, [...said.get(s.line) ?? [], s]);
     lines.forEach((line, i) => {
       const at = offsets(line, line.words), own = said.get(line.id) ?? [];
-      const who = heard[i].map((voice, w) => own.findLast(s => w >= s.from && w < s.to)?.who ?? (voice === null ? null : state.voices[voice]));
+      const given = line.words.map((_, w) => own.findLast(s => w >= s.from && w < s.to)?.who), who = heard[i].map((voice, w) => given[w] ?? (voice === null ? null : state.voices[voice]));
+      // Words corrected into one term are one person's: whoever the user gave a word of it to, else who began it.
+      for (let w = 0, end; w < who.length; w = end) {
+        for (end = w + 1; end < who.length && at[end] === at[w];) end++;
+        if (end > w + 1) who.fill(given.slice(w, end).find(Boolean) ?? who[w], w, end);
+      }
       for (const person of who) if (person !== null) speaking.add(person);
       starts.set(line.id, at); owners.set(line.id, who); parts.set(line.id, cut(line, at, who));
     });
@@ -202,18 +209,18 @@ export class VoiceNames {
     });
   }
   /** `join`: part of that step, if nothing was changed after it, so one Undo takes both back. */
-  private change<T>(id: string, work: (state: State) => T, join?: number): T & { step: number } {
+  private change<T>(id: string, work: (state: State) => T, join?: number): T & Change {
     this.store.meeting(id);
     if (!this.compute(id)) throw refused(409, 'The voices of this meeting are not known yet.');
     const state = this.state(id), before = structuredClone(state), result = work(state), past = this.past.get(id) ?? [];
-    if (JSON.stringify(state) === JSON.stringify(before)) return { ...result, step: past.at(-1)?.step ?? 0 }; // nothing to undo
+    if (JSON.stringify(state) === JSON.stringify(before)) return { ...result, step: 0, changed: false }; // nothing to undo
     const step = join !== undefined && past.at(-1)?.step === join ? join : ++this.step;
     if (step !== join) this.past.set(id, [...past, { step, state: before }].slice(-50));
     this.save(id, state);
-    return { ...result, step };
+    return { ...result, step, changed: true };
   }
   /** Everywhere, also for what is said later. A name another person here has makes them one person. Empty: back to their letter. */
-  name(id: string, who: string, value: string, join?: number): { who: string; merged: boolean; step: number } {
+  name(id: string, who: string, value: string, join?: number): { who: string; merged: boolean } & Change {
     const name = cleanName(value);
     return this.change(id, state => {
       const person = state.people.find(p => p.id === who);
@@ -227,7 +234,7 @@ export class VoiceNames {
     }, join);
   }
   /** These stretches were said by someone else: a person of this meeting, or somebody new (null). */
-  said(id: string, parts: Stretch[], who: string | null): { who: string; step: number } {
+  said(id: string, parts: Stretch[], who: string | null): { who: string } & Change {
     return this.change(id, state => {
       if (who !== null && !state.people.some(p => p.id === who)) throw refused(404, 'That person is no longer in this meeting.');
       const words = this.words(id, parts);

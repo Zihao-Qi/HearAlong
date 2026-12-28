@@ -116,7 +116,26 @@ test('two words corrected into one term are chosen together, and a change that c
   f.names.said(f.id, [f.line('Pipelines')], f.person('A'));
   assert.deepEqual(f.read().slice(-2), ['A: Kubeflow Pipelines', 'B: runs all of it.']);
   assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Cube flow\n\n\[00:00:\d\d\] Speaker B: runs/);
-  f.names.undo(f.id); f.names.name(f.id, f.person('A'), ''); assert.equal(f.names.canUndo(f.id), false);
+  f.names.undo(f.id); assert.equal(f.names.name(f.id, f.person('A'), '').changed, false); assert.equal(f.names.canUndo(f.id), false);
+});
+
+test('a word given to someone before it became part of a term gives them the term, and what stands before it stays apart', async t => {
+  const f = await room(t, [[0, 'We use cube flow for that.'], [1, 'Yes, I have the new numbers.']]);
+  f.names.said(f.id, [f.line('flow')], f.person('B'));
+  const line = f.store.segments(f.id).find(s => s.text.includes('cube flow'))!, at = line.text.indexOf('cube flow');
+  f.store.db.prepare('UPDATE segments SET text=?, edits=?, revision=revision+1 WHERE id=?')
+    .run(line.text.replace('cube flow', 'Kubeflow'), JSON.stringify([{ start: at, end: at + 8, from: 'cube flow', to: 'Kubeflow' }]), line.id);
+  assert.deepEqual(f.read(), ['A: We use', 'B: Kubeflow', 'A: for that.', 'B: Yes, I have the new numbers.']);
+  assert.deepEqual(f.names.view(f.id)!.lines.get(line.id)!.map(p => p[3]), [0, 2, 4]);
+  assert.match(f.store.markdown(f.id, 'raw', undefined, f.names.spokenBy(f.id)), /Speaker A: We use\n\n\[[^\]]*\] Speaker B: cube flow\n/);
+});
+
+test('a line without word times is one person\'s, and still its words can be chosen one by one', async t => {
+  const f = await room(t, [[0, 'Shall we start with the budget?'], [1, 'Yes, I have the new numbers.']]);
+  f.store.db.exec("UPDATE segments SET timing='segment', revision=revision+1");
+  assert.deepEqual(f.read(), ['A: Shall we start with the budget?', 'B: Yes, I have the new numbers.']);
+  f.names.said(f.id, [f.line('the budget')], f.person('B'));
+  assert.deepEqual(f.read().slice(0, 2), ['A: Shall we start with', 'B: the budget?']);
 });
 
 test('naming someone new belongs to the step that made them, unless something else was changed in between', async t => {

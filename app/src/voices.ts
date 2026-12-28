@@ -10,8 +10,8 @@ export type TimedWord = { text: string; startMs: number; endMs: number };
 const PAUSE_MS = 700;
 /** Inside a sentence, a voice takes over only with this many words in a row. */
 const TAKEOVER_WORDS = 4;
-/** A word without a sound of its own (the recognizer's times are not exact) goes with a heard one this near; further off, nobody listened there. */
-const NEAR_MS = 1000;
+/** A word at the very edge of what was heard (the last step can be cut short) counts by the step next to it. */
+const EDGE_MS = 100;
 /** A shorter part has a name of its own only when its voice leads by this much; otherwise it stays with the part before. */
 const SURE = 0.3;
 /** Below this no voice was heard: noise, or a word the recognizer made of silence. */
@@ -42,7 +42,14 @@ export class VoiceTimeline {
       const last = Math.min(count - 1, Math.floor((word.endMs - span.startMs) / VOICE_STEP_MS));
       for (let step = first; step <= last; step++, steps++) for (let k = 0; k < VOICES; k++) voice[k] += span.data[step * VOICES + k] / 255;
     }
-    if (!steps) return null;
+    if (!steps) {
+      const middle = (word.startMs + word.endMs) / 2, before = this.spans[low - 1], after = this.spans[low];
+      const span = before && middle - spanEnd(before) <= EDGE_MS ? before : after && after.startMs - middle <= EDGE_MS ? after : null;
+      if (!span?.data.length) return null;
+      const row = span === before ? span.data.length - VOICES : 0;
+      for (let k = 0; k < VOICES; k++) voice[k] = span.data[row + k] / 255;
+      run = span.run; steps = 1;
+    }
     for (let k = 0; k < VOICES; k++) voice[k] /= steps;
     return { voice, run, ms: Math.max(10, word.endMs - word.startMs) };
   }
@@ -100,9 +107,8 @@ export function voicesOf(lines: TimedWord[][], timeline: VoiceTimeline): (number
   let sentence: number[] = [];
   const flush = () => {
     if (!sentence.length) return;
-    const all = sentence.map(at => ({ at, weight: timeline.during(flat[at].word) })), heard = all.filter(w => w.weight).map(w => flat[w.at].word.startMs);
+    const words = sentence.map(at => ({ at, weight: timeline.during(flat[at].word) })).filter(w => w.weight);
     // Not all heard yet: nobody's so far. Words whose sound was never listened to stay nobody's, and are no reason to add them to the part before.
-    const words = all.filter(w => w.weight || heard.some(ms => Math.abs(ms - flat[w.at].word.startMs) <= NEAR_MS));
     if (words.length && sentence.every(at => flat[at].word.endMs <= timeline.untilMs)) for (const turn of sentenceTurns(words)) append(turns, turn);
     sentence = [];
   };

@@ -122,6 +122,28 @@ test('a call that is joined: what the microphone heard just before starts nothin
   await until('its end during the call', () => !jobs.busy(room));
   jobs.sweep(); assert.deepEqual([jobs.busy(room), jobs.state(room)], [false, 'done']); assert.equal(await f.starts(), 1);
   assert.equal(f.names.heardUntil(room) >= 34_900 && f.names.heardUntil(room) < 35_200, true);
+  // Later in the same meeting, a short talk in the room without the call: that counts, however short.
+  f.set(null); for (let n = 0; n < 5; n++) await f.live.accept(f.id, MIC.replace(/1$/, '7'), n, 60_000 + n * 1000, second(.1));
+  assert.equal(jobs.possible(f.id), true);
+});
+
+test('a call joined in the middle of a sealed piece: only the room before it is listened to', async t => {
+  const f = await fixture(t), jobs = f.jobs(), tab = 'tab:00000000-0000-0000-0000-000000000009';
+  const pcm = Buffer.concat([...Array.from({ length: 35 }, () => second(.1)), ...Array.from({ length: 5 }, () => second(.2))]);
+  await f.store.addPcm(f.id, MIC, 0, 0, 16000, pcm); await f.store.addPcm(f.id, tab, 0, 35_000, 16000, Buffer.concat(Array.from({ length: 5 }, () => second(.3))));
+  f.transcribed(); jobs.want(f.id);
+  await until('the end', () => jobs.state(f.id) === 'done');
+  assert.ok(Math.abs(f.names.heardUntil(f.id) - 35_000) <= 80, String(f.names.heardUntil(f.id)));
+  assert.deepEqual(f.voices(1, 34), [0, 0]);
+});
+
+test('an older meeting waits while anything is recorded, a call too', async t => {
+  const f = await fixture(t), jobs = f.jobs(); await writeFile(f.fail, 'hang');
+  await f.hear(12, .1); await f.end(); f.transcribed(); jobs.want(f.id); assert.equal(jobs.busy(f.id), true);
+  const call = f.store.createMeeting('Call').id; await f.live.accept(call, 'tab:00000000-0000-0000-0000-000000000009', 0, 0, second(.3)); f.set(call);
+  jobs.sweep(); await until('the stop', () => !jobs.busy(f.id));
+  jobs.sweep(); assert.deepEqual([jobs.busy(f.id), jobs.busy(call), f.names.run(f.id)?.state], [false, false, 'running']);
+  await rm(f.fail); f.set(null); jobs.sweep(); await until('the older one', () => jobs.state(f.id) === 'done');
 });
 
 test('a call is not listened to, nor anything while speaker names are off', async t => {

@@ -105,7 +105,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       if (id !== owner()) return null;
       await refresh();
       if (id !== owner()) return null;
-      if (message) say(message(result), true);
+      if (message) say(message(result), result.changed);
       drawList(); changed();
       return result;
     } catch (error) { if (id === owner()) say(error.message, false); return null; }
@@ -114,7 +114,8 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
   async function takeBack() {
     if (undoing) return;
     undoing = true;
-    try { await closePop(false); if (await change({ action: 'undo' })) say('Undone', false); } finally { undoing = false; }
+    const id = owner();
+    try { await closePop(false); if (id === owner() && await change({ action: 'undo' })) say('Undone', false); } finally { undoing = false; }
     if (document.activeElement === document.body) box.focus({ preventScroll: true });
   }
   const naming = new Map(); // on its way: a second Enter or click is the same request
@@ -327,7 +328,7 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
       const to = Math.min(length, node.contains(range.endContainer) ? before(range.endContainer, range.endOffset) : length);
       if (to <= from || !node.textContent.slice(from, to).trim()) continue;
       if (!line?.who || partsOf(line).some(p => p.speaker === null && p.from < base + to && base + from < p.from + p.text.length)) return null;
-      out.push({ line: line.id, from: base + from, to: base + to, revision: line.revision });
+      out.push({ line: line.id, from: base + from, to: base + to, revision: Number(node.dataset.revision) });
     }
     return out.length ? out : null;
   }
@@ -335,7 +336,9 @@ export function createNames({ box, pane, view, owner, snapshot, refresh, get, po
     const id = owner(), chosen = chosenIn(range);
     if (!chosen) return;
     // Whole words, as the server counts them: what is marked, heard and changed is the same.
-    const { words } = await post(path(id), { action: 'words', parts: said(chosen) });
+    let words;
+    try { ({ words } = await post(path(id), { action: 'words', parts: said(chosen) })); }
+    catch (error) { if (id === owner()) { getSelection().removeAllRanges(); say(error.message, false); } return; } // corrected while it was selected: the new text comes now
     if (id !== owner() || !words.length) return;
     getSelection().removeAllRanges();
     const first = parts().find(p => p.id === words[0].line && p.from + p.text.length > words[0].from);

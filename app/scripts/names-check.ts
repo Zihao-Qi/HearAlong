@@ -181,6 +181,15 @@ try {
       assert.deepEqual([await times('the harbour first and then the lights.'), await page.evaluate(() => getSelection()!.toString())], [1, 'first and then']);
       await page.evaluate(() => getSelection()!.removeAllRanges()); await named(['Speaker A', 'Speaker B']); assert.equal(await times('the harbour first and then the lights.'), 1);
 
+      // The text is corrected while words of it are selected: the older place is not used, and the new text can be chosen from.
+      const line = store.segments(late.id).find(s => s.text.includes('lights'))!, at = line.text.indexOf('harbour first');
+      await select('lights'); store.db.prepare('UPDATE segments SET text=?, edits=?, revision=revision+1 WHERE id=?')
+        .run(line.text.replace('harbour first', 'Harbour Festival first'), JSON.stringify([{ start: at, end: at + 22, from: 'harbour first', to: 'Harbour Festival first' }]), line.id);
+      await page.waitForTimeout(1500); await page.locator('#said-by').click(); await said('The text was corrected just now. Choose the words again.');
+      assert.match(errors.splice(0).join(), /^\d+: 409 \S+\/names$/, 'that one refusal, and nothing else');
+      await page.waitForFunction(() => document.getElementById('transcript')!.textContent!.includes('Harbour Festival first'));
+      await select('lights'); await page.locator('#said-by').click(); assert.equal(await box.locator('.nm-quote').textContent(), '“lights.”'); await page.keyboard.press('Escape');
+
       // 10. A sample being played ends when a recording starts.
       if (!compact) {
         await page.locator('.nm').first().click(); await box.locator('.nm-play').click(); assert.equal(await box.locator('.nm-play').getAttribute('aria-label'), 'Stop');

@@ -16,7 +16,7 @@ const STEP_SAMPLES = VOICE_STEP_MS * SAMPLE_RATE / 1000;
 const ANSWER_STEPS = 140;
 /** During a recording the helper starts when there is enough for a first answer, and ends when the room is silent for so long: a call was joined. */
 const START_MS = 10_000, QUIET_MS = 30_000;
-/** Less than this of the room in a meeting with a call is what the microphone heard before the call was there. */
+/** Less than this of the room in a recording with a call is what the microphone heard before the call was there. */
 const LEAD_IN_MS = 30_000;
 type Sound = { startMs: number; endMs: number; read: (fromMs: number, signal: AbortSignal) => Promise<Float32Array> };
 
@@ -58,23 +58,36 @@ export class VoiceJobs {
 
   /** The sound of the room, in the meeting's order: not what was said on a call, where the channels tell who speaks. */
   private sounds(id: string): Sound[] {
-    const speakers = this.store.speakers(id);
-    const room = (r: { source: string; startMs: number }) => !isRemote(r.source) && !speakers.roleOf(r.source, r.startMs, r.startMs + 1);
+    const speakers = this.store.speakers(id), called = new Set<string>(); // called: the recordings a call was joined in
+    const mine = (source: string, ms: number) => speakers.roleOf(source, ms, ms) !== undefined;
+    const room = (r: { source: string; startMs: number }) => {
+      if (isRemote(r.source)) return false;
+      if (!mine(r.source, r.startMs)) return true;
+      called.add(r.source); return false;
+    };
+    /** A piece in which a call is joined ends there. */
+    const until = (source: string, sound: Sound): Sound => {
+      if (!mine(source, sound.endMs)) return sound;
+      called.add(source);
+      let low = sound.startMs, high = sound.endMs;
+      while (high - low > 1) { const middle = (low + high) / 2; if (mine(source, middle)) high = middle; else low = middle; }
+      return { ...sound, endMs: low, read: async (from, signal) => (await sound.read(from, signal)).subarray(0, Math.max(0, Math.round((low - from) / 1000 * SAMPLE_RATE))) };
+    };
     const chunks = (this.store.db.prepare("SELECT source,path,decodeStart,startMs,seconds,sampleRate FROM chunks WHERE meetingId=? AND path<>'' ORDER BY startMs").all(id) as
-      { source: string; path: string; decodeStart: number; startMs: number; seconds: number; sampleRate: number | null }[]).filter(room).map((c): Sound => ({
+      { source: string; path: string; decodeStart: number; startMs: number; seconds: number; sampleRate: number | null }[]).filter(room).map(c => ({ source: c.source, sound: until(c.source, {
       startMs: c.startMs, endMs: c.startMs + c.seconds * 1000,
       read: (fromMs, signal) => {
         const skip = Math.max(0, (fromMs - c.startMs) / 1000), path = this.store.resolvePath(c.path);
         return c.sampleRate === null ? decodeChunk(path, c.decodeStart + skip, c.seconds - skip, undefined, signal) : readRecordingChunk(path, c.decodeStart + skip, c.seconds - skip, signal);
-      } }));
-    const held = this.store.heldFrames(id).filter(f => f.path && room(f)).map((f): Sound => ({
+      } }) }));
+    const held = this.store.heldFrames(id).filter(f => f.path && room(f)).map(f => ({ source: f.source, sound: until(f.source, {
       startMs: f.startMs, endMs: f.startMs + f.samples / SAMPLE_RATE * 1000,
       read: async fromMs => {
         const pcm = await readFile(this.store.resolvePath(f.path));
         return new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength)).subarray(Math.max(0, Math.round((fromMs - f.startMs) / 1000 * SAMPLE_RATE)));
-      } }));
-    const all = [...chunks, ...held].sort((a, b) => a.startMs - b.startMs);
-    return speakers.labelled && lasting(all) < LEAD_IN_MS ? [] : all;
+      } }) }));
+    const all = [...chunks, ...held], leadIn = new Set([...called].filter(source => lasting(all.filter(s => s.source === source).map(s => s.sound)) < LEAD_IN_MS));
+    return all.filter(s => !leadIn.has(s.source)).map(s => s.sound).sort((a, b) => a.startMs - b.startMs);
   }
   /** How much of the room was not listened to yet. */
   private unheard(id: string): number { return lasting(this.sounds(id), this.names.heardUntil(id)); }
@@ -106,11 +119,11 @@ export class VoiceJobs {
   sweep() {
     if (!this.ready()) { this.current?.stop.abort(); return; } // switched off: what was found so far stays
     const live = this.options.recording();
-    if (live && this.current?.id !== live && this.unheard(live) > 1000) {
+    if (live && this.current && this.current.id !== live) { this.current.stop.abort(); return; } // another meeting waits, whatever is recorded
+    if (live && !this.current && this.unheard(live) > 1000) {
       if ((this.failures.get(live)?.at ?? 0) > Date.now()) return;
       this.names.setRun(live, 'running');
       if (this.unheard(live) < START_MS) return;
-      if (this.current) { this.current.stop.abort(); return; } // the next sweep starts it
       this.start(live, true);
       return;
     }

@@ -109,6 +109,9 @@ const QUOTE_PAIRS: Record<string, string> = { '"': '"“”', "'": "'‘’", '�
 const SHORT_ABBREVIATION = /(?:^|\s)(?:etc|vs|approx|incl|misc|dept|corp|inc|ltd|co|no|vol|mr|mrs|ms|dr|prof|st|jr|sr)\.$/i;
 
 /** Who said the parts of a line in a room (VoiceNames): where each begins in its text, the name to show, when. */
+/** The words of a line that came without times for them: each was said some time during it. Chinese and Japanese by character. */
+const HAN = '\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}';
+const untimedWords = (text: string) => text.match(new RegExp(`[${HAN}]\\p{P}*|[^\\s${HAN}]+`, 'gu')) ?? [text];
 export type SpokenBy = (lineId: string, raw: boolean) => [offset: number, name: string | null, startMs: number, word: number][] | undefined;
 export class MeetingStore {
   db: DatabaseSync;
@@ -426,7 +429,7 @@ export class MeetingStore {
   timedLines(meetingId: string, speakers = this.speakers(meetingId)): { key: object; lines: () => (Segment & { words: EchoWord[] })[] } {
     const key = this.transcript(meetingId, speakers);
     return { key, lines: () => key.all.filter(s => !key.echoes.has(s.id)).map(s => ({ ...s,
-      words: key.wordsFor({ ...s, text: s.originalText }) ?? [{ text: s.originalText, startMs: s.startMs, endMs: s.endMs }] })) };
+      words: key.wordsFor({ ...s, text: s.originalText }) ?? untimedWords(s.originalText).map(text => ({ text, startMs: s.startMs, endMs: s.endMs })) })) };
   }
   /** Raw id lookup preserves old citations, even when their line is now hidden. */
   segment(id: string): Segment | undefined {
